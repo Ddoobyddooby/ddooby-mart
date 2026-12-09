@@ -1,0 +1,5 @@
+# Mac과 Windows에서 같이 작업하므로 줄바꿈을 저장소에서는 LF로 통일
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary

@@ -1,0 +1,10 @@
+# 도구 세션 상태 (oh-my-claudecode)
+.omc/
+
+# 비밀값
+.env
+.env.*
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
