@@ -1,0 +1,49 @@
+"""환경변수 설정. 이름은 루트 `.env.example`의 api 절을 따른다.
+
+로컬 값은 `apps/api/.env`에만 둔다(셸 export 금지, docs/DEVELOPMENT.md 5절).
+비밀 값은 `SecretStr`로 받아 repr·로그에 노출되지 않게 한다.
+"""
+
+from decimal import Decimal
+from functools import lru_cache
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        # `.env.example`처럼 `KEY=` 로 비워 둔 값은 설정하지 않은 것으로 본다.
+        env_ignore_empty=True,
+    )
+
+    # DB — T03에서는 /health/ready의 읽기 전용 연결 확인에만 쓴다.
+    database_url: SecretStr | None = None
+
+    # 아래는 이름만 고정해 둔다. T03에서는 읽지 않으며 외부 호출도 하지 않는다.
+    supabase_url: str | None = None
+    supabase_secret_key: SecretStr | None = None
+    supabase_jwt_issuer: str | None = None
+    supabase_jwt_audience: str | None = None
+    openai_api_key: SecretStr | None = None
+    ai_extraction_model: str | None = None
+    ai_fallback_model: str | None = None
+    ai_monthly_budget_usd: Decimal | None = None
+    kca_api_key: SecretStr | None = None
+    kamis_api_key: SecretStr | None = None
+    kamis_api_id: SecretStr | None = None
+
+    # 쉼표로 구분한 origin 목록 (예: "http://127.0.0.1:3000,http://localhost:3000")
+    cors_allowed_origins: str = ""
+
+    @property
+    def cors_origins(self) -> list[str]:
+        return [o.strip() for o in self.cors_allowed_origins.split(",") if o.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
