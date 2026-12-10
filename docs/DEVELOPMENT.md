@@ -11,8 +11,8 @@
 | pnpm | 12.28.0 | `corepack enable pnpm` | `packageManager` 필드로 고정, 전역 설치 불필요 |
 | Docker | Desktop 실행 중 | Docker Desktop | 로컬 Supabase 실행에 필요 |
 | Supabase CLI | 3.6.0 | `pnpm install` (devDependency) | 전역 CLI 대신 `pnpm exec supabase` / `pnpm db:*` 사용 |
-| uv | 0.13 이상 | Homebrew / 공식 설치본 | apps/api(T03)에서 사용 |
-| Python | 3.13 (제안) | `uv python install 3.13` | T03에서 `apps/api/.python-version`으로 고정. 3.14는 의존성 호환 확인 전 |
+| uv | 0.13 이상 (T03 확인 0.13.7) | Homebrew / 공식 설치본 | apps/api 의존성·실행. `apps/api/uv.lock` 커밋 |
+| Python | 3.13 | `uv python install 3.13` | `apps/api/.python-version`으로 고정(T03), `requires-python >=3.13,<3.14`. 3.14는 의존성 호환 확인 전 |
 
 ## 2. 처음 받았을 때
 
@@ -39,11 +39,29 @@ pnpm db:start          # Docker 실행 중이어야 함. 처음엔 이미지 내
 | `pnpm web:build` / `web:start` | apps/web 운영 빌드 / 실행(3001) | build 종료 0 |
 | `pnpm web:lint` / `web:typecheck` / `web:test` | apps/web만 검사 | 종료 0 |
 
+### API 명령 (T03, 2026-12-10 macOS arm64 확인)
+
+apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `pnpm api:*`로 실행해도 된다.
+
+| 명령 | 하는 일 | 2026-12-10 결과 |
+|---|---|---|
+| `pnpm api:sync` (`uv sync --locked`) | Python 3.13 가상환경·의존성 설치 | 종료 0 |
+| `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
+| `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
+| `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래) |
+| `pnpm api:check` | lint → typecheck → test | 종료 0 |
+| `pnpm api:dev` | 개발 서버 `:8000`. 탭별 포트는 `pnpm api:dev --port 8002` | `/health/live` 200 확인 |
+
+- 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
+  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
+- `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`.
+- 루트 `pnpm lint`/`test`(pnpm -r)는 아직 apps/api를 포함하지 않는다. 합칠지는 T10(CI)에서 정한다.
+
 ### 아직 없는 명령 (담당 태스크에서 추가)
 
 | 명령 | 태스크 |
 |---|---|
-| apps/api: `uv sync`, `uv run ruff check .`, `uv run ruff format --check .`, `uv run pyright`, `uv run pytest` | T03 |
 | `pnpm api:generate` (OpenAPI → TS 타입) | T10 |
 | `pnpm test:e2e` (Playwright) | T10 이후 |
 
