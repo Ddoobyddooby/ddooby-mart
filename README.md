@@ -1,26 +1,22 @@
 # ddooby-mart
 
-마트에서 상품 사진을 찍으면 무슨 상품인지 알아보고, **쿠팡 · 컬리 · 주변 마트** 가격과 비교해
-"지금 이 가격이 비싼지" 알려주는 모바일 앱.
+동네마트의 가격과 할인 정보를 비교하여 합리적인 장보기를 돕는 PWA. 초기 권역은 다산동 지금지구, 동네마트·식자재마트 3~5곳이다.
 
-- 플랫폼: Flutter (Android 먼저, 웹 서비스는 만들지 않음)
-- 사진 찍기 → 상품 인식 → 가격 비교 흐름은 Vivino 앱을 참고
-- 가격 데이터 구성은 동네마트(dongnemart.com)를 참고
+상태: STEP 01~07 기획 확정, 구현 시작 전 문서 초안. 실제 저장소 코드 및 명령은 Claude-main이 확인한다.
 
-## 단계
+## 기술
+Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI 문서 추출, Monorepo. Vercel 및 Render(후보). 최초 MVP v0.3.
 
-1. **혼자 써보기** — 내 폰에서 실제 장보기에 써본다.
-2. **공개** — 쓸 만하면 다른 사람도 쓰게 스토어에 올린다.
-3. **수익화** — 제휴 링크(쿠팡 파트너스 등)·광고·유료 기능 중에서 시도한다.
+## 기준 문서
+- [SPEC](SPEC.md): 제품 범위 및 수용 기준
+- [PLAN](docs/PLAN.md): 아키텍처와 검증
+- [TASKS](docs/TASKS.md): 실행 계획
+- [WORKFLOW](docs/WORKFLOW.md): 협업과 QA
+- [CLAUDE](CLAUDE.md), [AGENTS](AGENTS.md): 역할 지침
+- [ADR](docs/adr/0001-nextjs-fastapi.md): 아키텍처 결정
 
-## 문서
+## 개발 시작
+Claude-main이 T01부터 실제 저장소와 대조하고 개발 환경을 구성한다. Node LTS/pnpm, Python/uv, Docker/Supabase CLI 필요. 설치·실행 명령은 PLAN 5절 후보이며 아직 구현 및 실행을 검증하지 않았다. 환경변수 예시는 초기 설정에서 생성하며 비밀 키를 Git에 넣지 않는다. 테스트 DB는 운영과 격리한다.
 
-| 문서 | 내용 |
-|---|---|
-| [docs/product-brief.md](docs/product-brief.md) | 정한 것, 안 하는 것, 아직 정할 것 |
-| [docs/research/2026-12-09-reference-analysis.md](docs/research/2026-12-09-reference-analysis.md) | 동네마트 · Vivino 분석 결과 |
-| [CLAUDE.md](CLAUDE.md) | 이 저장소에서 작업할 때의 규칙 |
-
-## 상태
-
-2026-12-09: 레퍼런스 분석, 문서 초기 세팅. 앱 코드는 아직 없음 (설계 확정 후 `flutter create`).
+## 협업
+GitHub Flow, 기능 브랜치 및 독립 worktree, API First. Claude-main이 설계/통합, claude-1/2 구현, Codex-main 독립 QA, 사용자가 제품·디자인·위험 수용을 결정한다. main 직접 커밋 금지, 승인된 반영만 수행한다.
