@@ -1,0 +1,18 @@
+packages:
+  - apps/*
+  - packages/*
+
+# 설치 스크립트를 실행해도 되는 패키지 (supabase: CLI 바이너리 내려받기)
+minimumReleaseAgeExclude:
+  - '@supabase/cli-darwin-arm64@3.6.0'
+  - '@supabase/cli-darwin-x64@3.6.0'
+  - '@supabase/cli-linux-arm64-musl@3.6.0'
+  - '@supabase/cli-linux-arm64@3.6.0'
+  - '@supabase/cli-linux-x64-musl@3.6.0'
+  - '@supabase/cli-linux-x64@3.6.0'
+  - '@supabase/cli-windows-arm64@3.6.0'
+  - '@supabase/cli-windows-x64@3.6.0'
+  - supabase@3.6.0
+
+onlyBuiltDependencies:
+  - supabase

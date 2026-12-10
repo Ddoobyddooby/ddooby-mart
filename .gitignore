@@ -8,3 +8,27 @@
 # macOS / Windows
 .DS_Store
 Thumbs.db
+!.env.example
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+.vercel/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# Supabase 로컬 상태
+supabase/.temp/
+supabase/.branches/
+
+# 테스트 결과물
+coverage/
+playwright-report/
+test-results/
