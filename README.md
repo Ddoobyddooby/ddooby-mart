@@ -14,9 +14,11 @@ Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI �
 - [WORKFLOW](docs/WORKFLOW.md): 협업과 QA
 - [CLAUDE](CLAUDE.md), [AGENTS](AGENTS.md): 역할 지침
 - [ADR](docs/adr/0001-nextjs-fastapi.md): 아키텍처 결정
+- [DEVELOPMENT](docs/DEVELOPMENT.md): 개발 환경과 확정 명령
+- [research](docs/research/): 레퍼런스 분석 (동네마트 · Vivino)
 
 ## 개발 시작
-claude-main이 T01부터 실제 저장소와 대조하고 개발 환경을 구성한다. Node LTS/pnpm, Python/uv, Docker/Supabase CLI 필요. 설치·실행 명령은 PLAN 5절 후보이며 아직 구현 및 실행을 검증하지 않았다. 환경변수 예시는 초기 설정에서 생성하며 비밀 키를 Git에 넣지 않는다. 테스트 DB는 운영과 격리한다.
+도구·설치·실행 명령은 [DEVELOPMENT](docs/DEVELOPMENT.md) (T01, 2026-12-10 macOS 확인). 요약: `corepack enable pnpm` → `pnpm install` → `pnpm db:start`. 환경변수는 [.env.example](.env.example)만 Git에 두고 비밀 키는 넣지 않는다. 테스트 DB는 운영과 격리한다.
 
 ## 협업
 GitHub Flow, 기능 브랜치 및 독립 worktree, API First. claude-main이 설계/통합, claude-1/2 구현, Codex-main 독립 QA, 사용자가 제품·디자인·위험 수용을 결정한다. main 직접 커밋 금지, 승인된 반영만 수행한다.
