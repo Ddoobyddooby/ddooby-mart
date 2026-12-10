@@ -24,7 +24,7 @@
   - 선행: T01; 담당 경로 후보: `apps/api`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: API 계약 검토.
-  - 확인 메모(2026-12-10, claude-2, 브랜치 `feat/T03-fastapi-health`): uv + Python 3.13 FastAPI 뼈대(`apps/api/app/{api,core,db,modules}`), `/health/live`·`/health/ready`(DB 읽기 전용 `SELECT 1`, 실패·미설정 503), `/openapi.json`·`/docs`, `/api/v1` 라우터 골격, 공통 오류 응답·request id·커서 pagination 초안 → [API 계약 초안](api/contract.md). ruff·pyright(strict)·pytest 종료 0, 실제 로컬 DB로 ready 200 확인. 미확인: Windows 실행, timeout·idempotency·breaking change 정책(T10), 운영 `/docs` 노출 여부. QA 대기(Codex-main API 계약 검토).
+  - 확인 메모(2026-12-10, claude-2, 브랜치 `feat/T03-fastapi-health`): uv + Python 3.13 FastAPI 뼈대(`apps/api/app/{api,core,db,modules}`), `/health/live`·`/health/ready`(DB 읽기 전용 `SELECT 1`, 실패·미설정 503), `/openapi.json`·`/docs`, `/api/v1` 라우터 골격, 공통 오류 응답·request id·커서 pagination 초안, 금액 문자열 타입(`Won`·`DecimalStr`, 2026-12-10 사용자 확정 반영) → [API 계약 초안](api/contract.md). ruff·pyright(strict)·pytest 종료 0, 실제 로컬 DB로 ready 200 확인. 미확인: Windows 실행, timeout·idempotency·breaking change 정책(T10), 운영 `/docs` 노출 여부. QA 대기(Codex-main API 계약 검토).
 
 - [ ] **T04** claude-2 — ERD, FK, 가격 이력, unique, role 및 migration reset 검증
   - 선행: T03; 담당 경로 후보: `supabase/migrations, apps/api/app/db`
