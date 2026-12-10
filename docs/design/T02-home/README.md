@@ -26,7 +26,7 @@
 
 ## 구현 스크린샷 (T02, `impl/`)
 
-2026-12-10 `pnpm web:dev`(포트 3001)에서 ego lite 브라우저로 캡처.
+2026-12-10 `pnpm web:dev`(포트 3001)에서 ego lite 브라우저로 캡처. 리뷰 반영 후 `home-390`, `unsupported-region-390` 다시 캡처(빈 상태 제목 y≈260, 시안 y≈267).
 
 | 파일 | 화면 |
 | --- | --- |
@@ -35,3 +35,6 @@
 | [impl/events-390.png](impl/events-390.png) | 할인 탭(자리 표시), 선택 탭 표시 |
 | [impl/search-focus-390.png](impl/search-focus-390.png) | Tab 키로 검색창 포커스 — 포커스 링 |
 | [impl/home-1280.png](impl/home-1280.png) | PC 폭 1280 — 가운데 480px 열로 깨지지 않는지 확인 |
+| [impl/focus-last-recent-390x810.png](impl/focus-last-recent-390x810.png) | 리뷰 S2 수정: 390×810에서 Tab만으로 마지막 최근 조회 행에 도달, 행과 포커스 링이 하단 탭 위에 보임 |
+| [impl/focus-last-recent-390x844.png](impl/focus-last-recent-390x844.png) | 같은 확인, 390×844 |
+| [impl/long-price-320.png](impl/long-price-320.png) | 리뷰 S2 수정: 320px에서 최대 길이(40자리) 금액이 쉼표 뒤에서 줄바꿈, 가로 넘침 없음 (DOM에 값을 대입해 확인) |

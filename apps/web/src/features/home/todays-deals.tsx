@@ -48,12 +48,13 @@ function DealRow({ deal }: { deal: Deal }) {
         <ItemIcon name={deal.icon} className="size-5 text-primary" />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
+        {/* 금액이 길면(최대 40자리) 금액이 다음 줄로 내려가고 그 안에서도 줄바꿈해 가로로 넘치지 않는다 */}
+        <div className="flex flex-wrap items-start justify-between gap-x-3">
+          <div className="min-w-0 flex-[1_1_8rem]">
             <h3 className="text-[17px] leading-snug font-bold">{deal.name}</h3>
             <p className="text-[13px] text-muted-foreground">{deal.spec}</p>
           </div>
-          <WonAmount value={deal.price} className="text-[26px] font-extrabold tracking-tight" unitClassName="text-sm font-bold" />
+          <WonAmount value={deal.price} className="ml-auto max-w-full text-right text-[26px] leading-tight font-extrabold tracking-tight [overflow-wrap:anywhere]" unitClassName="text-sm font-bold" />
         </div>
         {deal.comparison ? <ComparisonLine comparison={deal.comparison} /> : null}
         <p className="mt-0.5 text-[13px] text-muted-foreground">

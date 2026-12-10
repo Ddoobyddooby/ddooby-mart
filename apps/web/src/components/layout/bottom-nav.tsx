@@ -33,7 +33,7 @@ export function BottomNav() {
                 href={href}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "relative flex h-[70px] flex-col items-center justify-center gap-1 text-xs",
+                  "relative flex h-(--tab-bar-height) flex-col items-center justify-center gap-1 text-xs",
                   "before:absolute before:inset-x-2.5 before:top-0 before:h-[3px] before:rounded-b-sm",
                   active
                     ? "font-bold text-primary before:bg-primary"

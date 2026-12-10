@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { formatWon, type Won } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
@@ -24,7 +25,17 @@ export function WonAmount({
   }
   return (
     <span className={cn("tabular-nums", className)}>
-      {formatted}
+      {/* 긴 금액은 쉼표 뒤에서 줄바꿈되게 한다(<wbr>). 화면 낭독·복사 텍스트는 그대로다 */}
+      {formatted.split(",").map((group, i) => (
+        <Fragment key={i}>
+          {i > 0 ? (
+            <>
+              ,<wbr />
+            </>
+          ) : null}
+          {group}
+        </Fragment>
+      ))}
       <span className={cn("ml-0.5", unitClassName)}>원</span>
     </span>
   );

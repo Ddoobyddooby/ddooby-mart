@@ -16,6 +16,9 @@
   --ring: #0f5e4a;
   --saving: #0f6b4f;
   --radius: 0.75rem;
+  /* 하단 탭 높이. 탭(bottom-nav), 본문 끝 여백(page-shell), 포커스 자동 스크롤(scroll-padding)이 같은 값을 쓴다. */
+  --tab-bar-height: 70px;
+  --tab-bar-offset: calc(var(--tab-bar-height) + env(safe-area-inset-bottom));
 }
 
 @theme inline {
@@ -42,6 +45,8 @@
   }
   html {
     -webkit-text-size-adjust: 100%;
+    /* Tab 키로 이동한 요소가 고정 하단 탭 뒤에 숨지 않게, 자동 스크롤이 탭 높이만큼 비워 둔다 */
+    scroll-padding-bottom: calc(var(--tab-bar-offset) + 0.5rem);
   }
   body {
     background: var(--color-muted);

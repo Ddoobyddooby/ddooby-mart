@@ -14,7 +14,7 @@ export function PageShell({
   return (
     <>
       <AppHeader region={region} showSearch={showSearch} />
-      <main className="flex flex-1 flex-col pb-[calc(70px+env(safe-area-inset-bottom)+1rem)]">{children}</main>
+      <main className="flex flex-1 flex-col pb-[calc(var(--tab-bar-offset)+1rem)]">{children}</main>
     </>
   );
 }
