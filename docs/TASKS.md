@@ -13,7 +13,7 @@
   - 선행: —; 담당 경로 후보: `root, docs, config`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 환경 분리 검토.
-  - 확인 메모(2026-12-10, claude-main, 브랜치 `feat/T01-monorepo-setup`): pnpm workspace 뼈대, Supabase CLI 3.6.0 고정, 로컬 Supabase 실행·`db:reset --local`·중지, 루트 명령 종료 0, 포트 충돌 없음 → [DEVELOPMENT](DEVELOPMENT.md). 미확인: Windows 실행, workspace가 없어 lint/typecheck/test/build는 실제 검사 없음(T02/T03), worktree별 DB 격리 방식(사용자 결정). Codex QA(환경 분리 검토) 대기 → 체크 보류.
+  - 확인 메모(2026-12-10, claude-main, 브랜치 `feat/T01-monorepo-setup`): pnpm workspace 뼈대, Supabase CLI 3.6.0 고정, 로컬 Supabase 실행·`db:reset --local`·중지, 루트 명령 종료 0, 포트 충돌 없음 → [DEVELOPMENT](DEVELOPMENT.md). 미확인: Windows 실행, workspace가 없어 lint/typecheck/test/build는 실제 검사 없음(T02/T03), worktree별 DB 격리는 공유 로컬 DB로 시작하고 T04에서 재검토(2026-12-10 사용자 결정). Codex QA(환경 분리 검토) 대기 → 체크 보류.
 
 - [ ] **T02** claude-1 — Next.js 공통 레이아웃, UI, lint/type/build 통과
   - 선행: T01; 담당 경로 후보: `apps/web`
