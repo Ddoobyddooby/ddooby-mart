@@ -91,7 +91,8 @@ def test_http_exception_maps_to_default_code_and_message(
 def test_unexpected_error_returns_500_without_internal_detail(
     app_factory: Callable[..., FastAPI],
 ) -> None:
-    with TestClient(_app_with_test_routes(app_factory), raise_server_exceptions=False) as c:
+    # 기본 raise_server_exceptions=True: 예외가 앱 밖으로 다시 던져지지 않아야 통과한다.
+    with TestClient(_app_with_test_routes(app_factory)) as c:
         res = c.get("/_test/crash", headers={"X-Request-ID": "trace-123"})
 
     assert res.status_code == 500

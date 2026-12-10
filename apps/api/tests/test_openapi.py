@@ -59,6 +59,17 @@ def test_cors_preflight_allows_configured_origin_only() -> None:
             "/health/live",
             headers={"Origin": "http://evil.test", "Access-Control-Request-Method": "GET"},
         )
+        simple_allowed = c.get("/health/live", headers={"Origin": "http://127.0.0.1:3000"})
+        simple_denied = c.get("/health/live", headers={"Origin": "http://evil.test"})
 
+    assert allowed.status_code == 200
     assert allowed.headers.get("access-control-allow-origin") == "http://127.0.0.1:3000"
+    # preflight는 CORS 프로토콜 응답이라 공통 오류 모양을 쓰지 않는다(contract.md 2절 예외).
+    # 대신 요청 ID는 허용·거절 모두 붙는다.
+    assert allowed.headers["X-Request-ID"]
+    assert denied.status_code == 400
     assert "access-control-allow-origin" not in denied.headers
+    assert denied.headers["X-Request-ID"]
+    assert simple_allowed.headers["access-control-allow-origin"] == "http://127.0.0.1:3000"
+    assert "X-Request-ID" in simple_allowed.headers["access-control-expose-headers"]
+    assert "access-control-allow-origin" not in simple_denied.headers

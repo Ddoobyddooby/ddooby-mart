@@ -1,15 +1,26 @@
 import os
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 
-import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.api.health import get_database_checker
+from app.db import health as db_health
 from app.db.health import DatabaseStatus, check_database
 from tests.conftest import UNREACHABLE_DATABASE_URL
+from tests.fake_postgres import StalledPostgres
+
+
+@pytest.fixture
+def stalled_db() -> Iterator[StalledPostgres]:
+    server = StalledPostgres()
+    yield server
+    server.close()
+    # 멈춘 확인 작업이 소켓 종료로 끝날 때까지 기다려 다음 테스트에 영향이 없게 한다.
+    assert db_health.wait_until_idle(timeout=5)
 
 
 def test_live_returns_ok(client: TestClient) -> None:
@@ -49,37 +60,74 @@ def test_ready_503_when_database_url_missing(app_factory: Callable[..., FastAPI]
     assert res.json()["checks"] == {"database": "not_configured"}
 
 
-def test_ready_failure_does_not_leak_connection_string(client: TestClient) -> None:
+def test_ready_failure_does_not_leak_connection_string(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
     res = client.get("/health/ready")
 
     assert "postgres:postgres" not in res.text
     assert "127.0.0.1" not in res.text
+    assert "postgres:postgres" not in caplog.text
 
 
 def test_check_database_unavailable_on_closed_port() -> None:
     assert check_database(UNREACHABLE_DATABASE_URL) is DatabaseStatus.UNAVAILABLE
 
 
-def _local_database_url() -> str | None:
-    url = os.environ.get("TEST_DATABASE_URL")
-    if not url:
-        return None
-    try:
-        with psycopg.connect(url, connect_timeout=1):
-            return url
-    except psycopg.Error:
-        return None
+def test_check_database_ends_within_budget_when_query_stalls(
+    stalled_db: StalledPostgres, caplog: pytest.LogCaptureFixture
+) -> None:
+    # 연결·인증은 성공하고 SELECT 1에 응답이 없는 DB.
+    started = time.monotonic()
+    status = check_database(stalled_db.url, budget=0.5)
+    elapsed = time.monotonic() - started
+
+    assert status is DatabaseStatus.UNAVAILABLE
+    assert elapsed < 1.0
+    assert stalled_db.queries_received.wait(1), "가짜 서버가 쿼리를 받기 전에 끝남"
+    assert "dummy-secret" not in caplog.text
+
+
+def test_check_database_does_not_pile_up_while_previous_check_is_stuck(
+    stalled_db: StalledPostgres,
+) -> None:
+    assert check_database(stalled_db.url, budget=0.3) is DatabaseStatus.UNAVAILABLE
+    # 앞선 확인이 아직 멈춰 있으면 새 연결을 만들지 않고 바로 unavailable.
+    started = time.monotonic()
+    assert check_database(stalled_db.url, budget=2.0) is DatabaseStatus.UNAVAILABLE
+    assert time.monotonic() - started < 0.2
+
+
+def test_ready_endpoint_503_within_budget_when_query_stalls(
+    app_factory: Callable[..., FastAPI],
+    stalled_db: StalledPostgres,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(db_health, "READY_BUDGET_SECONDS", 0.5)
+    with TestClient(app_factory(database_url=SecretStr(stalled_db.url))) as c:
+        started = time.monotonic()
+        res = c.get("/health/ready")
+        elapsed = time.monotonic() - started
+
+    assert res.status_code == 503
+    assert res.json() == {"status": "unavailable", "checks": {"database": "unavailable"}}
+    assert elapsed < 1.0
+    assert "dummy-secret" not in res.text
+
+
+_TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 
 @pytest.mark.skipif(
-    _local_database_url() is None,
-    reason="TEST_DATABASE_URL(로컬 Supabase) 연결 불가 — 실제 DB 성공 경로는 건너뜀",
+    not _TEST_DATABASE_URL,
+    reason="TEST_DATABASE_URL 없음 — 실제 DB 성공 경로는 건너뜀",
 )
-def test_ready_ok_against_real_local_database(app_factory: Callable[..., FastAPI]) -> None:
-    url = _local_database_url()
-    assert url is not None
-    with TestClient(app_factory(database_url=SecretStr(url))) as c:
+def test_ready_ok_against_real_database(app_factory: Callable[..., FastAPI]) -> None:
+    # 변수가 있으면 사전 접속 확인 없이 반드시 실행하고 200을 단언한다(접속 실패는 테스트 실패).
+    assert _TEST_DATABASE_URL is not None
+    with TestClient(app_factory(database_url=SecretStr(_TEST_DATABASE_URL))) as c:
         res = c.get("/health/ready")
 
-    assert res.status_code == 200
+    # 실패 메시지에 주소·비밀번호가 나가지 않도록 상태와 본문만 보여 준다.
+    assert res.status_code == 200, f"TEST_DATABASE_URL로 readiness 실패: {res.json()}"
     assert res.json() == {"status": "ok", "checks": {"database": "ok"}}

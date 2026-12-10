@@ -1,4 +1,5 @@
 import json
+import time
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
@@ -176,3 +177,56 @@ def test_endpoint_rejects_forbidden_with_common_error(
     body = ErrorResponse.model_validate(res.json())
     assert body.error.code == "VALIDATION_ERROR"
     assert body.error.details[0].loc == ["body", "price"]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (Decimal("1290.00"), "1290"),
+        (Decimal("-500.0"), "-500"),
+        (Decimal("0.000"), "0"),
+        (Decimal("-0.00"), "0"),
+        (Decimal("1.29E+3"), "1290"),
+    ],
+)
+def test_won_accepts_server_decimal_with_integral_value(value: Decimal, expected: str) -> None:
+    assert won.dump_json(won.validate_python(value)).decode() == json.dumps(expected)
+
+
+@pytest.mark.parametrize("value", [Decimal("1290.5"), Decimal("0.01"), Decimal("-1.5")])
+def test_won_rejects_server_decimal_with_fraction_without_rounding(value: Decimal) -> None:
+    with pytest.raises(ValidationError):
+        won.validate_python(value)
+
+
+def test_won_still_rejects_json_string_with_zero_fraction() -> None:
+    with pytest.raises(ValidationError):
+        won.validate_python("1290.00")
+
+
+@pytest.mark.parametrize("value", [Decimal("1E+100000000"), Decimal("1E-100000000")])
+def test_huge_exponent_is_rejected_before_building_string(value: Decimal) -> None:
+    # 문자열로 펼치면 수억 글자가 된다. 지수로 길이를 먼저 계산해 바로 거부해야 한다.
+    started = time.monotonic()
+    with pytest.raises(ValidationError):
+        won.validate_python(value)
+    with pytest.raises(ValidationError):
+        dec.validate_python(value)
+    assert time.monotonic() - started < 0.1
+
+
+def test_length_limit_boundary_for_server_decimal() -> None:
+    assert dec.validate_python(Decimal("9" * 40)) == Decimal("9" * 40)
+    with pytest.raises(ValidationError):
+        dec.validate_python(Decimal("9" * 41))
+    with pytest.raises(ValidationError):
+        dec.validate_python(Decimal("-" + "9" * 40))  # 부호 포함 41자
+
+
+def test_serializer_refuses_unvalidated_huge_value() -> None:
+    class Price(BaseModel):
+        amount: Won
+
+    price = Price.model_construct(amount=Decimal("1E+100000000"))  # 검증 우회
+    with pytest.raises(Exception, match="너무 깁니다"):
+        price.model_dump_json()

@@ -6,8 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import health
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
-from app.core.errors import COMMON_ERROR_RESPONSES, register_error_handlers
-from app.core.request_id import REQUEST_ID_HEADER, request_id_middleware
+from app.core.errors import (
+    COMMON_ERROR_RESPONSES,
+    UnhandledErrorMiddleware,
+    register_error_handlers,
+)
+from app.core.request_id import REQUEST_ID_HEADER, RequestIDMiddleware
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -26,7 +30,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.dependency_overrides[get_settings] = lambda: settings
 
     register_error_handlers(app)
-    app.middleware("http")(request_id_middleware)
+
+    # 미들웨어는 나중에 추가한 것이 바깥이다. 바깥 → 안쪽:
+    #   RequestID → CORS → UnhandledError → (FastAPI 예외 처리) → 라우터
+    # - UnhandledError가 CORS 안쪽이라 허용 Origin의 500에도 CORS 헤더가 붙는다.
+    # - RequestID가 가장 바깥이라 CORS preflight 응답에도 X-Request-ID가 붙는다.
+    app.add_middleware(UnhandledErrorMiddleware)
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
@@ -35,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
             expose_headers=[REQUEST_ID_HEADER],
         )
+    app.add_middleware(RequestIDMiddleware)
 
     app.include_router(health.router)
     app.include_router(api_router)

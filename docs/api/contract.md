@@ -27,11 +27,15 @@
 - **금지**(요청이면 422 `VALIDATION_ERROR`): JSON 숫자(`1290`, `12.9`), bool·null, 지수 표기(`"1E+3"`), `NaN`·`Infinity`, 쉼표(`"1,290"`), 앞뒤·중간 공백과 개행, 앞의 `"+"`, 전각·다른 문자권 숫자(`"１２９０"`), 빈 문자열, `".5"`·`"5."`, 원 단위 금액의 소수(`"12.90"`), 40자 초과.
 - 출력은 항상 고정 소수 형식이다. 서버 계산 결과가 `Decimal("1E+3")`이어도 `"1000"`으로 나간다. 음수 0은 `"0"`(자릿수 유지: `"-0.00"` → `"0.00"`). 앞자리 0은 값으로 정규화된다(`"0001290"` → `"1290"`).
 - 소수 자릿수(단가 몇 자리, 비율 몇 자리, 반올림 방식)는 값 종류별로 **T09**에서 정한다. 그 전까지 타입은 받은 자릿수를 그대로 유지하고 반올림하지 않는다.
-- 서버 코드에서 값을 만들 때는 `Decimal`을 넘긴다(JSON 숫자와 구분하려고 `int`·`float`는 받지 않는다).
+- 서버 코드에서 값을 만들 때는 유한한 `Decimal`을 넘긴다(JSON 숫자와 구분하려고 `int`·`float`는 받지 않는다. DB 정수는 모델을 만들 때 `Decimal`로 바꾼다).
+- `Won`은 서버 `Decimal`의 **수치가 정수면** 받아 정규화한다(`Decimal("1290.00")` → `"1290"`). 실제 소수(`Decimal("1290.5")`)는 반올림하지 않고 거부한다. JSON 문자열 `"1290.00"`은 위 형식대로 거부한다.
+- 40자 상한은 서버 `Decimal`에도 적용한다. 문자열로 펼치기 전에 지수로 길이를 계산해 거부한다(`Decimal("1E+100000000")` 등). DB 정밀도와 다시 맞추는 일은 T04·T09.
 
 ## 2. 오류 응답
 
-성공이 아닌 모든 응답(4xx·5xx)은 아래 모양 하나만 쓴다. 예외: `/health/ready`의 503(6절).
+성공이 아닌 모든 응답(4xx·5xx)은 아래 모양 하나만 쓴다. 예외 두 가지:
+- `/health/ready`의 503(6절)
+- CORS preflight(`OPTIONS` + `Access-Control-Request-Method`): CORS 프로토콜 응답이라 미들웨어가 직접 답한다. 허용 출처는 200, 거절 출처는 400 `text/plain`. 이 응답에도 `X-Request-ID`는 붙는다.
 
 ```json
 {
@@ -53,7 +57,10 @@
 | `details` | 필드 단위 오류. 주로 422. 없으면 `[]` |
 | `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
 
-- 500 응답에는 예외 메시지·스택·SQL·연결 문자열을 넣지 않는다. 원인은 `request_id`와 함께 서버 로그에만 남긴다.
+- **5xx 응답의 `message`는 항상 status별 기본 문구**다. `HTTPException(500, detail=...)`의 detail, `AppError` 5xx의 message·details는 응답에 싣지 않는다(내부 문자열이 섞일 수 있음). `AppError` 5xx의 `code`는 형식(`[A-Z][A-Z0-9_]{0,63}`)이 맞으면 유지한다. 5xx에서 그대로 전달하는 헤더는 `Retry-After`뿐이다.
+- 예상할 수 있는 의존성 오류(DB·외부 API 장애)는 각 모듈의 경계에서 잡아, 고정 문구의 `AppError`(예: `503 DATABASE_UNAVAILABLE`)로 바꾼다.
+- 처리되지 않은 예외는 공통 500으로 답하고, **로그에는 허용 정보만** 남긴다: 요청 ID, 예외 클래스, 메서드, 경로 템플릿(실제 경로 값 아님), 코드 위치(파일:줄 함수). 예외 메시지·args·스택의 값은 남기지 않는다. 예외를 서버(Uvicorn)로 다시 던지지 않으므로 Uvicorn의 스택 로그도 생기지 않는다.
+- 미들웨어 순서(바깥 → 안쪽): 요청 ID → CORS → 미처리 예외 → 라우터. 허용 출처의 500에도 CORS 헤더가 붙어 브라우저가 오류 본문을 읽을 수 있다.
 - 도메인 오류는 `AppError(status, code, message)`로 던져 더 구체적인 `code`를 쓴다(예: `409 PRICE_ALREADY_REVOKED`). 도메인 코드는 각 모듈 태스크(T06~)에서 추가하고 이 문서 3절 표에 적는다.
 - OpenAPI에서는 모든 경로에 422·500을 `ErrorResponse`로 선언한다(FastAPI 기본 `HTTPValidationError` 대체).
 
@@ -110,11 +117,13 @@
 | 경로 | 성공 | 실패 | 확인 범위 |
 |---|---|---|---|
 | `GET /health/live` | 200 `{"status":"ok"}` | — | 프로세스만. 외부 의존성은 보지 않는다 |
-| `GET /health/ready` | 200 `{"status":"ok","checks":{"database":"ok"}}` | 503 `{"status":"unavailable","checks":{"database":"unavailable"}}` | `DATABASE_URL`로 읽기 전용 트랜잭션 `SELECT 1`, 연결 제한 2초 |
+| `GET /health/ready` | 200 `{"status":"ok","checks":{"database":"ok"}}` | 503 `{"status":"unavailable","checks":{"database":"unavailable"}}` | `DATABASE_URL`로 읽기 전용 트랜잭션 `SELECT 1`. 아래 시간 예산 |
 
 - `database` 값: `ok` · `unavailable`(연결·쿼리 실패) · `not_configured`(`DATABASE_URL` 없음, 503).
 - 배포 플랫폼이 그대로 읽도록 오류 공통 모양 대신 위 모양을 쓴다. `Cache-Control: no-store`.
 - 실패 응답·로그에 연결 문자열을 넣지 않는다(로그에는 예외 종류만).
+- **시간 예산**: 연결+쿼리 전체를 호출자는 최대 **3초**만 기다리고, 넘으면 503 `unavailable`. 확인 작업 자체의 제한은 libpq `connect_timeout` 2초(DSN의 호스트마다), 서버 `statement_timeout` 1초, TCP keepalive(2초 유휴 후 1초 간격 2회).
+- 확인 작업은 동시에 하나만 돈다. 앞선 확인이 아직 끝나지 않았으면(DB가 응답하지 않는 중) 새 연결을 만들지 않고 바로 503. 멈춘 DB 때문에 스레드·연결이 쌓이지 않게 하려는 것이다.
 
 ## 7. PLAN 3.2 "T03/T10에서 확정" 항목 구분
 
@@ -124,7 +133,7 @@
 | 오류 schema | 2절 모양, 기본 code 표, 500 정보 숨김, OpenAPI 선언 | 도메인별 code 목록 → 각 모듈 태스크 |
 | HTTP status | 3절 표, 400/409/422 구분 | — |
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
-| timeout | `/health/ready` DB 연결 2초만 | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), AI 작업 timeout → T13 |
+| timeout | `/health/ready` 전체 3초·연결 2초·statement 1초(6절) | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), AI 작업 timeout → T13 |
 | idempotency | 정하지 않음 | 관리자 POST(가격 등록, 공개, bulk-publish)의 `Idempotency-Key` 필요 여부 → T10 |
 | breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사·변경 승인 절차 → T10 |
 | 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 |

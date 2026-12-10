@@ -11,8 +11,11 @@
 """
 
 import logging
+import re
+import traceback
 from collections.abc import Mapping, Sequence
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -20,6 +23,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.request_id import REQUEST_ID_HEADER, get_request_id
 
@@ -129,7 +133,6 @@ def error_response(
     )
     response_headers = dict(headers or {})
     if body.error.request_id:
-        # 500 핸들러는 가장 바깥 미들웨어에서 돌기 때문에 헤더를 여기서 직접 붙인다.
         response_headers[REQUEST_ID_HEADER] = body.error.request_id
     return JSONResponse(
         status_code=status_code,
@@ -138,18 +141,46 @@ def error_response(
     )
 
 
+# 5xx 응답은 예외·AppError의 문구 대신 기본 문구만 쓴다(내부 문자열 노출 방지).
+# 헤더도 아래 목록만 그대로 전달한다.
+_SAFE_5XX_HEADERS = frozenset({"retry-after"})
+_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+
+
+def _safe_headers(status_code: int, headers: Mapping[str, str] | None) -> dict[str, str] | None:
+    if not headers:
+        return None
+    if status_code < 500:
+        return dict(headers)
+    return {k: v for k, v in headers.items() if k.lower() in _SAFE_5XX_HEADERS}
+
+
 async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
-    return error_response(request, exc.status_code, exc.code, exc.message, exc.details)
+    code = exc.code if _CODE_RE.fullmatch(exc.code) else code_for_status(exc.status_code)
+    if exc.status_code >= 500:
+        # 서버 쪽 실패. 메시지·details는 내부 사정(연결 정보 등)을 담을 수 있어 버린다.
+        logger.error(
+            "app_error status=%s code=%s request_id=%s",
+            exc.status_code,
+            code,
+            get_request_id(request),
+        )
+        return error_response(request, exc.status_code, code, message_for_status(exc.status_code))
+    return error_response(request, exc.status_code, code, exc.message, exc.details)
 
 
 async def _handle_http_exception(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, StarletteHTTPException)
-    # detail이 문자열이면 의도한 사용자 메시지로 본다. 그 외(dict 등)는 내부 정보일 수 있어 숨긴다.
+    # 4xx: detail이 문자열이면 의도한 사용자 메시지로 본다. 그 외(dict 등)는 숨긴다.
+    # 5xx: 항상 기본 문구.
     detail: Any = exc.detail  # 타입 선언은 str이지만 FastAPI HTTPException은 dict 등도 받는다
     message = (
         detail
-        if isinstance(detail, str) and detail and detail != _phrase(exc.status_code)
+        if exc.status_code < 500
+        and isinstance(detail, str)
+        and detail
+        and detail != _phrase(exc.status_code)
         else message_for_status(exc.status_code)
     )
     return error_response(
@@ -157,7 +188,7 @@ async def _handle_http_exception(request: Request, exc: Exception) -> JSONRespon
         exc.status_code,
         code_for_status(exc.status_code),
         message,
-        headers=dict(exc.headers) if exc.headers else None,
+        headers=_safe_headers(exc.status_code, exc.headers),
     )
 
 
@@ -177,17 +208,73 @@ async def _handle_validation_error(request: Request, exc: Exception) -> JSONResp
     return error_response(request, 422, "VALIDATION_ERROR", DEFAULT_MESSAGES[422], details)
 
 
-async def _handle_unexpected(request: Request, exc: Exception) -> JSONResponse:
-    # 원인은 서버 로그에만 남기고 응답에는 내부 정보를 넣지 않는다.
-    logger.exception("처리되지 않은 오류 (request_id=%s)", get_request_id(request))
-    return error_response(request, 500, "INTERNAL_ERROR", DEFAULT_MESSAGES[500])
+def _error_location(exc: BaseException) -> str:
+    # 예외 메시지 없이 코드 위치(파일:줄 함수)만. 마지막 3개 프레임.
+    frames = traceback.extract_tb(exc.__traceback__)[-3:]
+    return " <- ".join(f"{Path(f.filename).name}:{f.lineno} {f.name}" for f in reversed(frames))
+
+
+def log_unhandled(scope: Scope, exc: BaseException) -> None:
+    """처리되지 않은 예외를 허용된 정보만으로 기록한다.
+
+    예외 메시지·args·스택의 지역 값은 비밀(연결 문자열 등)을 담을 수 있으므로 남기지 않는다.
+    남기는 것: 요청 ID, 예외 클래스, 메서드, 경로 템플릿(실제 경로·쿼리 아님), 코드 위치.
+    """
+    state: Mapping[str, object] = scope.get("state", {})
+    route = scope.get("route")
+    route_path = getattr(route, "path", None)
+    error_type = type(exc)
+    logger.error(
+        "unhandled_error request_id=%s error_type=%s.%s method=%s route=%s at=%s",
+        state.get("request_id", "-"),
+        error_type.__module__,
+        error_type.__qualname__,
+        scope.get("method", "-"),
+        route_path if isinstance(route_path, str) else "-",
+        _error_location(exc),
+    )
+
+
+class UnhandledErrorMiddleware:
+    """처리되지 않은 예외를 공통 500으로 바꾸고, 예외를 다시 던지지 않는다.
+
+    Starlette의 `Exception` 핸들러(ServerErrorMiddleware)는 핸들러 실행 후 예외를 다시 던져
+    Uvicorn이 예외 메시지가 담긴 스택을 기록하고, 가장 바깥이라 CORS 헤더도 붙지 않는다.
+    그래서 CORS 안쪽에 이 미들웨어를 두고 여기서 끝낸다.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_tracking(message: Message) -> None:
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_tracking)
+        except Exception as exc:
+            log_unhandled(scope, exc)
+            if response_started:
+                # 이미 보낸 응답은 바꿀 수 없다. 연결을 끝내는 것은 서버에 맡긴다.
+                return
+            response = error_response(Request(scope), 500, "INTERNAL_ERROR", DEFAULT_MESSAGES[500])
+            await response(scope, receive, send)
 
 
 def register_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AppError, _handle_app_error)
     app.add_exception_handler(StarletteHTTPException, _handle_http_exception)
     app.add_exception_handler(RequestValidationError, _handle_validation_error)
-    app.add_exception_handler(Exception, _handle_unexpected)
+    # 미처리 예외는 UnhandledErrorMiddleware가 맡는다(main.create_app 미들웨어 순서 참고).
 
 
 # OpenAPI에 공통으로 붙이는 오류 응답 선언. FastAPI 기본 422(HTTPValidationError)를 대체한다.
