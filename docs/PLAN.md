@@ -1,6 +1,6 @@
 # ddooby-mart PLAN (v0.3 MVP)
 
-> 상태: 기술 결정 반영 초안 · 기준: ../SPEC.md · 기술 책임: Claude-main. 구현 전 상세 설계와 실제 저장소를 대조한다.
+> 상태: 기술 결정 반영 초안 · 기준: ../SPEC.md · 기술 책임: claude-main. 구현 전 상세 설계와 실제 저장소를 대조한다.
 
 ## 1. 전제와 기술 선택
 확정: Next.js App Router + React + TypeScript + Tailwind + shadcn/ui, FastAPI + Python + Pydantic + uv, Monorepo, 독립 배포, Modular Monolith Backend. Supabase PostgreSQL/Auth/Storage, SQLAlchemy 2.x + psycopg, Supabase SQL Migration 단일 기준(Alembic 및 운영 create_all 금지). REST /api/v1, OpenAPI 생성 타입 및 동일 출처 Next.js 프록시. OpenAI Python SDK/Structured Outputs/Pillow, Manifest/Service Worker/IndexedDB/ZXing. Vercel frontend, Render backend 우선 후보. Node LTS/pnpm, Supabase CLI/Docker. 세부 라이브러리 버전은 호환성 확인 후 lockfile 고정. 후보: TanStack Query, React Hook Form, Zod, Zustand(필요 시), Recharts, Dexie, openapi-typescript/openapi-fetch, HTTPX, PyJWT, Ruff, Pyright. 이유: 독립 API 및 Python AI 처리 확장, SEO/PWA, 운영 단순성. 대안 Next.js 풀스택은 초기 운영은 단순하나 Python 파이프라인 분리 비용 발생. 별도 MSA/Redis/Celery/Vector DB/OCR 엔진은 MVP 제외, 필요성 검증 후 추가.
@@ -67,4 +67,4 @@ Consumer routes: /, /region, /search, /categories/[id], /products/[id], /price-c
 Local + 격리 Test/Preview + Production. Vercel web, Render 우선 API Docker 후보(실제 지역/비용/cold start 검증 필요), Supabase 운영 DB. 테스트와 운영 키/DB/Storage 분리, 운영 DB reset 금지. 무료 인프라 개발·테스트, AI 월 $10 예산 정책(실행 전 예상비용 예약/동시성/재시도 제한 및 사용량 기록; 절대 상한 보장 아님), 실사용 backend 유료 전환 검토. 배포: 승인/QA→백업·호환 migration→API health→web→smoke. 실패 시 이전 앱 버전 복구와 DB 별도 복구 계획, 데이터 오류 정정·철회. 원격 변경은 사용자 승인 절차. 환경변수 후보 web: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, API_BASE_URL, NEXT_PUBLIC_DEFAULT_REGION_CODE. api: DATABASE_URL, SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_JWT_ISSUER/AUDIENCE, OPENAI_API_KEY, AI_EXTRACTION_MODEL, AI_FALLBACK_MODEL, AI_MONTHLY_BUDGET_USD, KCA_API_KEY, KAMIS_API_KEY/ID, CORS_ALLOWED_ORIGINS. 실제 값은 Git 금지, .env.example만.
 
 ## 7. 순서와 오픈 이슈
-T01 기반 및 실제 명령 확인 → T02/03 병렬 및 계약 → T04/05 DB·권한 → T06~09 도메인 → Q01 → T11~20 AI → Q02 → T21~31 PWA/실데이터 → Q03/R01. T10 CI는 초기부터 점진 적용. Claude-main: 버전, API 계약, migration 역할, 인덱스, 포트 충돌, job timeout, 모델 평가, hosting 검증. 사용자: 데이터 확보/권리, 브랜드/시안, 예산 변경, 정책 모호성 및 위험 수용. 실제 저장소/외부 서비스/비용/호환성 미검증. 자세한 태스크는 TASKS 참조.
+T01 기반 및 실제 명령 확인 → T02/03 병렬 및 계약 → T04/05 DB·권한 → T06~09 도메인 → Q01 → T11~20 AI → Q02 → T21~31 PWA/실데이터 → Q03/R01. T10 CI는 초기부터 점진 적용. claude-main: 버전, API 계약, migration 역할, 인덱스, 포트 충돌, job timeout, 모델 평가, hosting 검증. 사용자: 데이터 확보/권리, 브랜드/시안, 예산 변경, 정책 모호성 및 위험 수용. 실제 저장소/외부 서비스/비용/호환성 미검증. 자세한 태스크는 TASKS 참조.
