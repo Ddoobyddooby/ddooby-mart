@@ -112,9 +112,8 @@
     // Port to use for Supabase Studio.
     "port": 54323,
     // External URL of the API server that frontend connects to.
-    "api_url": "http://127.0.0.1",
-    // OpenAI API Key to use for Supabase AI in the Supabase Studio.
-    "openai_api_key": "env(OPENAI_API_KEY)"
+    "api_url": "http://127.0.0.1"
+    // openai_api_key 는 일부러 두지 않는다 (T01 리뷰 S2): 앱의 OPENAI_API_KEY 가 로컬 Studio 로 넘어가 청구되지 않게
   },
 
   // Email testing server. Emails sent with the local dev setup are not actually sent - rather, they
