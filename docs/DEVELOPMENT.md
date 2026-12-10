@@ -45,12 +45,12 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 158 통과 · 1 건너뜀(아래) |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래) |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버 `:8000`. 탭별 포트는 `pnpm api:dev --port 8002` | `/health/live` 200 확인 |
 
 - 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
-  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 159 통과 (2026-12-10)
+  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
 - `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`.
 - 루트 `pnpm lint`/`test`(pnpm -r)는 아직 apps/api를 포함하지 않는다. 합칠지는 T10(CI)에서 정한다.
 

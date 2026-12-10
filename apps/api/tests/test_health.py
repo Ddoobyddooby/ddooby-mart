@@ -1,4 +1,5 @@
 import os
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -20,7 +21,7 @@ def stalled_db() -> Iterator[StalledPostgres]:
     server = StalledPostgres()
     yield server
     server.close()
-    # 멈춘 확인 작업이 소켓 종료로 끝날 때까지 기다려 다음 테스트에 영향이 없게 한다.
+    # 가짜 DB가 연결을 끊으면 남은 확인 작업이 끝난다. 다음 테스트에 영향이 없게 기다린다.
     assert db_health.wait_until_idle(timeout=5)
 
 
@@ -89,7 +90,7 @@ def test_check_database_ends_within_budget_when_query_stalls(
     assert "dummy-secret" not in caplog.text
 
 
-def _always_ok(self: db_health.ReadyProbe, database_url: str) -> DatabaseStatus:
+def _always_ok(database_url: str) -> DatabaseStatus:
     return DatabaseStatus.OK
 
 
@@ -106,36 +107,50 @@ def _wait_for(predicate: Callable[[], bool], timeout: float) -> bool:
     return predicate()
 
 
-def test_resources_are_reclaimed_at_deadline_while_peer_keeps_socket_open(
+def test_checks_do_not_pile_up_while_previous_check_is_stuck(
     stalled_db: StalledPostgres,
 ) -> None:
-    # 재리뷰 1 재현 조건: TCP는 살아 있고(가짜 서버는 소켓을 닫지 않음) PG 응답만 멈춤.
-    started = time.monotonic()
-    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.UNAVAILABLE
-    elapsed = time.monotonic() - started
-
-    assert elapsed < 0.6  # 예산 안에서 정리까지 끝난다
+    assert check_database(stalled_db.url, budget=0.3) is DatabaseStatus.UNAVAILABLE
+    # 앞선 확인이 아직 남아 있으면(DB가 응답하지 않는 중) 새 연결 없이 바로 unavailable.
+    for _ in range(5):
+        started = time.monotonic()
+        assert check_database(stalled_db.url, budget=2.0) is DatabaseStatus.UNAVAILABLE
+        assert time.monotonic() - started < 0.1
     assert stalled_db.connections == 1
-    # 클라이언트(우리)가 연결을 끊었고, 확인 스레드·슬롯도 남지 않는다.
-    assert _wait_for(lambda: stalled_db.client_disconnects == 1, timeout=0.5)
-    assert _wait_for(lambda: not _ready_check_threads(), timeout=0.5)
-    assert db_health.wait_until_idle(timeout=0)
+    assert len(_ready_check_threads()) == 1
 
 
-def test_next_check_starts_fresh_after_deadline(
+def test_slot_is_released_when_database_closes_connection(
     stalled_db: StalledPostgres, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.UNAVAILABLE
-    assert _wait_for(lambda: not _ready_check_threads(), timeout=0.5)
+    assert check_database(stalled_db.url, budget=0.3) is DatabaseStatus.UNAVAILABLE
+    assert len(_ready_check_threads()) == 1
 
-    # 같은 멈춘 DB로 다시 확인하면 "busy"로 즉시 끝나지 않고 새 연결을 만든다.
-    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.UNAVAILABLE
-    assert stalled_db.connections == 2
-    assert _wait_for(lambda: stalled_db.client_disconnects == 2, timeout=0.5)
+    # DB(또는 OS)가 연결을 끊으면 남아 있던 확인 작업이 끝나고 슬롯이 풀린다.
+    stalled_db.drop_clients()
+    assert db_health.wait_until_idle(timeout=2)
+    assert _wait_for(lambda: not _ready_check_threads(), timeout=1)
 
-    # DB가 회복되면(성공하는 확인) 다음 요청은 ok.
-    monkeypatch.setattr(db_health.ReadyProbe, "_check", _always_ok)
+    # DB가 회복되면 다음 확인은 새로 시작해서 성공한다.
+    monkeypatch.setattr(db_health, "probe_database", _always_ok)
     assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.OK
+
+
+def test_other_sockets_are_not_affected(stalled_db: StalledPostgres) -> None:
+    # 재리뷰 2 재현 순서: 기한 초과 → DB가 연결을 끊음(libpq가 자기 fd를 닫음)
+    # → 같은 프로세스에서 새 소켓이 그 fd 번호를 재사용할 수 있음 → 새 소켓은 멀쩡해야 한다.
+    assert check_database(stalled_db.url, budget=0.3) is DatabaseStatus.UNAVAILABLE
+    stalled_db.drop_clients()
+    left, right = socket.socketpair()
+    try:
+        assert db_health.wait_until_idle(timeout=2)
+        left.sendall(b"ping")
+        assert right.recv(4) == b"ping"
+        right.sendall(b"pong")
+        assert left.recv(4) == b"pong"
+    finally:
+        left.close()
+        right.close()
 
 
 def test_thread_start_failure_releases_slot(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,9 +164,9 @@ def test_thread_start_failure_releases_slot(monkeypatch: pytest.MonkeyPatch) -> 
         original_start(self)
 
     monkeypatch.setattr(threading.Thread, "start", failing_once)
-    monkeypatch.setattr(db_health.ReadyProbe, "_check", _always_ok)
+    monkeypatch.setattr(db_health, "probe_database", _always_ok)
 
-    # 예외가 아니라 안전한 503(unavailable), 그리고 잠금이 회수되어 다음 호출은 정상.
+    # 예외가 아니라 안전한 unavailable(503). 잠금이 회수되어 다음 호출은 정상.
     assert check_database(UNREACHABLE_DATABASE_URL, budget=0.5) is DatabaseStatus.UNAVAILABLE
     assert db_health.wait_until_idle(timeout=0)
     assert check_database(UNREACHABLE_DATABASE_URL, budget=0.5) is DatabaseStatus.OK

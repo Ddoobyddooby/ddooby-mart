@@ -1,6 +1,7 @@
 """연결(인증)까지는 응답하고 쿼리에는 영원히 답하지 않는 가짜 PostgreSQL 서버.
 
-서버 쪽에서는 테스트가 끝날 때(close)까지 소켓을 닫지 않는다(TCP는 살아 있고 응답만 멈춘 DB).
+서버 쪽에서는 drop_clients()·close()를 부르기 전까지 소켓을 닫지 않는다
+(TCP는 살아 있고 응답만 멈춘 DB).
 
 readiness가 "연결 후 응답이 끊기는" DB에서도 예산 안에 끝나는지 확인하는 데 쓴다.
 """
@@ -92,6 +93,13 @@ class StalledPostgres:
             self._closed.wait()
         except (ConnectionError, OSError):
             pass
+
+    def drop_clients(self) -> None:
+        """서버(DB) 쪽에서 지금까지의 연결을 끊는다. 새 연결은 계속 받는다."""
+        for c in list(self._clients):
+            with contextlib.suppress(OSError):
+                c.shutdown(socket.SHUT_RDWR)
+            c.close()
 
     def close(self) -> None:
         self._closed.set()

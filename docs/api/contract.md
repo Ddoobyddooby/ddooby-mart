@@ -132,11 +132,15 @@
 - `database` 값: `ok` · `unavailable`(연결·쿼리 실패) · `not_configured`(`DATABASE_URL` 없음, 503).
 - 배포 플랫폼이 그대로 읽도록 오류 공통 모양 대신 위 모양을 쓴다. `Cache-Control: no-store`.
 - 실패 응답·로그에 연결 문자열을 넣지 않는다(로그에는 예외 종류만).
-- **시간 예산**: 연결+쿼리 전체가 최대 **3초**(정리 시간 0.25초 포함)이고, 넘으면 503 `unavailable`.
-  - 기한(2.75초)이 되면 서버가 확인용 연결의 **소켓을 직접 끊는다**. DB가 TCP를 열어 둔 채 응답만 멈춰도 연결·스레드가 남지 않고, 다음 요청은 새 확인을 시작한다.
-  - 연결 단계는 libpq `connect_timeout` 2초(DSN의 호스트마다)가 끝낸다. 기한이 지난 뒤 연결이 만들어지면 바로 닫는다.
-  - 서버 쪽 제한: `statement_timeout` 1초, TCP keepalive(2초 유휴 후 1초 간격 2회).
-- 확인 작업은 동시에 하나만 돈다. 앞선 확인이 정리 중이면 새 연결 없이 바로 503. 작업 스레드를 시작하지 못해도 슬롯을 돌려주고 503.
+- **시간 예산**(2026-12-10 사용자 결정으로 단순화): 호출자는 연결+쿼리 전체를 최대 **3초**만 기다리고, 넘으면 503 `unavailable`. 확인 작업 자체는 기다리지도, 강제로 끊지도 않는다.
+- 확인 작업을 끝내는 제한은 DB 연결 옵션에만 맡긴다.
+  - libpq `connect_timeout` 2초(DSN의 호스트마다)
+  - 서버 `statement_timeout` 1초
+  - TCP keepalive(2초 유휴 후 1초 간격 2회): 상대 호스트가 사라진 연결을 감지한다.
+  - `tcp_user_timeout` 3초: **Linux에서만** 효과가 있다(보낸 데이터의 ACK가 3초 없으면 끊음). macOS·Windows에서는 libpq가 무시한다.
+- 확인 작업은 동시에 하나만 돈다(single-flight). 앞선 확인이 남아 있으면 새 연결 없이 바로 503. 잠금은 스레드 시작 실패를 포함한 모든 경로에서 돌려준다.
+- 소켓·fd를 직접 다루지 않는다. 같은 프로세스의 다른 연결을 건드릴 수 있어서다(T03 재리뷰 2).
+- **남는 위험(2026-12-10 사용자 수용)**: TCP는 살아 있고 PostgreSQL만 응답하지 않으면 확인 작업 1개가 DB 또는 OS가 연결을 끊을 때까지 남고, 그동안 readiness는 503이다. DB가 멈춘 상태이므로 503은 정확한 신호로 본다. 강제 정리 기한은 T10 timeout 정책에서 다시 본다.
 
 ## 7. PLAN 3.2 "T03/T10에서 확정" 항목 구분
 
@@ -146,7 +150,7 @@
 | 오류 schema | 2절 모양, 기본 code 표, 500 정보 숨김, OpenAPI 선언 | 도메인별 code 목록 → 각 모듈 태스크 |
 | HTTP status | 3절 표, 400/409/422 구분 | — |
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
-| timeout | `/health/ready` 전체 3초·연결 2초·statement 1초(6절) | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), AI 작업 timeout → T13 |
+| timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → T10, AI 작업 timeout → T13 |
 | idempotency | 정하지 않음 | 관리자 POST(가격 등록, 공개, bulk-publish)의 `Idempotency-Key` 필요 여부 → T10 |
 | breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사·변경 승인 절차 → T10 |
 | 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 |
