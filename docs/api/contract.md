@@ -1,0 +1,116 @@
+# API 계약 초안 (T03)
+
+> 상태: 2026-12-10 T03 초안 · 작성 claude-2 · 근거 [PLAN 3.2절](../PLAN.md) · 구현 `apps/api/app/core/`
+> 이 문서는 **모든 엔드포인트에 공통인 규칙**만 다룬다. 엔드포인트별 요청·응답은 OpenAPI(`/openapi.json`)가 기준이다.
+> 7절 표에서 "T10"으로 남긴 항목은 아직 정하지 않았다.
+
+## 1. 기본
+
+| 항목 | 규칙 | 상태 |
+|---|---|---|
+| 버전 | 도메인 API는 `/api/v1` 아래. 상태 확인은 버전 밖 `/health/*` | T03 확정 |
+| 형식 | 요청·응답 본문은 JSON(`application/json; charset=utf-8`). 업로드(T11)는 별도 | T03 확정 |
+| 필드 이름 | `snake_case`. TS 타입은 OpenAPI에서 생성(T10)하므로 클라이언트에서 다시 바꾸지 않는다 | T03 제안 |
+| 시각 | ISO 8601, 시간대 포함(예: `2026-12-10T09:00:00+09:00`). 날짜만 필요하면 `YYYY-MM-DD` | T03 제안 |
+| 금액·단가 | 계산은 Decimal. JSON에서는 **문자열**(예: `"1290"`, `"12.90"`)로 보내 부동소수 오차를 막는다. Pydantic v2의 Decimal 기본 직렬화와 같다 | T03 제안, T09에서 가격 응답과 함께 확정 |
+| 요청 ID | 모든 응답에 `X-Request-ID` 헤더. 요청에 안전한 형식(`[A-Za-z0-9._-]{1,64}`)의 같은 헤더가 있으면 이어 쓰고, 없거나 형식이 다르면 서버가 만든다 | T03 확정 |
+| 문서 | `/openapi.json`, `/docs`(Swagger UI). ReDoc은 끈다. 운영에서 `/docs` 공개 여부는 배포 때 정한다 | 운영 노출은 미정 |
+
+## 2. 오류 응답
+
+성공이 아닌 모든 응답(4xx·5xx)은 아래 모양 하나만 쓴다. 예외: `/health/ready`의 503(6절).
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "입력값이 올바르지 않습니다.",
+    "details": [
+      { "loc": ["query", "limit"], "message": "Input should be greater than or equal to 1", "type": "greater_than_equal" }
+    ],
+    "request_id": "3f2a9c..."
+  }
+}
+```
+
+| 필드 | 뜻 |
+|---|---|
+| `code` | 클라이언트가 분기에 쓰는 값. 대문자 스네이크. **공개한 뒤 의미를 바꾸지 않는다** |
+| `message` | 사람이 읽는 한국어 설명. 문구는 바뀔 수 있으니 분기에 쓰지 않는다 |
+| `details` | 필드 단위 오류. 주로 422. 없으면 `[]` |
+| `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
+
+- 500 응답에는 예외 메시지·스택·SQL·연결 문자열을 넣지 않는다. 원인은 `request_id`와 함께 서버 로그에만 남긴다.
+- 도메인 오류는 `AppError(status, code, message)`로 던져 더 구체적인 `code`를 쓴다(예: `409 PRICE_ALREADY_REVOKED`). 도메인 코드는 각 모듈 태스크(T06~)에서 추가하고 이 문서 3절 표에 적는다.
+- OpenAPI에서는 모든 경로에 422·500을 `ErrorResponse`로 선언한다(FastAPI 기본 `HTTPValidationError` 대체).
+
+## 3. HTTP status 규칙
+
+| status | 기본 `code` | 쓰는 때 |
+|---|---|---|
+| 200 | — | 조회 성공, 수정(PATCH) 성공, 동작 요청(`POST .../publish` 등) 성공 |
+| 201 | — | 새 리소스 생성(POST). 응답 본문에 생성된 리소스를 담는다 |
+| 400 | `BAD_REQUEST` | 형식은 맞지만 해석할 수 없는 요청(예: 깨진 `cursor`) |
+| 401 | `UNAUTHORIZED` | 토큰 없음·만료·서명 불일치 (T05) |
+| 403 | `FORBIDDEN` | 인증은 됐지만 관리자 권한 없음 (T05) |
+| 404 | `NOT_FOUND` | 없는 경로·리소스. 비공개·미승인 데이터도 공개 API에서는 404로 숨긴다 |
+| 405 | `METHOD_NOT_ALLOWED` | 경로는 있지만 메서드가 다름. `Allow` 헤더 포함 |
+| 409 | `CONFLICT` 또는 도메인 코드 | 현재 상태와 충돌(중복 바코드, 이미 철회·공개된 항목) |
+| 413 | `PAYLOAD_TOO_LARGE` | 업로드 크기 초과 (T11) |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | 업로드 형식 불가 (T11) |
+| 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
+| 429 | `RATE_LIMITED` | 빈도 제한 (PLAN 3.3, 구현 시점 미정) |
+| 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
+| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애 |
+
+- 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다.
+- 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
+
+## 4. 목록 pagination (초안)
+
+커서 방식. 가격 이력처럼 계속 쌓이는 목록에서 중복·누락을 줄이려는 선택이다.
+
+요청: `GET /api/v1/products?limit=20&cursor=<next_cursor>`
+
+| 파라미터 | 규칙 |
+|---|---|
+| `limit` | 1~100, 기본 20. 범위 밖은 422 |
+| `cursor` | 이전 응답의 `next_cursor`. 최대 512자. 서버가 만든 불투명 값이라 클라이언트가 해석·조립하지 않는다. 해석 실패는 400 |
+
+응답:
+
+```json
+{ "items": [ ... ], "next_cursor": "eyJpZCI6..." }
+```
+
+- `next_cursor`가 `null`이면 마지막 페이지다.
+- `total`은 기본으로 주지 않는다(큰 테이블에서 count 비용). 관리자 목록에 필요하면 그 태스크에서 정한다.
+- 정렬 기준과 커서 인코딩(정렬 키 + id)은 엔드포인트별 구현(T06~)에서 정한다.
+- 구현: `app/core/pagination.py`의 `page_params`, `CursorPage[T]`. 아직 쓰는 엔드포인트는 없다(테스트 전용 경로로만 검증).
+
+## 5. 인증 전달 (자리만)
+
+관리자 API(`/api/v1/admin/*`)는 `Authorization: Bearer <Supabase JWT>`. 검증 규칙은 PLAN 3.3절, 구현은 T05.
+
+## 6. 상태 확인
+
+| 경로 | 성공 | 실패 | 확인 범위 |
+|---|---|---|---|
+| `GET /health/live` | 200 `{"status":"ok"}` | — | 프로세스만. 외부 의존성은 보지 않는다 |
+| `GET /health/ready` | 200 `{"status":"ok","checks":{"database":"ok"}}` | 503 `{"status":"unavailable","checks":{"database":"unavailable"}}` | `DATABASE_URL`로 읽기 전용 트랜잭션 `SELECT 1`, 연결 제한 2초 |
+
+- `database` 값: `ok` · `unavailable`(연결·쿼리 실패) · `not_configured`(`DATABASE_URL` 없음, 503).
+- 배포 플랫폼이 그대로 읽도록 오류 공통 모양 대신 위 모양을 쓴다. `Cache-Control: no-store`.
+- 실패 응답·로그에 연결 문자열을 넣지 않는다(로그에는 예외 종류만).
+
+## 7. PLAN 3.2 "T03/T10에서 확정" 항목 구분
+
+| 항목 | T03에서 정한 것 | 남긴 것 → 담당 |
+|---|---|---|
+| 오류 schema | 2절 모양, 기본 code 표, 500 정보 숨김, OpenAPI 선언 | 도메인별 code 목록 → 각 모듈 태스크 |
+| HTTP status | 3절 표, 400/409/422 구분 | — |
+| 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
+| timeout | `/health/ready` DB 연결 2초만 | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), AI 작업 timeout → T13 |
+| idempotency | 정하지 않음 | 관리자 POST(가격 등록, 공개, bulk-publish)의 `Idempotency-Key` 필요 여부 → T10 |
+| breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사·변경 승인 절차 → T10 |
+| 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 |
