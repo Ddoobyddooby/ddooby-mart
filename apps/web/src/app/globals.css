@@ -1,0 +1,57 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* 라이트 모드 전용(SPEC 2절: 다크 모드 MVP 제외). 색은 T02 B안 시안 기준. */
+:root {
+  --background: #ffffff;
+  --foreground: #16211d;
+  --surface: #ffffff;
+  --muted: #f3f6f4;
+  --muted-foreground: #55625c;
+  --header: #e4efea;
+  --primary: #0f5e4a;
+  --primary-foreground: #ffffff;
+  --accent: #eef4f1;
+  --border: #d8e1dd;
+  --ring: #0f5e4a;
+  --saving: #0f6b4f;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-header: var(--header);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-saving: var(--saving);
+  --radius-lg: var(--radius);
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, "Apple SD Gothic Neo",
+    "Noto Sans KR", "Malgun Gothic", sans-serif;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--color-muted);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    word-break: keep-all;
+  }
+  /* 키보드 포커스는 항상 보이게 한다 (SPEC 5절 접근성) */
+  :focus-visible {
+    outline: 3px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}

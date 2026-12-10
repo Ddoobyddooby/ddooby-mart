@@ -34,6 +34,10 @@ pnpm db:start          # Docker 실행 중이어야 함. 처음엔 이미지 내
 | `pnpm db:reset` | **로컬 DB만** 초기화 후 migration·seed 재적용 (`--local` 고정) | 종료 0 (migration 0개) |
 | `pnpm db:stop` | 로컬 Supabase 중지 | 종료 0 |
 | `pnpm lint` / `typecheck` / `test` / `build` | 모든 workspace의 같은 이름 스크립트 실행 | 종료 0 — **검사 대상 workspace 없음, 실제 검사는 미확인** |
+| `pnpm lint` / `typecheck` / `test` / `build` (T02 이후) | apps/web: ESLint(eslint-config-next) · `next typegen && tsc --noEmit` · Vitest · `next build` | 2026-12-10 T02 종료 0 — apps/web 실제 검사 |
+| `pnpm web:dev` | apps/web 개발 서버 (포트 3001, claude-1 기본) | 2026-12-10 T02 확인. 다른 포트: `pnpm --filter @ddooby-mart/web exec next dev --port <포트>` |
+| `pnpm web:build` / `web:start` | apps/web 운영 빌드 / 실행(3001) | build 종료 0 |
+| `pnpm web:lint` / `web:typecheck` / `web:test` | apps/web만 검사 | 종료 0 |
 
 ### 아직 없는 명령 (담당 태스크에서 추가)
 
@@ -66,5 +70,5 @@ pnpm db:start          # Docker 실행 중이어야 함. 처음엔 이미지 내
 ## 6. 미확인
 
 - Windows에서의 설치·실행 (Docker Desktop, corepack, uv)
-- 앱이 생긴 뒤의 lint/typecheck/test/build 실제 검사 (T02, T03)
+- 앱이 생긴 뒤의 lint/typecheck/test/build 실제 검사: apps/web은 T02에서 확인, apps/api는 T03
 - 원격(Preview/Production) Supabase · Vercel · Render 연결

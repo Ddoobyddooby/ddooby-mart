@@ -19,6 +19,7 @@
   - 선행: T01; 담당 경로 후보: `apps/web`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: UI 및 기본 접근성.
+  - 확인 메모(2026-12-10, claude-1, 브랜치 `feat/T02-web-layout`): apps/web — Next.js 16.5.1 App Router · React 19.3.1 · TypeScript 6.0.3 · Tailwind 4.3.5 · shadcn/ui(Button) · lucide-react · Pretendard 1.3.9 self-host. 공통 레이아웃(상단 지역·설정, 하단 탭 5개 `nav`+`aria-current`, 선택 탭 색+굵기+상단선), 홈 B안(검색·카테고리·오늘 특가·최근 조회, `src/mocks/home.ts` 한 곳의 예시 데이터 + "예시 데이터" 표시), 미지원 지역 빈 상태(`/?region=unsupported-example`), 나머지 탭·`/region`·`/settings` 자리 표시. 금액은 `lib/money.ts` `formatWon`/`formatPercent`에서만 표시 변환(산술 없음, 형식 오류는 "가격 확인 불가"), Vitest 50건. 루트 lint/typecheck/test/build 종료 0, 390×844·1280 화면 확인 → [docs/design/T02-home](design/T02-home/README.md). 미확인: 실제 기기·스크린리더, PWA(T21~), API 연결(T10 이후). QA: claude-main 요청 대기.
 
 - [ ] **T03** claude-2 — FastAPI health 및 API 계약 초안, 오류 응답·pytest 통과
   - 선행: T01; 담당 경로 후보: `apps/api`
