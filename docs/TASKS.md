@@ -15,17 +15,19 @@
   - QA: 환경 분리 검토.
   - 확인 메모(2026-12-10, claude-main, 브랜치 `feat/T01-monorepo-setup`): pnpm workspace 뼈대, Supabase CLI 3.6.0 고정, 로컬 Supabase 실행·`db:reset --local`·중지, 루트 명령 종료 0, 포트 충돌 없음 → [DEVELOPMENT](DEVELOPMENT.md). 미확인: Windows 실행, workspace가 없어 lint/typecheck/test/build는 실제 검사 없음(T02/T03), worktree별 DB 격리는 공유 로컬 DB로 시작하고 T04에서 재검토(2026-12-10 사용자 결정). QA: Codex-main 독립 리뷰 S2 1건(로컬 Studio가 앱 OPENAI_API_KEY 읽음) → 4d37f00에서 수정 → 재리뷰 1 **통과** (2026-12-10).
 
-- [ ] **T02** claude-1 — Next.js 공통 레이아웃, UI, lint/type/build 통과
+- [x] **T02** claude-1 — Next.js 공통 레이아웃, UI, lint/type/build 통과
   - 선행: T01; 담당 경로 후보: `apps/web`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: UI 및 기본 접근성.
   - 확인 메모(2026-12-10, claude-1, 브랜치 `feat/T02-web-layout`): apps/web — Next.js 16.5.1 App Router · React 19.3.1 · TypeScript 6.0.3 · Tailwind 4.3.5 · shadcn/ui(Button) · lucide-react · Pretendard 1.3.9 self-host. 공통 레이아웃(상단 지역·설정, 하단 탭 5개 `nav`+`aria-current`, 선택 탭 색+굵기+상단선), 홈 B안(검색·카테고리·오늘 특가·최근 조회, `src/mocks/home.ts` 한 곳의 예시 데이터 + "예시 데이터" 표시), 미지원 지역 빈 상태(`/?region=unsupported-example`), 나머지 탭·`/region`·`/settings` 자리 표시. 금액은 `lib/money.ts` `formatWon`/`formatPercent`에서만 표시 변환(산술 없음, 형식 오류는 "가격 확인 불가"), Vitest 50건. 루트 lint/typecheck/test/build 종료 0, 390×844·1280 화면 확인 → [docs/design/T02-home](design/T02-home/README.md). 미확인: 실제 기기·스크린리더, PWA(T21~), API 연결(T10 이후). QA: claude-main 요청 대기.
+  - QA(2026-12-10, claude-main 기록): Codex-main 독립 리뷰 S2 2건(하단 탭이 키보드 포커스 가림 — 반영 보류, 긴 금액 가로 넘침) → 810ac80 수정 → 재리뷰 1 **통과**. 미확인: 실기기 safe-area, 보조기기 음성 출력. PR #5.
 
-- [ ] **T03** claude-2 — FastAPI health 및 API 계약 초안, 오류 응답·pytest 통과
+- [x] **T03** claude-2 — FastAPI health 및 API 계약 초안, 오류 응답·pytest 통과
   - 선행: T01; 담당 경로 후보: `apps/api`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: API 계약 검토.
   - 확인 메모(2026-12-10, claude-2, 브랜치 `feat/T03-fastapi-health`): uv + Python 3.13 FastAPI 뼈대(`apps/api/app/{api,core,db,modules}`), `/health/live`·`/health/ready`(DB 읽기 전용 `SELECT 1`, 실패·미설정 503), `/openapi.json`·`/docs`, `/api/v1` 라우터 골격, 공통 오류 응답·request id·커서 pagination 초안, 금액 문자열 타입(`Won`·`DecimalStr`, 2026-12-10 사용자 확정 반영) → [API 계약 초안](api/contract.md). ruff·pyright(strict)·pytest 종료 0, 실제 로컬 DB로 ready 200 확인. 미확인: Windows 실행, timeout·idempotency·breaking change 정책(T10), 운영 `/docs` 노출 여부. QA 대기(Codex-main API 계약 검토).
+  - QA(2026-12-10, claude-main 기록): Codex-main 독립 리뷰 S1·S2·S3 → 재리뷰 1·2 반영 보류 유지 → 사용자 예외 승인으로 readiness 단순화(d8d2714) → 재리뷰 3 **통과**. 남는 위험(사용자 수용): TCP는 살아 있고 PG만 무응답이면 확인 작업 1개가 남고 그동안 readiness 503 — 강제 정리 기한은 T10. PR #3.
 
 - [ ] **T04** claude-2 — ERD, FK, 가격 이력, unique, role 및 migration reset 검증
   - 선행: T03; 담당 경로 후보: `supabase/migrations, apps/api/app/db`
