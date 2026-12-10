@@ -1,4 +1,5 @@
 import os
+import threading
 import time
 from collections.abc import Callable, Iterator
 
@@ -88,14 +89,72 @@ def test_check_database_ends_within_budget_when_query_stalls(
     assert "dummy-secret" not in caplog.text
 
 
-def test_check_database_does_not_pile_up_while_previous_check_is_stuck(
+def _always_ok(self: db_health.ReadyProbe, database_url: str) -> DatabaseStatus:
+    return DatabaseStatus.OK
+
+
+def _ready_check_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "db-ready-check" and t.is_alive()]
+
+
+def _wait_for(predicate: Callable[[], bool], timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def test_resources_are_reclaimed_at_deadline_while_peer_keeps_socket_open(
     stalled_db: StalledPostgres,
 ) -> None:
-    assert check_database(stalled_db.url, budget=0.3) is DatabaseStatus.UNAVAILABLE
-    # 앞선 확인이 아직 멈춰 있으면 새 연결을 만들지 않고 바로 unavailable.
+    # 재리뷰 1 재현 조건: TCP는 살아 있고(가짜 서버는 소켓을 닫지 않음) PG 응답만 멈춤.
     started = time.monotonic()
-    assert check_database(stalled_db.url, budget=2.0) is DatabaseStatus.UNAVAILABLE
-    assert time.monotonic() - started < 0.2
+    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.UNAVAILABLE
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 0.6  # 예산 안에서 정리까지 끝난다
+    assert stalled_db.connections == 1
+    # 클라이언트(우리)가 연결을 끊었고, 확인 스레드·슬롯도 남지 않는다.
+    assert _wait_for(lambda: stalled_db.client_disconnects == 1, timeout=0.5)
+    assert _wait_for(lambda: not _ready_check_threads(), timeout=0.5)
+    assert db_health.wait_until_idle(timeout=0)
+
+
+def test_next_check_starts_fresh_after_deadline(
+    stalled_db: StalledPostgres, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.UNAVAILABLE
+    assert _wait_for(lambda: not _ready_check_threads(), timeout=0.5)
+
+    # 같은 멈춘 DB로 다시 확인하면 "busy"로 즉시 끝나지 않고 새 연결을 만든다.
+    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.UNAVAILABLE
+    assert stalled_db.connections == 2
+    assert _wait_for(lambda: stalled_db.client_disconnects == 2, timeout=0.5)
+
+    # DB가 회복되면(성공하는 확인) 다음 요청은 ok.
+    monkeypatch.setattr(db_health.ReadyProbe, "_check", _always_ok)
+    assert check_database(stalled_db.url, budget=0.5) is DatabaseStatus.OK
+
+
+def test_thread_start_failure_releases_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_start = threading.Thread.start
+    calls = {"n": 0}
+
+    def failing_once(self: threading.Thread) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("can't start new thread")
+        original_start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_once)
+    monkeypatch.setattr(db_health.ReadyProbe, "_check", _always_ok)
+
+    # 예외가 아니라 안전한 503(unavailable), 그리고 잠금이 회수되어 다음 호출은 정상.
+    assert check_database(UNREACHABLE_DATABASE_URL, budget=0.5) is DatabaseStatus.UNAVAILABLE
+    assert db_health.wait_until_idle(timeout=0)
+    assert check_database(UNREACHABLE_DATABASE_URL, budget=0.5) is DatabaseStatus.OK
 
 
 def test_ready_endpoint_503_within_budget_when_query_stalls(

@@ -1,5 +1,7 @@
 """연결(인증)까지는 응답하고 쿼리에는 영원히 답하지 않는 가짜 PostgreSQL 서버.
 
+서버 쪽에서는 테스트가 끝날 때(close)까지 소켓을 닫지 않는다(TCP는 살아 있고 응답만 멈춘 DB).
+
 readiness가 "연결 후 응답이 끊기는" DB에서도 예산 안에 끝나는지 확인하는 데 쓴다.
 """
 
@@ -51,6 +53,9 @@ class StalledPostgres:
         self._clients: list[socket.socket] = []
         self._closed = threading.Event()
         self.queries_received = threading.Event()
+        self._count_lock = threading.Lock()
+        self.connections = 0  # 받아들인 연결 수
+        self.client_disconnects = 0  # 클라이언트가 먼저 끊은 연결 수(서버는 끊지 않는다)
         threading.Thread(target=self._serve, daemon=True).start()
 
     @property
@@ -67,6 +72,8 @@ class StalledPostgres:
             except OSError:
                 return
             self._clients.append(conn)
+            with self._count_lock:
+                self.connections += 1
             threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
 
     def _handle(self, conn: socket.socket) -> None:
@@ -74,9 +81,14 @@ class StalledPostgres:
             length = struct.unpack("!I", _read_exact(conn, 4))[0]
             _read_exact(conn, length - 4)  # StartupMessage
             conn.sendall(_HANDSHAKE)
-            # 이후 받은 쿼리에는 답하지 않는다.
+            # 이후 받은 쿼리에는 답하지 않고, 소켓도 먼저 닫지 않는다.
             if conn.recv(1):
                 self.queries_received.set()
+            while conn.recv(4096):
+                pass
+            # recv가 b""를 돌려줌 = 클라이언트가 연결을 끊었다.
+            with self._count_lock:
+                self.client_disconnects += 1
             self._closed.wait()
         except (ConnectionError, OSError):
             pass

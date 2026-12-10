@@ -14,6 +14,7 @@ import logging
 import re
 import traceback
 from collections.abc import Mapping, Sequence
+from email.utils import format_datetime, parsedate_to_datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -141,10 +142,45 @@ def error_response(
     )
 
 
-# 5xx 응답은 예외·AppError의 문구 대신 기본 문구만 쓴다(내부 문자열 노출 방지).
-# 헤더도 아래 목록만 그대로 전달한다.
-_SAFE_5XX_HEADERS = frozenset({"retry-after"})
+# 4xx AppError code의 형식. 5xx는 형식이 아니라 등록부(_PUBLIC_5XX_CODES)로 판단한다.
 _CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+
+# 5xx 응답·로그에 쓸 수 있는 공개 코드 등록부. 등록되지 않은 값은 형식이 맞아도
+# 내부 문자열일 수 있으므로 상태별 기본 코드로 바꾸고, 로그에도 원문을 남기지 않는다.
+# 새 5xx 코드는 docs/api/contract.md 3절에 적고 register_error_codes()로 등록한다.
+_PUBLIC_5XX_CODES: set[str] = {"INTERNAL_ERROR", "SERVICE_UNAVAILABLE", "DATABASE_UNAVAILABLE"}
+
+
+def register_error_codes(*codes: str) -> None:
+    for code in codes:
+        if not _CODE_RE.fullmatch(code):
+            raise ValueError("오류 코드는 대문자 스네이크(최대 64자)여야 합니다")
+        _PUBLIC_5XX_CODES.add(code)
+
+
+def is_public_error_code(code: str) -> bool:
+    return code in _PUBLIC_5XX_CODES
+
+
+# Retry-After: 지연 초(정수) 또는 IMF-fixdate HTTP 날짜만. 받은 값을 그대로 쓰지 않고
+# 검증한 값으로 다시 만든다.
+_DELAY_SECONDS_RE = re.compile(r"[0-9]{1,10}")
+_HTTP_DATE_RE = re.compile(
+    r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} "
+    r"(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} "
+    r"[0-9]{2}:[0-9]{2}:[0-9]{2} GMT"
+)
+
+
+def safe_retry_after(value: str) -> str | None:
+    if _DELAY_SECONDS_RE.fullmatch(value):
+        return str(int(value))
+    if _HTTP_DATE_RE.fullmatch(value):
+        try:
+            return format_datetime(parsedate_to_datetime(value), usegmt=True)
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 def _safe_headers(status_code: int, headers: Mapping[str, str] | None) -> dict[str, str] | None:
@@ -152,21 +188,29 @@ def _safe_headers(status_code: int, headers: Mapping[str, str] | None) -> dict[s
         return None
     if status_code < 500:
         return dict(headers)
-    return {k: v for k, v in headers.items() if k.lower() in _SAFE_5XX_HEADERS}
+    # 5xx: 검증한 Retry-After만 전달한다. 나머지 헤더는 버린다.
+    for key, value in headers.items():
+        if key.lower() == "retry-after":
+            retry_after = safe_retry_after(value)
+            return {"Retry-After": retry_after} if retry_after else None
+    return None
 
 
 async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
-    code = exc.code if _CODE_RE.fullmatch(exc.code) else code_for_status(exc.status_code)
     if exc.status_code >= 500:
         # 서버 쪽 실패. 메시지·details는 내부 사정(연결 정보 등)을 담을 수 있어 버린다.
+        registered = is_public_error_code(exc.code)
+        code = exc.code if registered else code_for_status(exc.status_code)
         logger.error(
-            "app_error status=%s code=%s request_id=%s",
+            "app_error status=%s code=%s code_registered=%s request_id=%s",
             exc.status_code,
             code,
+            registered,
             get_request_id(request),
         )
         return error_response(request, exc.status_code, code, message_for_status(exc.status_code))
+    code = exc.code if _CODE_RE.fullmatch(exc.code) else code_for_status(exc.status_code)
     return error_response(request, exc.status_code, code, exc.message, exc.details)
 
 

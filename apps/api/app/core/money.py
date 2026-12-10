@@ -37,28 +37,37 @@ def _normalize(value: Decimal) -> Decimal:
 
 
 def plain_length(value: Decimal) -> int:
-    """`format(value, "f")`가 만들 글자 수. 문자열을 만들기 전에 지수로 계산한다.
+    """정규화(`_normalize`) 후 `format(value, "f")`가 만들 글자 수. 문자열을 만들지 않고 계산한다.
 
     `Decimal("1E+100000000")`처럼 거대한 지수의 값을 문자열로 펼치지 않게 하려는 것이다.
+    유한한 값만 넣는다.
     """
     exponent = value.as_tuple().exponent
-    assert isinstance(exponent, int)  # 유한한 값만 들어온다
-    int_digits = max(value.adjusted() + 1, 1)
+    assert isinstance(exponent, int)
     frac_digits = max(-exponent, 0)
-    return (1 if value.is_signed() else 0) + int_digits + (frac_digits + 1 if frac_digits else 0)
+    frac_part = frac_digits + 1 if frac_digits else 0
+    if value.is_zero():
+        # 0은 부호를 없애고, 양의 지수여도 "0"으로 나온다(Decimal("0E+100") → "0").
+        return 1 + frac_part
+    int_digits = max(value.adjusted() + 1, 1)
+    return (1 if value.is_signed() else 0) + int_digits + frac_part
 
 
-def _check_server_decimal(value: Decimal, kind: str) -> None:
+def _check_finite(value: Decimal, kind: str) -> None:
     if not value.is_finite():
         raise ValueError(f"{kind}는 유한한 수여야 합니다")
+
+
+def _check_length(value: Decimal, kind: str) -> None:
     if plain_length(value) > MAX_LENGTH:
         raise ValueError(f"{kind}가 너무 깁니다")
 
 
 def _parse(value: object, pattern: re.Pattern[str], kind: str) -> Decimal:
     if isinstance(value, Decimal):
-        # 서버 코드가 만든 값. 형식은 이미 수이므로 범위만 확인한다.
-        _check_server_decimal(value, kind)
+        # 서버 코드가 만든 값. 형식은 이미 수이므로 유한성과 출력 길이만 확인한다.
+        _check_finite(value, kind)
+        _check_length(value, kind)
         return _normalize(value)
     if not isinstance(value, str):
         # JSON 숫자·bool 등. 부동소수 오차를 막으려고 문자열만 받는다.
@@ -70,15 +79,20 @@ def _parse(value: object, pattern: re.Pattern[str], kind: str) -> Decimal:
 
 def _parse_won(value: object) -> Decimal:
     kind = "원 단위 금액"
-    if isinstance(value, Decimal):
-        _check_server_decimal(value, kind)
-        integral = value.to_integral_value()
-        if value != integral:
-            # 실제 소수(1290.5)는 반올림하지 않고 거부한다.
-            raise ValueError(f"{kind}는 정수여야 합니다")
-        # Decimal("1290.00") → 1290. 수치가 정수인 서버 계산 결과는 받는다.
-        return _normalize(integral)
-    return _parse(value, _WON_RE, kind)
+    if not isinstance(value, Decimal):
+        return _parse(value, _WON_RE, kind)
+    # 서버 Decimal: 유한성 → 정수 여부 → 정규화한 출력 길이 순서로 본다.
+    _check_finite(value, kind)
+    if value != value.to_integral_value():
+        # 실제 소수(1290.5)는 반올림하지 않고 거부한다. 큰 지수에서도 문자열을 만들지 않는다.
+        raise ValueError(f"{kind}는 정수여야 합니다")
+    if value.is_zero():
+        return Decimal(0)  # Decimal("0E+100"), Decimal("-0.00") → 0
+    # 정수로 정규화한 출력 길이: 부호 + 정수 자릿수 (Decimal("<40자리>.0") → 40자)
+    if (1 if value.is_signed() else 0) + value.adjusted() + 1 > MAX_LENGTH:
+        raise ValueError(f"{kind}가 너무 깁니다")
+    # 길이를 확인했으므로 int 변환은 작다. Decimal("1290.00") → Decimal(1290)
+    return Decimal(int(value))
 
 
 def _parse_decimal(value: object) -> Decimal:
@@ -87,7 +101,8 @@ def _parse_decimal(value: object) -> Decimal:
 
 def to_plain_string(value: Decimal) -> str:
     """지수 표기 없는 고정 소수 문자열. 예: Decimal("1E+3") → "1000"."""
-    _check_server_decimal(value, "금액")
+    _check_finite(value, "금액")
+    _check_length(value, "금액")
     return format(_normalize(value), "f")
 
 

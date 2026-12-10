@@ -230,3 +230,46 @@ def test_serializer_refuses_unvalidated_huge_value() -> None:
     price = Price.model_construct(amount=Decimal("1E+100000000"))  # 검증 우회
     with pytest.raises(Exception, match="너무 깁니다"):
         price.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (Decimal("9" * 40 + ".0"), "9" * 40),  # 정규화 전 42자, 출력 40자 → 허용
+        (Decimal("9" * 40 + ".000"), "9" * 40),
+        (Decimal("-" + "9" * 39 + ".0"), "-" + "9" * 39),  # 부호 포함 40자
+        (Decimal("1E+39"), "1" + "0" * 39),  # 40자리
+        (Decimal("0E+100"), "0"),  # 양의 지수 0
+        (Decimal("-0E+100"), "0"),
+    ],
+)
+def test_won_server_decimal_length_uses_normalized_output(value: Decimal, expected: str) -> None:
+    assert won.dump_json(won.validate_python(value)).decode() == json.dumps(expected)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        Decimal("9" * 41 + ".0"),  # 출력 41자
+        Decimal("-" + "9" * 40),  # 부호 포함 41자
+        Decimal("1E+40"),  # 41자리
+        Decimal("1E-100000000"),  # 실제 소수, 큰 지수
+    ],
+)
+def test_won_server_decimal_over_limit_or_fraction_is_rejected(value: Decimal) -> None:
+    started = time.monotonic()
+    with pytest.raises(ValidationError):
+        won.validate_python(value)
+    assert time.monotonic() - started < 0.1
+
+
+def test_decimal_server_zero_with_positive_exponent() -> None:
+    assert dec.dump_json(dec.validate_python(Decimal("0E+100"))).decode() == '"0"'
+
+
+def test_won_json_string_limit_unchanged() -> None:
+    assert won.validate_python("9" * 40) == Decimal("9" * 40)
+    with pytest.raises(ValidationError):
+        won.validate_python("9" * 41)
+    with pytest.raises(ValidationError):
+        won.validate_python("9" * 40 + ".0")  # JSON 문자열의 소수는 계속 거부

@@ -7,11 +7,24 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from app.core.errors import AppError, ErrorDetail, ErrorResponse
+from app.core.errors import AppError, ErrorDetail, ErrorResponse, register_error_codes
 
 DUMMY_SECRET = "dummy-secret"
 DUMMY_DSN = f"postgresql://u:{DUMMY_SECRET}@h/db"
 ORIGIN = "http://127.0.0.1:3000"
+DUMMY_CODE = "DB_PASSWORD_DUMMY_SECRET_9F2A"
+
+RETRY_AFTER_CASES = {
+    "secret": DUMMY_DSN,
+    "secret-upper": DUMMY_CODE,
+    "delay": "5",
+    "date": "Wed, 21 Oct 2026 07:28:00 GMT",
+    "bad-date": "Wed, 32 Oct 2026 07:28:00 GMT",
+    "neg": "-5",
+    "space": " 5",
+    "float": "5.0",
+    "huge": "1" * 11,
+}
 
 
 def _leaky_app(app_factory: Callable[..., FastAPI]) -> FastAPI:
@@ -41,6 +54,19 @@ def _leaky_app(app_factory: Callable[..., FastAPI]) -> FastAPI:
     @app.get("/_test/app-bad-code")
     def app_bad_code() -> None:
         raise AppError(502, f"BAD {DUMMY_SECRET}", "x")
+
+    @app.get("/_test/http-503-retry/{value}")
+    def http_503_retry(value: str) -> None:
+        raise HTTPException(status_code=503, headers={"Retry-After": RETRY_AFTER_CASES[value]})
+
+    @app.get("/_test/app-503-unregistered")
+    def app_503_unregistered() -> None:
+        # 대문자·숫자·밑줄 형식은 맞지만 등록되지 않은 코드(내부값이 섞인 경우)
+        raise AppError(503, DUMMY_CODE, "x")
+
+    @app.get("/_test/app-503-retry")
+    def app_503_retry() -> None:
+        raise HTTPException(status_code=500, headers={"Retry-After": DUMMY_SECRET})
 
     @app.get("/_test/crash/{item_id}")
     def crash(item_id: str) -> None:
@@ -157,3 +183,73 @@ def test_unhandled_500_has_no_cors_header_for_other_origin(
 
     assert res.status_code == 500
     assert "access-control-allow-origin" not in res.headers
+
+
+@pytest.mark.parametrize(
+    "case", ["secret", "secret-upper", "bad-date", "neg", "space", "float", "huge"]
+)
+def test_5xx_drops_invalid_retry_after(
+    client_and_logs: tuple[TestClient, pytest.LogCaptureFixture], case: str
+) -> None:
+    client, caplog = client_and_logs
+    res = client.get(f"/_test/http-503-retry/{case}")
+
+    assert res.status_code == 503
+    assert "retry-after" not in res.headers
+    assert res.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    _assert_no_secret(res.text, dict(res.headers), caplog.text)
+    assert "DUMMY_SECRET" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [("delay", "5"), ("date", "Wed, 21 Oct 2026 07:28:00 GMT")],
+)
+def test_5xx_keeps_valid_retry_after(
+    client_and_logs: tuple[TestClient, pytest.LogCaptureFixture], case: str, expected: str
+) -> None:
+    client, _ = client_and_logs
+    res = client.get(f"/_test/http-503-retry/{case}")
+
+    assert res.status_code == 503
+    assert res.headers["retry-after"] == expected
+
+
+def test_app_error_5xx_unregistered_code_is_replaced_in_body_and_logs(
+    client_and_logs: tuple[TestClient, pytest.LogCaptureFixture],
+) -> None:
+    client, caplog = client_and_logs
+    res = client.get("/_test/app-503-unregistered")
+
+    assert res.status_code == 503
+    assert res.json()["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert DUMMY_CODE not in res.text
+    assert all(DUMMY_CODE not in v for v in res.headers.values())
+    assert DUMMY_CODE not in caplog.text
+    assert "code_registered=False" in caplog.text
+
+
+def test_registered_public_code_is_kept(
+    client_and_logs: tuple[TestClient, pytest.LogCaptureFixture],
+) -> None:
+    client, caplog = client_and_logs
+    res = client.get("/_test/app-503")
+
+    assert res.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
+    assert "code=DATABASE_UNAVAILABLE code_registered=True" in caplog.text
+
+
+def test_retry_after_on_500_with_secret_is_dropped(
+    client_and_logs: tuple[TestClient, pytest.LogCaptureFixture],
+) -> None:
+    client, caplog = client_and_logs
+    res = client.get("/_test/app-503-retry")
+
+    assert res.status_code == 500
+    assert "retry-after" not in res.headers
+    _assert_no_secret(res.text, dict(res.headers), caplog.text)
+
+
+def test_register_error_codes_rejects_bad_format() -> None:
+    with pytest.raises(ValueError):
+        register_error_codes("bad code")
