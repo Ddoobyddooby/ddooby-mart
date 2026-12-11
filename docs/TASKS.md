@@ -39,10 +39,14 @@
   - QA(2026-12-11, claude-main 기록): 듀얼 리뷰(WORKFLOW 8.8, codex-main은 `/new` 새 대화로 진행). 1차 codex-main 반영 보류(S1 정정 순환·마트별 상품 재매핑·타 마트 출처, S2 RR 경합·함수 기본 권한) / claude-review S2 3·S3 6 → 수정 b44d8ad → 재리뷰 1: claude-review 통과, codex-main 보류 유지(S1 출처 조회 경합, S2 시간 역전) → 수정 4ac5847 → 재리뷰 2 **둘 다 통과**. 원문 [codex](../.codex-out/T04-review.md) · [claude-review](../.claude-out/T04-review.md). 최종 DB 포함 api:check 626 통과(claude-2·claude-main·codex-main 격리 DB).
   - 넘김(상세 [스키마 문서](db/schema.md) 7절): T05 내부 역할(Auth hook 등) 함수 EXECUTE 명시 grant · T07 products 식별 열 불변, 매장 내 바코드 · T08 40001 재시도·시계 역행 CHECK 오류의 재시도 응답 매핑, 출처-가격 기간 불일치, 기간 불명 행사 확정 흐름, 출처 UUID 재사용 금지(운영 이관 포함) · T09 정정 체인 대표가, published_at을 증분 커서로 쓰지 않기(F-11) · T17 한 트랜잭션 내 행별 공개 시각, 공개 흐름 변경 시 published_at 규칙. 후속 BEFORE 트리거는 guard_* 뒤 실행 순서 주의.
 
-- [ ] **T05** claude-1/2 — 관리자 JWT·권한, 비관리자 거부 및 DB 역할 검증
+- [x] **T05** claude-1/2 — 관리자 JWT·권한, 비관리자 거부 및 DB 역할 검증
   - 선행: T02,T03,T04; 담당 경로 후보: `web/admin/login, api/core/security`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 인증/보안.
+  - 결정(2026-12-11 사용자): 이메일+비밀번호 로그인, 공개 가입 비활성화, 2단계 인증(TOTP)은 공개 전 별도 작업. claude-main: 오류 코드는 기존 계약 `UNAUTHORIZED`/`FORBIDDEN`, `display_name` nullable, `admin_users` 쓰기는 서버 스크립트만.
+  - 확인 메모(2026-12-11): API(claude-2, PR #11) JWKS 검증·`require_admin` 라우터 단위 강제·`GET /api/v1/admin/me`·`pnpm admin:create`·`pnpm api:role-sql` → [API 계약 5절](api/contract.md), DB·Auth 포함 api:check 723 통과. 웹(claude-1, PR #12) `/admin/login`·접근 차단·같은 출처 프록시(토큰은 관리자 경로만, CSRF Origin 확인, 본문 스트림 1MiB)·httpOnly 세션 → [T05-admin](design/T05-admin/README.md), 루트 검사·테스트 154 통과. 통합(claude-1, 리뷰 전) 7항목 통과, 병합 전 재확인(claude-main, ego-browser): 실제 API로 로그인→/admin 200·me no-store·document.cookie 빈 값·로그아웃 후 401, 서버 로그 비밀값 0, 테스트 계정·역할 정리. 미확인: 토큰 만료 후 refresh 경로, 운영 Auth 설정(배포 점검 목록), Windows.
+  - QA(2026-12-11): claude-review 보안 리뷰 대행(WORKFLOW 8.8 보안 필터 대비) → 지적 있음, 반영 보류 아님(S2 2·S3 7) → 수정 06c89cb(API)·9d15a9b(웹), claude-main diff·재검사 확인. 원문 [T05-review](../.claude-out/T05-review.md).
+  - 공개 전 필수(R01 전): 관리자 2단계 인증(TOTP, aal2 검사), 로그인 시도 제한(웹 서버 경유라 Supabase IP 제한이 서버 IP에 걸림 — 앱 수준 IP·이메일 제한/CAPTCHA, 리뷰 S2-2).
 
 - [ ] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
   - 선행: T04,T05; 담당 경로 후보: `region/store/category modules and admin UI`
@@ -197,6 +201,7 @@
   - 선행: Q03; 담당 경로 후보: `승인된 배포 설정`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 게이트 확인.
+  - 공개 전 확인(T05 넘김): 관리자 2단계 인증, 로그인 시도 제한, 운영 Auth 설정 점검 목록(docs/DEVELOPMENT.md).
 
 ## v0.4 — 스마트 장보기
 
