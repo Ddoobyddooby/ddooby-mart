@@ -193,6 +193,7 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 - 로컬 DB는 Docker 안 Supabase다. 운영 DB에는 `db:reset`·테스트를 하지 않는다 (`db:reset`은 `--local` 고정).
 - 운영·Preview 키는 Git에 넣지 않는다 (`.gitignore`, `.env.example`만 추적). 저장 위치: web은 Vercel 환경변수, api는 Render 환경변수 (배포 시 확정).
 - 로컬 앱 키는 앱별 파일에만 둔다: `apps/web/.env.local`, `apps/api/.env`. **셸에 export하거나 루트·`supabase/`의 `.env`에 두지 않는다** — Supabase CLI가 그 값을 읽는다.
+- web(T05): `NEXT_PUBLIC_SUPABASE_URL`·`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`(공개 값, `next build` 때 번들에 들어가므로 바꾸면 다시 빌드)와 서버 전용 `API_BASE_URL`(같은 출처 프록시 `/api/v1/*`와 관리자 확인이 부르는 FastAPI 주소, 탭별 API 포트로 맞춘다). secret key는 web에 두지 않는다.
 - 로컬 Studio의 AI 기능(`studio.openai_api_key`)은 쓰지 않는다. 앱의 `OPENAI_API_KEY`가 Studio 컨테이너로 넘어가 청구될 수 있어서 설정에서 뺐다 (T01 리뷰 S2).
 - **결정(2026-12-10, 사용자)**: 로컬 Supabase **하나를 worktree들이 공유**한다 (고정 포트, 한 번에 하나만 실행).
   DB 작업이 겹치기 시작하는 T04에서 다시 판단한다. 대안: Supabase CLI 3.6의 실험 기능(worktree마다 별도 스택).

@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./globals.css";
-import { BottomNav } from "@/components/layout/bottom-nav";
 
 export const metadata: Metadata = {
   title: { default: "동네 장보기 가격 비교", template: "%s · 동네 장보기 가격 비교" },
@@ -14,15 +13,11 @@ export const viewport: Viewport = {
   themeColor: "#e4efea",
 };
 
+/** 공통 뼈대만 둔다. 소비자 화면은 (consumer)/layout, 관리자 화면은 admin/layout이 각자 레이아웃을 가진다. */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="ko">
-      <body className="antialiased">
-        <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col bg-background shadow-sm">
-          {children}
-        </div>
-        <BottomNav />
-      </body>
+      <body className="antialiased">{children}</body>
     </html>
   );
 }
