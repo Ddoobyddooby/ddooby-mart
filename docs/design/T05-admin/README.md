@@ -16,6 +16,17 @@
 - 로그인·로그아웃은 서버 액션(Next.js가 Origin 확인). 세션 쿠키는 httpOnly. 브라우저용 Supabase 클라이언트는 쓰지 않는다
 - 응답은 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `<meta name="robots" content="noindex, nofollow">`
 
+## 공개 전 점검 (리뷰 S2-2, 2026-12-11 — 코드 수정 없음)
+
+- 로그인은 서버 액션이 Supabase Auth를 부르므로, Supabase의 IP별 로그인 제한(로컬 `auth.rate_limit.sign_in_sign_ups` 5분당 30회)은 **사용자 IP가 아니라 웹 서버 IP**로 센다(추정, 공유 Auth를 막지 않으려고 실측 안 함). 그래서
+  - 한 사람이 실패를 반복하면 같은 웹 서버를 거치는 모든 관리자 로그인이 429가 될 수 있다(가용성)
+  - 공격자 IP별 제한은 없고, 웹 서버 인스턴스가 늘면 한도도 늘어난다. 2단계 인증 전까지는 이 제한과 비밀번호 12자가 방어의 전부다
+- 공개 배포 전에 하나 이상 적용할 후보
+  - 앱 수준 제한: 서버 액션에서 배포 플랫폼이 보증하는 클라이언트 IP 헤더와 이메일 기준으로 실패 횟수를 센다
+  - Supabase Auth CAPTCHA(`auth.captcha`, `signInWithPassword`의 `captchaToken`)
+  - 2단계 인증(TOTP) 일정을 공개 전으로 확정
+- 운영 Supabase의 rate limit 기준 IP는 배포 환경에서 확인한다
+
 ## 구현 캡처 (`impl/`, 2026-12-11, `next start` + 계약 목 API)
 
 | 파일 | 내용 |

@@ -48,6 +48,56 @@ export function isAdminPath(pathname: string): boolean {
   return pathname === `${API_PREFIX}/admin` || pathname.startsWith(`${API_PREFIX}/admin/`);
 }
 
+/**
+ * 이 요청에 실을 세션 토큰. 관리자 경로(/api/v1/admin, /api/v1/admin/*)에만 토큰을 싣고,
+ * 공개 경로는 세션을 읽지도 않는다(리뷰 S3-1: 최소 권한, 공개 응답이 토큰에 따라 달라져 캐시되는 일 방지).
+ */
+export async function upstreamAccessToken(
+  pathname: string,
+  getToken: () => Promise<string | null>,
+): Promise<string | null> {
+  return isAdminPath(pathname) ? getToken() : null;
+}
+
+export type BodyReadResult = { ok: true; body: Uint8Array<ArrayBuffer> | undefined } | { ok: false; reason: "too_large" };
+
+/**
+ * 요청 본문을 읽되 누적 바이트가 limit를 넘는 순간 읽기를 멈추고 스트림을 취소한다(리뷰 S3-2).
+ * Content-Length가 limit보다 크면 읽기 전에 거부한다. chunked(Content-Length 없음)도 같은 상한.
+ */
+export async function readBodyWithLimit(
+  stream: ReadableStream<Uint8Array> | null,
+  contentLength: string | null,
+  limit: number = MAX_BODY_BYTES,
+): Promise<BodyReadResult> {
+  if (contentLength !== null && /^[0-9]+$/.test(contentLength.trim()) && Number(contentLength.trim()) > limit) {
+    await stream?.cancel().catch(() => undefined);
+    return { ok: false, reason: "too_large" };
+  }
+  if (!stream) return { ok: true, body: undefined };
+
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      await reader.cancel().catch(() => undefined);
+      return { ok: false, reason: "too_large" };
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, body };
+}
+
 /** API로 보낼 헤더를 새로 만든다. 인증은 세션 토큰만 쓴다(브라우저가 보낸 Authorization은 버림). */
 export function buildUpstreamHeaders(incoming: Headers, accessToken: string | null): Headers {
   const headers = new Headers();

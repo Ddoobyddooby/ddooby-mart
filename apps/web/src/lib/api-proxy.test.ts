@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildResponseHeaders,
@@ -7,6 +7,8 @@ import {
   isAdminPath,
   isSameOriginRequest,
   proxyErrorResponse,
+  readBodyWithLimit,
+  upstreamAccessToken,
 } from "./api-proxy";
 
 const BASE = new URL("http://127.0.0.1:8000");
@@ -152,5 +154,86 @@ describe("proxyErrorResponse", () => {
     await expect(response.json()).resolves.toEqual({
       error: { code: "FORBIDDEN", message: "허용하지 않는 요청입니다.", details: [], request_id: "r9" },
     });
+  });
+});
+
+describe("upstreamAccessToken (리뷰 S3-1)", () => {
+  it.each(["/api/v1/admin", "/api/v1/admin/me", "/api/v1/admin/stores/1"])("관리자 경로 %s는 세션 토큰을 싣는다", async (p) => {
+    const getToken = vi.fn(async () => "session.jwt");
+    await expect(upstreamAccessToken(p, getToken)).resolves.toBe("session.jwt");
+    expect(getToken).toHaveBeenCalledOnce();
+  });
+
+  it.each(["/api/v1/products", "/api/v1/regions", "/api/v1/administrator", "/api/v1/products/admin"])(
+    "공개 경로 %s는 세션을 읽지 않고 토큰 없음",
+    async (p) => {
+      const getToken = vi.fn(async () => "session.jwt");
+      const token = await upstreamAccessToken(p, getToken);
+      expect(token).toBeNull();
+      expect(getToken).not.toHaveBeenCalled();
+      // 로그인한 관리자가 공개 API를 불러도 Authorization이 실리지 않는다
+      const headers = buildUpstreamHeaders(new Headers({ authorization: "Bearer attacker", cookie: "sb=1" }), token);
+      expect(headers.has("authorization")).toBe(false);
+    },
+  );
+});
+
+function streamOf(chunks: number[], onCancel?: () => void, onPull?: () => void): ReadableStream<Uint8Array> {
+  let i = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      onPull?.();
+      const size = chunks[i++];
+      if (size === undefined) controller.close();
+      else controller.enqueue(new Uint8Array(size).fill(97));
+    },
+    cancel() {
+      onCancel?.();
+    },
+  });
+}
+
+describe("readBodyWithLimit (리뷰 S3-2)", () => {
+  it("상한 이하면 본문을 그대로 모은다", async () => {
+    const result = await readBodyWithLimit(streamOf([3, 4]), null, 10);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.body?.byteLength).toBe(7);
+  });
+
+  it("정확히 상한이면 허용", async () => {
+    const result = await readBodyWithLimit(streamOf([5, 5]), "10", 10);
+    expect(result.ok).toBe(true);
+  });
+
+  it("본문이 없으면 undefined", async () => {
+    await expect(readBodyWithLimit(null, null, 10)).resolves.toEqual({ ok: true, body: undefined });
+  });
+
+  it("Content-Length가 상한보다 크면 읽기 전에 거부하고 스트림을 취소", async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const stream = streamOf([1], () => (cancelled = true), () => pulls++);
+    await expect(readBodyWithLimit(stream, "11", 10)).resolves.toEqual({ ok: false, reason: "too_large" });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThanOrEqual(1); // start 직후 자동 pull 1회 외에는 읽지 않음
+  });
+
+  it("chunked(Content-Length 없음): 넘는 순간 멈추고 나머지는 읽지 않는다", async () => {
+    let pulls = 0;
+    let cancelled = false;
+    const chunks = [4, 4, 4, 4, 4, 4, 4, 4];
+    const result = await readBodyWithLimit(streamOf(chunks, () => (cancelled = true), () => pulls++), null, 10);
+    expect(result).toEqual({ ok: false, reason: "too_large" });
+    expect(cancelled).toBe(true);
+    expect(pulls).toBeLessThan(chunks.length);
+  });
+
+  it("Content-Length를 작게 속여도 실제 바이트로 거부", async () => {
+    await expect(readBodyWithLimit(streamOf([6, 6]), "1", 10)).resolves.toEqual({ ok: false, reason: "too_large" });
+  });
+
+  it("형식이 이상한 Content-Length는 무시하고 실제 바이트로 판단", async () => {
+    const result = await readBodyWithLimit(streamOf([2]), "abc", 10);
+    expect(result.ok).toBe(true);
   });
 });

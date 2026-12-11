@@ -9,13 +9,15 @@ import {
   isSameOriginRequest,
   newRequestId,
   proxyErrorResponse,
+  readBodyWithLimit,
+  upstreamAccessToken,
 } from "@/lib/api-proxy";
 import { getApiBaseUrl } from "@/lib/env";
 import { getSessionAccessToken } from "@/lib/supabase/server";
 
 /**
  * 같은 출처 프록시: 브라우저 → /api/v1/* → API_BASE_URL/api/v1/*.
- * 세션 쿠키의 access token을 Authorization에 붙인다. 쿠키·Host는 API로 넘기지 않는다.
+ * 관리자 경로(/api/v1/admin/*)에만 세션 쿠키의 access token을 Authorization에 붙인다. 쿠키·Host는 API로 넘기지 않는다.
  * 토큰·쿠키·본문은 로그에 남기지 않는다.
  */
 export const dynamic = "force-dynamic";
@@ -48,19 +50,17 @@ async function handle(request: Request): Promise<Response> {
     return proxyErrorResponse(404, "NOT_FOUND", "요청한 주소를 찾을 수 없습니다.", { requestId });
   }
 
-  let body: ArrayBuffer | undefined;
+  let body: Uint8Array<ArrayBuffer> | undefined;
   if (method !== "GET" && method !== "HEAD") {
-    const declared = Number(request.headers.get("content-length") ?? "0");
-    if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    const read = await readBodyWithLimit(request.body, request.headers.get("content-length"), MAX_BODY_BYTES);
+    if (!read.ok) {
       return proxyErrorResponse(413, "PAYLOAD_TOO_LARGE", "요청 본문이 너무 큽니다.", { requestId });
     }
-    body = await request.arrayBuffer();
-    if (body.byteLength > MAX_BODY_BYTES) {
-      return proxyErrorResponse(413, "PAYLOAD_TOO_LARGE", "요청 본문이 너무 큽니다.", { requestId });
-    }
+    body = read.body;
   }
 
-  const headers = buildUpstreamHeaders(request.headers, await getSessionAccessToken());
+  // 세션 토큰은 관리자 경로에만 싣는다(공개 경로는 세션을 읽지 않음)
+  const headers = buildUpstreamHeaders(request.headers, await upstreamAccessToken(pathname, getSessionAccessToken));
   headers.set("x-request-id", requestId);
 
   let upstream: Response;
