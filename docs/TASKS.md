@@ -13,21 +13,21 @@
   - 선행: —; 담당 경로 후보: `root, docs, config`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 환경 분리 검토.
-  - 확인 메모(2026-12-10, claude-main, 브랜치 `feat/T01-monorepo-setup`): pnpm workspace 뼈대, Supabase CLI 3.6.0 고정, 로컬 Supabase 실행·`db:reset --local`·중지, 루트 명령 종료 0, 포트 충돌 없음 → [DEVELOPMENT](DEVELOPMENT.md). 미확인: Windows 실행, workspace가 없어 lint/typecheck/test/build는 실제 검사 없음(T02/T03), worktree별 DB 격리는 공유 로컬 DB로 시작하고 T04에서 재검토(2026-12-10 사용자 결정). QA: Codex-main 독립 리뷰 S2 1건(로컬 Studio가 앱 OPENAI_API_KEY 읽음) → 4d37f00에서 수정 → 재리뷰 1 **통과** (2026-12-10).
+  - 확인 메모(2026-12-10, claude-main, 브랜치 `feat/T01-monorepo-setup`): pnpm workspace 뼈대, Supabase CLI 3.6.0 고정, 로컬 Supabase 실행·`db:reset --local`·중지, 루트 명령 종료 0, 포트 충돌 없음 → [DEVELOPMENT](DEVELOPMENT.md). 미확인: Windows 실행, workspace가 없어 lint/typecheck/test/build는 실제 검사 없음(T02/T03), worktree별 DB 격리는 공유 로컬 DB로 시작하고 T04에서 재검토(2026-12-10 사용자 결정). QA: codex-main 독립 리뷰 S2 1건(로컬 Studio가 앱 OPENAI_API_KEY 읽음) → 4d37f00에서 수정 → 재리뷰 1 **통과** (2026-12-10).
 
 - [x] **T02** claude-1 — Next.js 공통 레이아웃, UI, lint/type/build 통과
   - 선행: T01; 담당 경로 후보: `apps/web`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: UI 및 기본 접근성.
   - 확인 메모(2026-12-10, claude-1, 브랜치 `feat/T02-web-layout`): apps/web — Next.js 16.5.1 App Router · React 19.3.1 · TypeScript 6.0.3 · Tailwind 4.3.5 · shadcn/ui(Button) · lucide-react · Pretendard 1.3.9 self-host. 공통 레이아웃(상단 지역·설정, 하단 탭 5개 `nav`+`aria-current`, 선택 탭 색+굵기+상단선), 홈 B안(검색·카테고리·오늘 특가·최근 조회, `src/mocks/home.ts` 한 곳의 예시 데이터 + "예시 데이터" 표시), 미지원 지역 빈 상태(`/?region=unsupported-example`), 나머지 탭·`/region`·`/settings` 자리 표시. 금액은 `lib/money.ts` `formatWon`/`formatPercent`에서만 표시 변환(산술 없음, 형식 오류는 "가격 확인 불가"), Vitest 50건. 루트 lint/typecheck/test/build 종료 0, 390×844·1280 화면 확인 → [docs/design/T02-home](design/T02-home/README.md). 미확인: 실제 기기·스크린리더, PWA(T21~), API 연결(T10 이후). QA: claude-main 요청 대기.
-  - QA(2026-12-10, claude-main 기록): Codex-main 독립 리뷰 S2 2건(하단 탭이 키보드 포커스 가림 — 반영 보류, 긴 금액 가로 넘침) → 810ac80 수정 → 재리뷰 1 **통과**. 미확인: 실기기 safe-area, 보조기기 음성 출력. PR #5.
+  - QA(2026-12-10, claude-main 기록): codex-main 독립 리뷰 S2 2건(하단 탭이 키보드 포커스 가림 — 반영 보류, 긴 금액 가로 넘침) → 810ac80 수정 → 재리뷰 1 **통과**. 미확인: 실기기 safe-area, 보조기기 음성 출력. PR #5.
 
 - [x] **T03** claude-2 — FastAPI health 및 API 계약 초안, 오류 응답·pytest 통과
   - 선행: T01; 담당 경로 후보: `apps/api`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: API 계약 검토.
-  - 확인 메모(2026-12-10, claude-2, 브랜치 `feat/T03-fastapi-health`): uv + Python 3.13 FastAPI 뼈대(`apps/api/app/{api,core,db,modules}`), `/health/live`·`/health/ready`(DB 읽기 전용 `SELECT 1`, 실패·미설정 503), `/openapi.json`·`/docs`, `/api/v1` 라우터 골격, 공통 오류 응답·request id·커서 pagination 초안, 금액 문자열 타입(`Won`·`DecimalStr`, 2026-12-10 사용자 확정 반영) → [API 계약 초안](api/contract.md). ruff·pyright(strict)·pytest 종료 0, 실제 로컬 DB로 ready 200 확인. 미확인: Windows 실행, timeout·idempotency·breaking change 정책(T10), 운영 `/docs` 노출 여부. QA 대기(Codex-main API 계약 검토).
-  - QA(2026-12-10, claude-main 기록): Codex-main 독립 리뷰 S1·S2·S3 → 재리뷰 1·2 반영 보류 유지 → 사용자 예외 승인으로 readiness 단순화(d8d2714) → 재리뷰 3 **통과**. 남는 위험(사용자 수용): TCP는 살아 있고 PG만 무응답이면 확인 작업 1개가 남고 그동안 readiness 503 — 강제 정리 기한은 T10. PR #3.
+  - 확인 메모(2026-12-10, claude-2, 브랜치 `feat/T03-fastapi-health`): uv + Python 3.13 FastAPI 뼈대(`apps/api/app/{api,core,db,modules}`), `/health/live`·`/health/ready`(DB 읽기 전용 `SELECT 1`, 실패·미설정 503), `/openapi.json`·`/docs`, `/api/v1` 라우터 골격, 공통 오류 응답·request id·커서 pagination 초안, 금액 문자열 타입(`Won`·`DecimalStr`, 2026-12-10 사용자 확정 반영) → [API 계약 초안](api/contract.md). ruff·pyright(strict)·pytest 종료 0, 실제 로컬 DB로 ready 200 확인. 미확인: Windows 실행, timeout·idempotency·breaking change 정책(T10), 운영 `/docs` 노출 여부. QA 대기(codex-main API 계약 검토).
+  - QA(2026-12-10, claude-main 기록): codex-main 독립 리뷰 S1·S2·S3 → 재리뷰 1·2 반영 보류 유지 → 사용자 예외 승인으로 readiness 단순화(d8d2714) → 재리뷰 3 **통과**. 남는 위험(사용자 수용): TCP는 살아 있고 PG만 무응답이면 확인 작업 1개가 남고 그동안 readiness 503 — 강제 정리 기한은 T10. PR #3.
 
 - [ ] **T04** claude-2 — ERD, FK, 가격 이력, unique, role 및 migration reset 검증
   - 선행: T03; 담당 경로 후보: `supabase/migrations, apps/api/app/db`
@@ -64,7 +64,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 계약/환경 검증.
 
-- [ ] **Q01** Codex-main — v0.1 도메인/권한/DB/계약 독립 검증 및 판정
+- [ ] **Q01** codex-main — v0.1 도메인/권한/DB/계약 독립 검증 및 판정
   - 선행: T01,T02,T03,T04,T05,T06,T07,T08,T09,T10; 담당 경로 후보: `.codex-out/Q01-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 게이트.
@@ -121,7 +121,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 평가 독립 검토.
 
-- [ ] **Q02** Codex-main — AI·보안·공개·수집 실패 독립 검증 및 판정
+- [ ] **Q02** codex-main — AI·보안·공개·수집 실패 독립 검증 및 판정
   - 선행: T11,T12,T13,T14,T15,T16,T17,T18,T19,T20; 담당 경로 후보: `.codex-out/Q02-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 게이트.
@@ -183,7 +183,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 실기기/회귀.
 
-- [ ] **Q03** Codex-main — SPEC 7절 전 항목 독립 검증·판정
+- [ ] **Q03** codex-main — SPEC 7절 전 항목 독립 검증·판정
   - 선행: Q02,T21,T22,T23,T24,T25,T26,T27,T28,T29,T30,T31; 담당 경로 후보: `.codex-out/Q03-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 출시 게이트.
@@ -215,7 +215,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 실기기.
 
-- [ ] **Q04** Codex-main — 장바구니 및 회귀 검증
+- [ ] **Q04** codex-main — 장바구니 및 회귀 검증
   - 선행: T32,T33,T34,T35; 담당 경로 후보: `.codex-out/Q04-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 게이트.
@@ -247,7 +247,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 공개 안전성.
 
-- [ ] **Q05** Codex-main — 자동화·인증·회귀 검증
+- [ ] **Q05** codex-main — 자동화·인증·회귀 검증
   - 선행: T36,T37,T38,T39,T40; 담당 경로 후보: `.codex-out/Q05-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 게이트.
@@ -279,7 +279,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 성능/복구.
 
-- [ ] **Q06** Codex-main — 정식 버전 통합 검증
+- [ ] **Q06** codex-main — 정식 버전 통합 검증
   - 선행: T41,T42,T43,T44,T45; 담당 경로 후보: `.codex-out/Q06-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 게이트.

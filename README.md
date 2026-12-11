@@ -21,4 +21,4 @@ Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI �
 도구·설치·실행 명령은 [DEVELOPMENT](docs/DEVELOPMENT.md) (T01, 2026-12-10 macOS 확인). 요약: `corepack enable pnpm` → `pnpm install` → `pnpm db:start`. 환경변수는 [.env.example](.env.example)만 Git에 두고 비밀 키는 넣지 않는다. 테스트 DB는 운영과 격리한다.
 
 ## 협업
-GitHub Flow, 기능 브랜치 및 독립 worktree, API First. claude-main이 설계/통합, claude-1/2 구현, Codex-main 독립 QA, 사용자가 제품·디자인·위험 수용을 결정한다. main 직접 커밋 금지, 승인된 반영만 수행한다.
+GitHub Flow, 기능 브랜치 및 독립 worktree, API First. claude-main이 설계/통합, claude-1/2 구현, codex-main 독립 QA(claude-review 대행·듀얼 리뷰), codex-design 시안, 사용자가 제품·디자인·위험 수용을 결정한다. main 직접 커밋 금지, 승인된 반영만 수행한다.
