@@ -13,7 +13,6 @@ from app.db.schema import MAX_PRICE_WON, PRICE_TYPES
 from tests.db.helpers import (
     CHECK,
     FK,
-    INTEGRITY,
     NOT_NULL,
     UNIQUE,
     Conn,
@@ -147,12 +146,9 @@ def test_conditions_empty_object_accepted(db: Conn, world: World) -> None:
         insert_price(db, world, conditions=Jsonb({}))
 
 
-def test_created_at_defaults_and_rejects_null(db: Conn, world: World) -> None:
+def test_created_at_defaults_to_server_time(db: Conn, world: World) -> None:
     price_id = insert_price(db, world)
     assert scalar(db, "select created_at from app.price_records where id = %s", (price_id,))
-    # 명시적 NULL도 서버 시각 규칙이 먼저 거부한다(트리거는 NOT NULL 검사보다 앞선다).
-    with violates(db, INTEGRITY, "price_records_created_at_server_time"):
-        insert_price(db, world, created_at=None)
 
 
 # ── 출처·마트 일치 (C10~C13) ──

@@ -9,17 +9,20 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from typing import LiteralString
 
 import psycopg
 import pytest
 
 from tests.db.conftest import Connect
 from tests.db.helpers import (
+    FK,
     INTEGRITY,
     UNIQUE,
     Conn,
     World,
     build_world,
+    cleanup,
     insert,
     insert_price,
     new_key,
@@ -45,29 +48,6 @@ def committed_world(
     finally:
         cleanup(conn, world)
         conn.close()
-
-
-def cleanup(conn: Conn, world: World) -> None:
-    stores = [world.store_a, world.store_b]
-    conn.rollback()  # 실패한 단언이 남긴 중단 트랜잭션을 정리한다
-    with conn.transaction():
-        # 정정 체인은 RESTRICT라 끝(정정되지 않은 행)부터 지운다.
-        while True:
-            cur = conn.execute(
-                "delete from app.price_records p where p.store_id = any(%s) and not exists"
-                " (select 1 from app.price_records c where c.supersedes_id = p.id)",
-                (stores,),
-            )
-            if cur.rowcount == 0:
-                break
-        conn.execute("delete from app.promotions where store_id = any(%s)", (stores,))
-        conn.execute("delete from app.store_products where store_id = any(%s)", (stores,))
-        conn.execute("delete from app.price_sources where id = %s", (world.source,))
-        conn.execute("delete from app.products where group_id = %s", (world.group,))
-        conn.execute("delete from app.product_groups where id = %s", (world.group,))
-        conn.execute("delete from app.categories where id = %s", (world.category,))
-        conn.execute("delete from app.stores where id = any(%s)", (stores,))
-        conn.execute("delete from app.regions where id = %s", (world.region,))
 
 
 @pytest.fixture
@@ -340,3 +320,113 @@ def test_x4_stale_snapshot_cannot_override(
     else:
         expect_loser(outcome, late.isolation_level, "price_records_supersedes_not_revoked")
         assert final_state(mconn, original) == (True, False, False)
+
+
+# ── 재리뷰 1 S1: 출처 등록 커밋이 마트 일치 검사와 FK 검사 사이에 끼는 경합 ──
+# 다른 마트 출처를 등록하는 트랜잭션이 아직 커밋 전일 때 가격·행사 INSERT가 시작되고, 그 INSERT가
+# 다른 잠금을 기다리는 사이 출처가 커밋된다. 보이지 않는 출처를 "공유 출처"로 넘기면 FK 검사는
+# 나중에 커밋된 출처를 보고 통과해 버린다. 조회되지 않는 출처는 FK 오류(23503)여야 한다.
+
+
+def wait_blocked_or_done(observer: Conn, pid: int, thread: threading.Thread) -> str:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not thread.is_alive():
+            return "done"
+        row = observer.execute(
+            "select wait_event_type from pg_stat_activity where pid = %s", (pid,)
+        ).fetchone()
+        observer.commit()
+        if row is not None and row[0] == "Lock":
+            return "blocked"
+        time.sleep(0.01)
+    raise AssertionError("INSERT가 끝나지도, 잠금을 기다리지도 않았다")
+
+
+def race_against_source_commit(
+    mconn: Conn,
+    api_connect: Connect,
+    source: dict[str, object],
+    lock_sql: LiteralString,
+    lock_id: uuid.UUID,
+    write: Action,
+) -> Outcome:
+    """출처 INSERT(미커밋) → 다른 행 잠금 → 쓰기 시작(대기·즉시 종료) → 출처 커밋 → 잠금 해제."""
+    source_conn, writer, observer = api_connect(), api_connect(), api_connect()
+    try:
+        insert(source_conn, "price_sources", source)  # 암묵 트랜잭션, 아직 커밋 안 함
+        mconn.execute(lock_sql, (lock_id,))  # 잠금 유지
+        thread, result = run_in_thread(writer, write)
+        wait_blocked_or_done(observer, writer.info.backend_pid, thread)
+        source_conn.commit()  # 쓰기가 기다리는 동안 출처가 커밋된다
+        mconn.commit()  # 잠금 해제
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+        return result[0]
+    finally:
+        mconn.rollback()
+        for conn in (source_conn, writer, observer):
+            conn.close()
+
+
+def test_correction_with_concurrently_committed_foreign_source_rejected(
+    committed_world: tuple[World, Conn], api_connect: Connect
+) -> None:
+    world, mconn = committed_world
+    with mconn.transaction():
+        original = insert_price(mconn, world)
+    source_id = uuid.uuid4()
+    source: dict[str, object] = {
+        "id": source_id,
+        "source_type": "RECEIPT",
+        "label": "B 영수증",
+        "store_id": world.store_b,
+        "created_by": world.admin,
+    }
+
+    def correct(conn: Conn) -> object:
+        return insert_price(conn, world, supersedes_id=original, source_id=source_id)
+
+    err = race_against_source_commit(
+        mconn,
+        api_connect,
+        source,
+        "select 1 from app.price_records where id = %s for update",
+        original,
+        correct,
+    )
+    assert err is not None, "다른 마트 출처로 정정이 커밋됐다"
+    assert (err.sqlstate, err.diag.constraint_name) == (FK, "price_records_source_id_fkey")
+
+
+def test_promotion_with_concurrently_committed_foreign_source_rejected(
+    committed_world: tuple[World, Conn], api_connect: Connect
+) -> None:
+    world, mconn = committed_world
+    source_id = uuid.uuid4()
+    source: dict[str, object] = {
+        "id": source_id,
+        "source_type": "FLYER",
+        "label": "B 전단지",
+        "store_id": world.store_b,
+        "created_by": world.admin,
+    }
+
+    def add_promotion(conn: Conn) -> object:
+        values: dict[str, object] = {
+            "store_id": world.store_a,
+            "source_id": source_id,
+            "title": "A",
+        }
+        return insert(conn, "promotions", values)
+
+    err = race_against_source_commit(
+        mconn,
+        api_connect,
+        source,
+        "select 1 from app.stores where id = %s for update",  # 마트 FK 검사가 기다린다
+        world.store_a,
+        add_promotion,
+    )
+    assert err is not None, "다른 마트 출처로 행사가 커밋됐다"
+    assert (err.sqlstate, err.diag.constraint_name) == (FK, "promotions_source_id_fkey")

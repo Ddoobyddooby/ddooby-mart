@@ -152,3 +152,28 @@ def test_promotion_cannot_use_another_stores_source(db: Conn, world: World) -> N
         insert(db, "promotions", values)
     with accepted(db):
         insert(db, "promotions", {**values, "store_id": world.store_b})
+
+
+@pytest.mark.parametrize(("column", "value"), [("store_id", "store_b"), ("source_type", "FLYER")])
+def test_source_store_binding_is_immutable(
+    mdb: Conn, mworld: World, column: str, value: str
+) -> None:
+    # 이미 쓰인 출처의 마트·유형을 소유자가 바꾸면 가격·행사와 어긋난다(재리뷰 1 S1).
+    receipt_a = add_source(mdb, mworld, "RECEIPT", store=mworld.store_a)
+    insert_price(mdb, mworld, source_id=receipt_a)
+    new_value: object = mworld.store_b if value == "store_b" else value
+    with violates(mdb, INTEGRITY, "price_sources_immutable_columns"):
+        mdb.execute(
+            sql.SQL("update app.price_sources set {} = %s where id = %s").format(
+                sql.Identifier(column)
+            ),
+            (new_value, receipt_a),
+        )
+
+
+def test_api_role_cannot_update_sources(adb: Conn, aworld: World) -> None:
+    with violates(adb, PRIVILEGE):
+        adb.execute(
+            "update app.price_sources set store_id = %s where id = %s",
+            (aworld.store_b, aworld.source),
+        )

@@ -196,3 +196,30 @@ def add_source(
         "created_by": w.admin,
     }
     return insert(conn, "price_sources", values)
+
+
+def cleanup(conn: Conn, world: World) -> None:
+    """커밋한 기준 행과 거기에 붙은 가격·행사·출처를 migration 역할로 지운다."""
+    stores = [world.store_a, world.store_b]
+    conn.rollback()  # 실패한 단언이 남긴 중단 트랜잭션을 정리한다
+    with conn.transaction():
+        # 정정 체인은 RESTRICT라 끝(정정되지 않은 행)부터 지운다.
+        while True:
+            cur = conn.execute(
+                "delete from app.price_records p where p.store_id = any(%s) and not exists"
+                " (select 1 from app.price_records c where c.supersedes_id = p.id)",
+                (stores,),
+            )
+            if cur.rowcount == 0:
+                break
+        conn.execute("delete from app.promotions where store_id = any(%s)", (stores,))
+        conn.execute("delete from app.store_products where store_id = any(%s)", (stores,))
+        conn.execute(
+            "delete from app.price_sources where id = %s or store_id = any(%s)",
+            (world.source, stores),
+        )
+        conn.execute("delete from app.products where group_id = %s", (world.group,))
+        conn.execute("delete from app.product_groups where id = %s", (world.group,))
+        conn.execute("delete from app.categories where id = %s", (world.category,))
+        conn.execute("delete from app.stores where id = any(%s)", (stores,))
+        conn.execute("delete from app.regions where id = %s", (world.region,))

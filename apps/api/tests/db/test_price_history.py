@@ -1,5 +1,6 @@
 """정정·철회와 불변 이력 (R4, R5, BR-008). 철회는 최종 상태: 철회된 가격은 정정·재철회·복구 불가."""
 
+import time
 import uuid
 from datetime import UTC, datetime
 from typing import LiteralString
@@ -7,6 +8,7 @@ from typing import LiteralString
 import pytest
 from psycopg import sql
 
+from tests.db.conftest import Connect
 from tests.db.helpers import (
     CHECK,
     FK,
@@ -17,6 +19,7 @@ from tests.db.helpers import (
     World,
     accepted,
     build_world,
+    cleanup,
     insert_many,
     insert_price,
     price_values,
@@ -203,15 +206,19 @@ def test_single_statement_chain_on_existing_original_accepted(db: Conn, world: W
 
 
 def test_correction_marks_original_superseded(db: Conn, world: World) -> None:
+    # 원본의 정정 표시 시각은 정정본의 공개 시각과 같은 사건 시각이다.
     original = insert_price(db, world)
     assert (
         scalar(db, "select superseded_at from app.price_records where id = %s", (original,)) is None
     )
-    insert_price(db, world, supersedes_id=original)
-    marked = scalar(
-        db, "select superseded_at = now() from app.price_records where id = %s", (original,)
+    correction = insert_price(db, world, supersedes_id=original)
+    same = scalar(
+        db,
+        "select o.superseded_at = c.published_at from app.price_records o, app.price_records c"
+        " where o.id = %s and c.id = %s",
+        (original, correction),
     )
-    assert marked is True
+    assert same is True
 
 
 def test_superseded_mark_requires_a_correction(mdb: Conn, mworld: World) -> None:
@@ -220,39 +227,55 @@ def test_superseded_mark_requires_a_correction(mdb: Conn, mworld: World) -> None
         mdb.execute("update app.price_records set superseded_at = now() where id = %s", (price,))
 
 
-def test_new_price_cannot_start_superseded(db: Conn, world: World) -> None:
-    with violates(db, INTEGRITY, "price_records_insert_not_superseded"):
-        insert_price(db, world, superseded_at=datetime.now(UTC))
+def test_new_price_cannot_start_superseded(mdb: Conn, mworld: World) -> None:
+    with violates(mdb, INTEGRITY, "price_records_insert_not_superseded"):
+        insert_price(mdb, mworld, superseded_at=datetime.now(UTC))
+
+
+SERVER_TIME_COLUMNS = ["created_at", "published_at", "superseded_at", "revoked_at"]
+
+
+@pytest.mark.parametrize("column", SERVER_TIME_COLUMNS)
+def test_api_role_cannot_supply_server_times(adb: Conn, aworld: World, column: str) -> None:
+    # 시각 열은 실행 역할의 INSERT 열 권한에 없다(서버가 정한다, 리뷰 S2·재리뷰 S2).
+    with violates(adb, PRIVILEGE):
+        insert_price(adb, aworld, **{column: datetime(2000, 1, 1, tzinfo=UTC)})
 
 
 @pytest.mark.parametrize("column", ["created_at", "published_at"])
-def test_insert_times_are_server_time(db: Conn, world: World, column: str) -> None:
-    # 소급·미래 시각을 거부한다. 생략하면 서버 now()로 채워진다(claude S2-3).
-    for value in [datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC), None]:
-        with violates(db, INTEGRITY, f"price_records_{column}_server_time"):
-            insert_price(db, world, **{column: value})
-    price = insert_price(db, world)
-    assert (
-        scalar(
-            db,
-            "select created_at = now() and published_at = now()"
-            " from app.price_records where id = %s",
-            (price,),
-        )
-        is True
-    )
+@pytest.mark.parametrize(
+    "value", [datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC), None]
+)
+def test_owner_supplied_insert_times_are_overwritten(
+    mdb: Conn, mworld: World, column: str, value: datetime | None
+) -> None:
+    before = scalar(mdb, "select clock_timestamp()")
+    price = insert_price(mdb, mworld, **{column: value})
+    row = mdb.execute(
+        "select created_at, published_at from app.price_records where id = %s", (price,)
+    ).fetchone()
+    after = scalar(mdb, "select clock_timestamp()")
+    assert row is not None
+    assert isinstance(before, datetime) and isinstance(after, datetime)
+    assert row[0] == row[1]
+    assert isinstance(row[0], datetime) and before <= row[0] <= after
 
 
 def test_revoked_at_is_server_time(db: Conn, world: World) -> None:
+    # 철회는 revoked_at에 아무 값이나 넣어 요청하고, 서버가 잠금 뒤 시각으로 덮어쓴다.
     price = insert_price(db, world)
-    with violates(db, INTEGRITY, "price_records_revoked_at_server_time"):
-        db.execute(
-            "update app.price_records set revoked_at = '1999-01-01Z', revoked_by = %s,"
-            " revoke_reason = '소급' where id = %s",
-            (world.admin, price),
-        )
-    with accepted(db):
-        revoke(db, world, price)
+    db.execute(
+        "update app.price_records set revoked_at = '1999-01-01Z', revoked_by = %s,"
+        " revoke_reason = '소급 시도' where id = %s",
+        (world.admin, price),
+    )
+    ok = scalar(
+        db,
+        "select revoked_at >= published_at and revoked_at > '2026-01-01Z'"
+        " from app.price_records where id = %s",
+        (price,),
+    )
+    assert ok is True
 
 
 def test_published_at_is_required(mdb: Conn) -> None:
@@ -262,3 +285,38 @@ def test_published_at_is_required(mdb: Conn) -> None:
         " and table_name = 'price_records' and column_name = 'published_at'",
     )
     assert nullable == "NO"
+
+
+# ── 재리뷰 1 S2: 먼저 시작한 트랜잭션이 늦게 커밋된 원본을 정정·철회해도 시간이 역전되지 않는다 ──
+
+
+def test_correction_and_revocation_never_precede_original(
+    migration_connect: Connect, api_connect: Connect, committed_admin: uuid.UUID
+) -> None:
+    setup = migration_connect()
+    with setup.transaction():
+        world = build_world(setup, committed_admin)
+    late = api_connect()  # READ COMMITTED
+    try:
+        with late.transaction():
+            late.execute("select 1")  # 트랜잭션 시작: now()가 여기서 고정된다
+            time.sleep(0.05)
+            with setup.transaction():
+                first = insert_price(setup, world)
+                second = insert_price(setup, world)
+            correction = insert_price(late, world, supersedes_id=first)
+            revoke(late, world, second)
+        row = setup.execute(
+            "select o.published_at <= c.published_at, o.published_at <= o.superseded_at,"
+            " o.superseded_at = c.published_at, r.published_at <= r.revoked_at,"
+            " o.created_at <= c.created_at"
+            " from app.price_records o, app.price_records c, app.price_records r"
+            " where o.id = %s and c.id = %s and r.id = %s",
+            (first, correction, second),
+        ).fetchone()
+        setup.commit()
+        assert row == (True, True, True, True, True)
+    finally:
+        late.close()
+        cleanup(setup, world)
+        setup.close()

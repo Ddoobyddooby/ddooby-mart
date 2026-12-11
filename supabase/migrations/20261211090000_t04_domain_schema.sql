@@ -406,7 +406,9 @@ create table app.price_records (
     (revoked_at is null and revoked_by is null and revoke_reason is null)
     or (revoked_at is not null and revoked_by is not null and revoke_reason is not null)),
   constraint price_records_revoke_reason_length
-    check (revoke_reason is null or char_length(btrim(revoke_reason)) between 1 and 500)
+    check (revoke_reason is null or char_length(btrim(revoke_reason)) between 1 and 500),
+  constraint price_records_revoked_after_published check (revoked_at >= published_at),
+  constraint price_records_superseded_after_published check (superseded_at >= published_at)
 );
 create index price_records_store_product_observed_idx
   on app.price_records (store_product_id, store_id, observed_at desc);
@@ -428,13 +430,14 @@ comment on column app.price_records.idempotency_key is
 comment on column app.price_records.supersedes_id is
   '정정 대상(같은 마트별 상품). 한 기록은 한 번만 정정되고, 철회된 기록은 정정할 수 없다';
 comment on column app.price_records.revoked_at is
-  '철회 시각(서버 now()만). 한 번 설정하면 최종 상태(되돌리기·재정정 불가)';
+  '철회 시각. 서버가 원본 행 잠금 뒤 clock_timestamp()로 덮어쓴다. 한 번 설정하면 최종 상태';
 comment on column app.price_records.superseded_at is
-  '이 기록을 정정한 새 기록이 생긴 시각. 정정 INSERT가 트리거로 설정한다. 철회와 정정이 같은 행을 갱신하게 해서 '
-  '격리 수준과 무관하게 둘 중 하나만 커밋되게 한다';
+  '이 기록을 정정한 새 기록의 published_at(같은 사건 시각). 정정 INSERT가 트리거로 설정한다. 철회와 정정이 '
+  '같은 행을 갱신하게 해서 격리 수준과 무관하게 둘 중 하나만 커밋되게 한다';
 comment on column app.price_records.published_at is
-  '공개 시각(서버 now()만). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 migration으로 완화';
-comment on column app.price_records.created_at is '생성 시각(서버 now()만, 소급 불가)';
+  '공개 시각. 서버가 정정 대상 잠금 뒤 clock_timestamp()로 정한다(created_at과 같은 값). 커밋 순서와 다를 수 '
+  '있어 증분 동기화 커서로 쓰지 않는다. T04~T16은 공개 시점에만 가격 행을 만든다(T17이 바뀌면 migration으로 완화)';
+comment on column app.price_records.created_at is '생성 시각. published_at과 같은 사건 시각(서버가 정함)';
 
 -- 불변성·정정·철회 규칙. 권한(app_api에 DELETE·불변 열 UPDATE 없음)과 별개로 모든 역할에 적용한다.
 -- 수정 가능한 것은 두 가지 전이뿐이다: 철회(revoked_* NULL → 값, 시각은 now()), 정정 표시(superseded_at
@@ -444,6 +447,8 @@ returns trigger
 language plpgsql
 set search_path = ''
 as $$
+declare
+  correction_published_at timestamptz;
 begin
   if old.revoked_at is not null then
     raise exception 'price record % is revoked and final', old.id
@@ -460,13 +465,20 @@ begin
   end if;
 
   if new.superseded_at is distinct from old.superseded_at then
-    if old.superseded_at is not null
-       or not exists (select 1 from app.price_records p where p.supersedes_id = old.id) then
+    if old.superseded_at is not null then
+      raise exception 'superseded_at of price record % is already set and cannot change', old.id
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'price_records_superseded_requires_correction';
+    end if;
+    select p.published_at into correction_published_at
+      from app.price_records p where p.supersedes_id = old.id;
+    if not found then
       raise exception 'price record % has no correction to mark', old.id
         using errcode = 'integrity_constraint_violation',
               constraint = 'price_records_superseded_requires_correction';
     end if;
-    new.superseded_at := pg_catalog.now();
+    -- 정정본의 공개 시각과 같은 사건 시각
+    new.superseded_at := correction_published_at;
   end if;
 
   if new.revoked_at is not null then
@@ -477,11 +489,8 @@ begin
         using errcode = 'integrity_constraint_violation',
               constraint = 'price_records_revoke_not_superseded';
     end if;
-    if new.revoked_at <> pg_catalog.now() then
-      raise exception 'revoked_at must be the server time now()'
-        using errcode = 'integrity_constraint_violation',
-              constraint = 'price_records_revoked_at_server_time';
-    end if;
+    -- 이 트리거는 행 잠금을 얻은 뒤 실행된다. 트랜잭션 시작 시각(now())이 아니라 지금 시각을 쓴다.
+    new.revoked_at := pg_catalog.clock_timestamp();
   end if;
 
   return new;
@@ -509,23 +518,21 @@ begin
             constraint = 'price_records_insert_not_superseded';
   end if;
 
-  -- 시각은 서버 트랜잭션 시각만. 생략하면 기본값 now()라 통과한다(BR-008 감사 이력).
-  if new.created_at is distinct from pg_catalog.now() then
-    raise exception 'created_at must be the server time now()'
-      using errcode = 'integrity_constraint_violation',
-            constraint = 'price_records_created_at_server_time';
-  end if;
-  if new.published_at is distinct from pg_catalog.now() then
-    raise exception 'published_at must be the server time now()'
-      using errcode = 'integrity_constraint_violation',
-            constraint = 'price_records_published_at_server_time';
-  end if;
-
-  select s.store_id into source_store from app.price_sources s where s.id = new.source_id;
-  if source_store is not null and source_store <> new.store_id then
-    raise exception 'source % belongs to another store', new.source_id
-      using errcode = 'integrity_constraint_violation',
-            constraint = 'price_records_source_store_match';
+  -- 출처: 이 문장에서 보이지 않으면 공유 출처로 넘기지 않고 FK 오류로 끝낸다. 보이지 않던 출처가 뒤의 FK 검사
+  -- 전에 커밋되면 FK만 통과해 마트 검사를 건너뛰기 때문이다(재리뷰 1 S1). 보인 출처의 마트·유형은 불변이라
+  -- (price_sources_immutable_columns) 행 잠금 없이도 판정이 바뀌지 않는다. 삭제는 FK RESTRICT가 막는다.
+  if new.source_id is not null then
+    select s.store_id into source_store from app.price_sources s where s.id = new.source_id;
+    if not found then
+      raise exception 'price source % does not exist (or is not committed yet)', new.source_id
+        using errcode = 'foreign_key_violation',
+              constraint = 'price_records_source_id_fkey';
+    end if;
+    if source_store is not null and source_store <> new.store_id then
+      raise exception 'source % belongs to another store', new.source_id
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'price_records_source_store_match';
+    end if;
   end if;
 
   -- 정정 대상은 이 행보다 먼저 있어야 한다(같은 문장의 앞 행 포함). 그래서 정정 그래프는 삽입 순서를 따르고
@@ -547,6 +554,12 @@ begin
     end if;
   end if;
 
+  -- 사건 시각은 서버가 정한다(클라이언트 값은 덮어쓴다. 실행 역할은 이 열의 INSERT 권한이 없다).
+  -- 정정 대상 잠금 뒤의 clock_timestamp()라, 먼저 시작한 트랜잭션이 늦게 커밋된 원본을 정정해도
+  -- 정정본이 원본보다 이른 시각을 갖지 않는다(재리뷰 1 S2).
+  new.created_at := pg_catalog.clock_timestamp();
+  new.published_at := new.created_at;
+
   return new;
 end
 $$;
@@ -558,7 +571,8 @@ language plpgsql
 set search_path = ''
 as $$
 begin
-  update app.price_records set superseded_at = pg_catalog.now() where id = new.supersedes_id;
+  -- 값은 guard_update가 정정본의 published_at으로 바꾼다.
+  update app.price_records set superseded_at = new.published_at where id = new.supersedes_id;
   return null;
 end
 $$;
@@ -607,6 +621,12 @@ create trigger promotions_immutable_columns
   for each row execute function app.reject_column_changes(
     'promotions_immutable_columns', 'store_id', 'source_id', 'valid_from', 'valid_until');
 
+-- 출처의 마트 귀속(store_id)과 유형은 바꿀 수 없다. 이미 붙은 가격·행사와 어긋나기 때문이다(소유자 포함).
+create trigger price_sources_immutable_columns
+  before update on app.price_sources
+  for each row execute function app.reject_column_changes(
+    'price_sources_immutable_columns', 'store_id', 'source_type');
+
 -- 행사 출처도 같은 마트 것이어야 한다. 마트·출처는 위 트리거로 불변이라 INSERT만 보면 된다.
 create function app.promotions_guard_insert()
 returns trigger
@@ -616,11 +636,18 @@ as $$
 declare
   source_store uuid;
 begin
-  select s.store_id into source_store from app.price_sources s where s.id = new.source_id;
-  if source_store is not null and source_store <> new.store_id then
-    raise exception 'source % belongs to another store', new.source_id
-      using errcode = 'integrity_constraint_violation',
-            constraint = 'promotions_source_store_match';
+  if new.source_id is not null then
+    select s.store_id into source_store from app.price_sources s where s.id = new.source_id;
+    if not found then
+      raise exception 'price source % does not exist (or is not committed yet)', new.source_id
+        using errcode = 'foreign_key_violation',
+              constraint = 'promotions_source_id_fkey';
+    end if;
+    if source_store is not null and source_store <> new.store_id then
+      raise exception 'source % belongs to another store', new.source_id
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'promotions_source_store_match';
+    end if;
   end if;
   return new;
 end
@@ -668,7 +695,15 @@ grant update (store_label, active) on app.store_products to app_api;
 grant update (title, description, active) on app.promotions to app_api;
 grant select, insert, update, delete on app.product_barcodes, app.product_aliases to app_api;
 grant select, insert on app.price_sources to app_api;
-grant select, insert on app.price_records to app_api;
+-- 시각 열(created_at, published_at, superseded_at, revoked_*)은 INSERT 권한에서 뺀다. 서버가 정한다.
+grant select on app.price_records to app_api;
+grant insert (
+  id, store_id, store_product_id, promotion_id, source_id, price_type, sale_price, regular_price,
+  quantity, quantity_unit, pack_count, buy_count, free_count, conditions, observed_at,
+  valid_from, valid_until, idempotency_key, supersedes_id, created_by
+) on app.price_records to app_api;
+-- 철회는 revoked_at에 아무 값이나 넣어 요청한다(서버가 시각을 덮어쓴다).
+-- superseded_at은 정정 트리거가 호출자 권한으로 쓰기 때문에 필요하다(직접 설정은 트리거가 거부).
 grant update (revoked_at, revoked_by, revoke_reason, superseded_at) on app.price_records to app_api;
 
 -- 새 표·시퀀스는 기본적으로 소유자 외 권한이 없다. app_api 권한·RLS·정책은 새 표를 만드는 migration이 직접 넣는다.

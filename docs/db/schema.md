@@ -64,7 +64,9 @@ erDiagram
 
 행사 불변 범위 판단(리뷰 1차): "가격이 연결된 뒤에만 불변"은 연결 여부를 확인하는 트리거와 연결 직전·직후 경합 처리가 더 필요하다. "항상 불변"은 열 권한 + 단순 트리거로 끝나고, 가격이 붙기 전 오타도 새 행사 등록으로 고칠 수 있어 잃는 것이 작다. 그래서 항상 불변을 택했다.
 
-**출처와 마트**(리뷰 1차 S1): RECEIPT·PRICE_TAG·FLYER는 마트 필수(`price_sources_store_required`). 마트가 지정된 출처는 **같은 마트의 가격·행사에만** 붙는다(`price_records_source_store_match`, `promotions_source_store_match`, SQLSTATE 23000). MANUAL·BULK_IMPORT는 마트를 비우면 어느 마트에나 붙는 공유 출처이고, 지정하면 그 마트 전용이다. 출처는 실행 역할이 수정할 수 없고 행사의 마트·출처도 불변이라 INSERT 때만 검사한다.
+**출처와 마트**(리뷰 1차 S1, 재리뷰 1 S1): RECEIPT·PRICE_TAG·FLYER는 마트 필수(`price_sources_store_required`). 마트가 지정된 출처는 **같은 마트의 가격·행사에만** 붙는다(`price_records_source_store_match`, `promotions_source_store_match`, SQLSTATE 23000). MANUAL·BULK_IMPORT는 마트를 비우면 어느 마트에나 붙는 공유 출처이고, 지정하면 그 마트 전용이다. 출처의 `store_id`·`source_type`은 소유자도 바꿀 수 없다(`price_sources_immutable_columns`), 실행 역할은 출처 UPDATE 권한이 없다.
+
+가격·행사 INSERT 트리거가 출처를 **찾지 못하면** 공유 출처로 넘기지 않고 23503 `price_records_source_id_fkey`/`promotions_source_id_fkey`로 끝낸다. 이전에는 아직 커밋 안 된 다른 마트 출처가 트리거에는 안 보이고(공유로 통과), 다른 잠금을 기다리는 사이 커밋되어 뒤의 FK 검사만 통과하는 경합이 있었다. 방식 선택: 복합 FK는 "출처 마트가 NULL이거나 가격 마트와 같다"를 표현할 수 없고, 출처 행 잠금(`FOR KEY SHARE`)은 실행 역할에 출처 UPDATE 권한을 줘야 해서 택하지 않았다. 대신 (1) 안 보이면 거부, (2) 보인 출처의 마트·유형은 불변, (3) 삭제는 FK RESTRICT로 판정이 바뀔 수 없게 했다. 테스트 `test_*_with_concurrently_committed_foreign_source_rejected`(출처 커밋을 다른 잠금 대기 중에 끼워 넣는 결정적 재현).
 
 단위 코드: `g`, `kg`, `mL`, `L`, `ea`(개·봉 등 낱개), `bunch`(단), `net`(망), `pack`(팩). kg→g, L→mL 환산, 단·망·팩은 실제 내용량을 확인했을 때만 환산한다(환산은 T09).
 
@@ -84,27 +86,31 @@ erDiagram
 | `conditions` | 회원·카드 등 조건. JSON 객체만 |
 | `observed_at` | 관측 시각(필수) |
 | `valid_from`, `valid_until` | 유효 기간. 하나 또는 둘 다 NULL 허용(기간 불명) |
-| `published_at` | 공개 시각. **NOT NULL DEFAULT now()**, 서버 시각만(claude-main 결정, 리뷰 1차). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 새 migration으로 완화한다 |
+| `published_at` | 공개 시각. NOT NULL. **서버가 정한다**(아래 "시각의 의미"). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 새 migration으로 완화한다 |
 | `idempotency_key` | 필수, UNIQUE. `^[A-Za-z0-9._:-]{8,128}$`, **대소문자 구분**, 공백 불가 |
 | `supersedes_id` | 정정 대상. UNIQUE(한 기록은 한 번만 정정), 자기 자신 금지, 복합 FK `(supersedes_id, store_product_id)`로 **같은 마트별 상품만**. 대상은 이 행보다 **먼저 존재**해야 한다(같은 문장의 앞 행 포함). 없으면 23503 `price_records_supersedes_fkey` |
-| `superseded_at` | 이 기록을 정정한 새 기록이 생긴 시각. 정정 INSERT의 AFTER 트리거가 원본에 설정한다. 직접 설정 불가 |
+| `superseded_at` | 이 기록을 정정한 새 기록의 `published_at`과 같은 값. 정정 INSERT의 AFTER 트리거가 원본에 설정한다. 직접 설정·변경 불가 |
 | `created_by` | 입력한 관리자(FK admin_users). 값의 정당성(JWT의 관리자인지)은 API 책임(T05·T08) |
-| `created_at` | 서버 시각만. 다른 값(과거·미래·NULL)을 보내면 거부 |
-| `revoked_at`, `revoked_by`, `revoke_reason` | 철회. 셋 다 NULL이거나 셋 다 값(사유 1~500자). `revoked_at`은 서버 시각 `now()`만 |
+| `created_at` | `published_at`과 같은 사건 시각(서버가 정함) |
+| `revoked_at`, `revoked_by`, `revoke_reason` | 철회. 셋 다 NULL이거나 셋 다 값(사유 1~500자). 철회 요청은 `revoked_at`에 아무 값이나 넣고, 서버가 원본 잠금 뒤 시각으로 덮어쓴다 |
 
 불변 이력 규칙(트리거 `app.price_records_guard_*`, 소유자 역할에도 적용):
 
 | 규칙 | 제약 이름 (SQLSTATE 23000) |
 |---|---|
 | 철회 열·`superseded_at` 말고는 어떤 열도 수정할 수 없다(`supersedes_id` 포함) | `price_records_immutable` |
-| `superseded_at`은 정정 행이 있을 때 NULL → now() 한 번만 | `price_records_superseded_requires_correction` |
-| `created_at`·`published_at`·`revoked_at`은 서버 트랜잭션 시각 `now()`만 | `price_records_created_at_server_time`, `…_published_at_server_time`, `…_revoked_at_server_time` |
+| `superseded_at`은 정정 행이 있을 때 NULL → 정정본 `published_at` 한 번만 | `price_records_superseded_requires_correction` |
+| 철회·정정 표시 시각은 공개 시각 이후 | `price_records_revoked_after_published`, `price_records_superseded_after_published`(CHECK) |
 | 철회는 최종 상태다. 되돌리기·다시 철회 불가 | `price_records_revoked_is_final` |
 | 철회된 가격은 정정할 수 없다. 다시 올리려면 새 가격 기록을 만든다(2026-12-11 사용자 결정) | `price_records_supersedes_not_revoked` |
 | 이미 정정된 원본은 철회할 수 없다. 최신 정정본을 철회한다 | `price_records_revoke_not_superseded` |
 | 새 기록은 철회·정정된 상태로 시작할 수 없다 | `price_records_insert_not_revoked`, `price_records_insert_not_superseded` |
 
 순환이 없는 이유: 정정 대상은 정정 행보다 먼저 있어야 하고 `supersedes_id`는 바꿀 수 없다. 그래서 정정 그래프는 삽입 순서를 따른다. 한 INSERT 문장에서 두 행이 서로를 가리키면 앞 행의 대상이 아직 없어 거부된다(리뷰 1차 S1).
+
+**시각의 의미**(재리뷰 1 S2): `created_at`·`published_at`·`superseded_at`·`revoked_at`은 클라이언트가 정하지 않는다. 실행 역할은 이 열들의 INSERT 권한이 없고(42501), 소유자가 값을 넣어도 트리거가 덮어쓴다. 값은 **정정 대상·철회 대상 행 잠금을 얻은 뒤의 `clock_timestamp()`**다. 트랜잭션 시작 시각(`now()`)을 쓰면, 먼저 시작한 READ COMMITTED 트랜잭션이 뒤에 커밋된 원본을 정정·철회할 때 정정본·철회 시각이 원본 공개 시각보다 앞섰다. 지금은 원본이 잠금 전에 커밋돼 있어야 하므로 `원본.published_at ≤ 정정본.published_at = 원본.superseded_at`, `published_at ≤ revoked_at`이 성립한다(테스트 `test_correction_and_revocation_never_precede_original`).
+- 이 시각은 **커밋 시각이 아니다.** 시각이 더 이른 행이 더 늦게 커밋될 수 있다. 그래서 `published_at > 마지막 동기화 시각` 같은 증분 동기화 커서로 쓰면 늦게 커밋된 행을 영구히 놓친다. 표시·감사용으로만 쓴다(T09·F-11 넘김)
+- 한 트랜잭션 안 여러 행은 서로 다른 시각을 갖는다(행마다 `clock_timestamp()`)
 
 철회·정정 경합(리뷰 1차 S2): 정정 INSERT는 원본을 `FOR UPDATE`로 잠그고, 끝나면 원본의 `superseded_at`을 **갱신**한다. 철회도 원본 행을 갱신하므로 두 작업은 언제나 같은 행의 쓰기 충돌이다.
 
@@ -131,8 +137,8 @@ erDiagram
 | `store_products` | 없음 | SELECT, INSERT, UPDATE(`store_label`, `active`) |
 | `promotions` | 없음 | SELECT, INSERT, UPDATE(`title`, `description`, `active`) |
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
-| `price_sources` | 없음 | SELECT, INSERT |
-| `price_records` | 없음 | SELECT, INSERT, UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 트리거 규칙상 직접 설정은 거부된다) |
+| `price_sources` | 없음 | SELECT, INSERT (UPDATE 없음. 마트·유형은 소유자에게도 불변) |
+| `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
 | `admin_users` | 없음 | SELECT (쓰기 경로는 T05에서 정한다) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
@@ -153,6 +159,9 @@ erDiagram
 | 금액 상한 `MAX_PRICE_WON`(`app/db/schema.py`)을 가격 입력 검증에 적용. API `Won`은 40자리까지 받으므로 상한을 넘는 값은 DB가 아니라 API에서 422로 막는다 | T08 |
 | 소수 금액: `integer` 열은 `1290.5`를 **오류 없이 1291로 반올림**한다(테스트로 기록). 소수 거부는 `Won` 타입이 한다 | T08 |
 | "13일까지" → `14일 00:00+09:00` 변환 | T08 |
+| 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08 |
+| 출처를 찾지 못한 23503(`*_source_id_fkey`)은 "출처 없음 또는 아직 커밋 안 됨"이다. 출처 등록과 가격 등록을 같은 트랜잭션에서 하면 생기지 않는다 | T08 |
+| 전역 함수 기본 권한 때문에 `postgres`가 만드는 함수(`public` 포함)에 PUBLIC EXECUTE가 없다. Supabase 내부 역할(`supabase_auth_admin`·`authenticator`·`supabase_storage_admin`)이 함수를 부르게 하려면(예: Auth hook) EXECUTE를 명시한다. anon·authenticated·service_role은 `public` 스키마 단위 기본 권한으로 영향 없음(재리뷰 1 R1) | T05 |
 | 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08 |
 | 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08 |
 | 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07 |
@@ -160,6 +169,7 @@ erDiagram
 | 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07 |
 | 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다) | T06·T08 |
 | 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
+| `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09·F-11(T21~) |
 | 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |
 
 ## 8. 미확인
