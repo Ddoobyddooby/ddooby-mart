@@ -7,6 +7,7 @@ from collections.abc import Callable
 import pytest
 
 from app.core.security import (
+    JWKS_MAX_STALE_SECONDS,
     JWKS_MIN_REFETCH_SECONDS,
     JWKS_TTL_SECONDS,
     LEEWAY_SECONDS,
@@ -201,6 +202,25 @@ def test_stale_keys_used_when_refresh_fails() -> None:
     clock.now += JWKS_TTL_SECONDS + 1
     assert verify(sign(key), cache)
     assert len(fetcher.calls) == 2
+
+
+def test_stale_keys_have_an_upper_bound() -> None:
+    # 리뷰 S3-3: 마지막 성공 뒤 JWKS_MAX_STALE_SECONDS가 지나면 오래된 키를 쓰지 않고 503
+    key = ec_key()
+    fetcher, clock = FakeJWKS(jwks_body(key)), FakeClock()
+    cache = JWKSCache(JWKS_URL, fetcher=fetcher, clock=clock)
+    verify(sign(key), cache)
+    fetcher.body = None
+    clock.now += JWKS_MAX_STALE_SECONDS - 1
+    assert verify(sign(key), cache)
+    clock.now += 1
+    with pytest.raises(AuthUnavailableError) as info:
+        verify(sign(key), cache)
+    assert info.value.reason == "jwks_stale"
+    # Auth가 돌아오면 바로 회복한다
+    fetcher.body = jwks_body(key)
+    clock.now += JWKS_MIN_REFETCH_SECONDS
+    assert verify(sign(key), cache)
 
 
 def test_parse_jwks_keeps_only_asymmetric_signing_keys() -> None:

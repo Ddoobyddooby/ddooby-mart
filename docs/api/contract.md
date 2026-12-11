@@ -128,7 +128,7 @@
 
 | 항목 | 규칙 |
 |---|---|
-| 서명 키 | `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. 10분 캐시. 모르는 `kid`는 키 회전으로 보고 다시 받는다(30초에 한 번까지). 갱신 실패 시 갖고 있던 키를 계속 쓴다 |
+| 서명 키 | `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. 10분 캐시. 갱신 실패 시 갖고 있던 키를 쓰되 마지막 성공 뒤 1시간(= access token 수명)이 지나면 503. 모르는 `kid`는 키 회전으로 보고 다시 받는다(프로세스 전체에서 30초에 한 번까지). 알려진 동작: 임의 `kid` 요청이 재조회를 먼저 쓰면 실제 키 회전 직후의 새 `kid` 토큰이 최대 30초 401이 될 수 있다 |
 | 알고리즘 | `ES256`·`RS256`만. `none`·`HS*`는 헤더만 보고 거부. 헤더 `alg`가 JWKS 키의 `alg`와 달라도 거부 |
 | claim | 필수 `exp`·`iat`·`sub`(UUID)·`iss`(= `SUPABASE_JWT_ISSUER`)·`aud`(= `SUPABASE_JWT_AUDIENCE`). `nbf`가 있으면 검사. 시계 오차 30초 허용 |
 | 관리자 | `sub` = `app.admin_users.user_id`이고 `active = true`. API 실행 역할(app_api)로 읽기만 한다 |
@@ -139,7 +139,7 @@
 |---|---|---|---|
 | 헤더 없음, Bearer 아님, 형식 오류, 서명·알고리즘·`iss`·`aud`·만료·`nbf` 실패, 모르는 `kid` | 401 | `UNAUTHORIZED` | `WWW-Authenticate: Bearer`. DB를 조회하지 않는다 |
 | 유효한 토큰이지만 `admin_users`에 없음 또는 `active = false` | 403 | `FORBIDDEN` | |
-| JWKS를 한 번도 받지 못함, 인증 설정(`SUPABASE_URL`·`_JWT_ISSUER`·`_JWT_AUDIENCE`) 없음 | 503 | `SERVICE_UNAVAILABLE` | 토큰 잘못이 아니므로 401로 바꾸지 않는다 |
+| JWKS를 한 번도 받지 못함 또는 마지막 성공 뒤 1시간 넘게 갱신 실패, 인증 설정(`SUPABASE_URL`·`_JWT_ISSUER`·`_JWT_AUDIENCE`) 없음 | 503 | `SERVICE_UNAVAILABLE` | 토큰 잘못이 아니므로 401로 바꾸지 않는다 |
 | 관리자 조회 DB 실패, `DATABASE_URL` 없음 | 503 | `DATABASE_UNAVAILABLE` | |
 
 **`GET /api/v1/admin/me`** — 현재 관리자
@@ -147,6 +147,11 @@
 ```json
 { "user_id": "6f1c…", "display_name": "운영자" }
 ```
+
+**관리자 경로 규칙**
+- 모든 관리자 엔드포인트는 `app/modules/admin/router.py`의 `admin_api`(라우터 단위 `require_admin`)에 붙인다. 엔드포인트 인자만으로 인증하지 않는다. 테스트가 `/api/v1/admin` 아래 모든 경로를 토큰 없이 불러 401을 확인한다(리뷰 S2-1)
+- 관리자 GET은 부수 효과가 없어야 한다(쿠키가 `SameSite=Lax`라 다른 사이트의 최상위 이동 GET에도 세션이 실린다). 변경은 POST·PATCH로
+- 로그아웃은 refresh token을 끊지만 이미 발급된 access token은 `exp`(최대 1시간)까지 API에서 통과한다. **즉시 차단은 `app.admin_users.active = false`**(다음 요청부터 403)
 
 - `display_name`은 `string | null`(DB가 NULL이면 null, 2026-12-11 claude-main 결정). 웹은 null이면 "관리자"로 표시
 - 로그: 거부 분류(`auth_rejected reason=…`, `admin_forbidden`)와 요청 ID만. 토큰·claim 값·사용자 ID는 남기지 않는다

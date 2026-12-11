@@ -9,10 +9,13 @@
 - 실패 이유는 응답에 쓰지 않는다. 로그에는 분류(`reason`)만 남기고 토큰·claim 값은 남기지 않는다.
 
 JWKS 캐시:
-- `JWKS_TTL_SECONDS` 동안 다시 받지 않는다. 만료 후 갱신이 실패하면 이미 받은 키를 계속 쓴다
-  (Auth 일시 장애로 관리자 전체가 막히지 않게). 처음 받기부터 실패하면 503.
+- `JWKS_TTL_SECONDS` 동안 다시 받지 않는다. 만료 후 갱신이 실패하면 이미 받은 키를 계속 쓰되
+  (Auth 일시 장애로 관리자 전체가 막히지 않게), 마지막 성공 뒤 `JWKS_MAX_STALE_SECONDS`가 지나면 503
+  (리뷰 S3-3: 폐기된 키를 JWKS에 닿지 못하는 동안 무기한 받지 않게). 처음 받기부터 실패해도 503.
 - 모르는 `kid`는 키 회전일 수 있으므로 즉시 다시 받는다. 단 `JWKS_MIN_REFETCH_SECONDS`에 한 번만
   (임의 `kid`를 보내 JWKS 조회를 반복시키는 요청을 막는다). 다시 받아도 없으면 401.
+  알려진 동작: 임의 `kid` 요청이 방금 재조회를 써 버리면, 실제 키 회전 직후의 새 `kid` 토큰이 최대
+  `JWKS_MIN_REFETCH_SECONDS`(30초) 동안 401이 될 수 있다(재로그인·재시도로 회복).
 """
 
 import json
@@ -37,6 +40,10 @@ REQUIRED_CLAIMS = ["exp", "iat", "sub", "iss", "aud"]
 LEEWAY_SECONDS = 30
 JWKS_TTL_SECONDS = 600.0
 JWKS_MIN_REFETCH_SECONDS = 30.0
+# 갱신 실패 시 오래된 키를 쓰는 상한.
+# access token 수명(config.jsonc auth.jwt_expiry = 3600초)과 같게 둔다.
+# 그보다 오래 쓰면 얻는 것(장애 중 이미 발급된 토큰 통과)은 거의 없고 폐기 키 수용 위험만 늘어난다.
+JWKS_MAX_STALE_SECONDS = 3600.0
 JWKS_FETCH_TIMEOUT_SECONDS = 3.0
 JWKS_MAX_BYTES = 64 * 1024
 MAX_TOKEN_LENGTH = 8 * 1024
@@ -114,7 +121,9 @@ class JWKSCache:
         clock: Clock = time.monotonic,
         ttl: float = JWKS_TTL_SECONDS,
         min_refetch: float = JWKS_MIN_REFETCH_SECONDS,
+        max_stale: float = JWKS_MAX_STALE_SECONDS,
     ) -> None:
+        self._max_stale = max_stale
         self._url = url
         self._fetcher = fetcher
         self._clock = clock
@@ -146,9 +155,12 @@ class JWKSCache:
             if kid in self._keys and not expired:
                 return self._keys[kid]
             if kid in self._keys:
-                # 만료된 캐시: 다시 받아 보되, 실패하면 갖고 있던 키를 쓴다.
+                # 만료된 캐시: 다시 받아 보되, 실패하면 상한 안에서만 갖고 있던 키를 쓴다.
                 if self._may_refetch(now):
                     self._refresh(now)
+                assert self._fetched_at is not None
+                if now - self._fetched_at >= self._max_stale:
+                    raise AuthUnavailableError("jwks_stale")
                 if kid in self._keys:
                     return self._keys[kid]
                 raise InvalidTokenError("unknown_kid")

@@ -50,9 +50,9 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T05 이후 DB 변수 없이 225 통과 · 479 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T05 이후 DB 변수 없이 234 통과 · 489 건너뜀 |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
-| `pnpm api:dev` | 개발 서버 `:8000`. 탭별 포트는 `pnpm api:dev --port 8002` | `/health/live` 200 확인 |
+| `pnpm api:dev` | 개발 서버. 포트를 안 주면 uvicorn 기본 `:8000`, 탭별 포트는 `pnpm api:dev --port 8002`(스크립트에 `--port`가 없어 인자가 하나만 들어간다, T05 리뷰 S3-6) | `/health/live` 200 확인 |
 
 - 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
   `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
@@ -82,7 +82,19 @@ grant app_api to ddooby_api;
 \password ddooby_api
 ```
 
-`\password`는 입력을 화면·기록에 남기지 않는다. 그다음 `apps/api/.env`의 `DATABASE_URL`을 `postgresql://ddooby_api:<정한 비밀번호>@127.0.0.1:54322/postgres`로 둔다. API가 `postgres`로 접속하면 RLS·최소 권한이 무의미해지므로(`postgres`는 BYPASSRLS·표 소유자) 쓰지 않는다.
+`\password`는 입력을 화면·기록에 남기지 않는다.
+
+**비대화형(CI·Preview·스크립트)** — 사람이 입력할 수 없을 때(T05 리뷰 S3-6). 평문 비밀번호는 표준 입력으로만 받고, psql에는 SCRAM-SHA-256 검증값만 넘긴다. 명령행 인자·셸 기록·psql 기록·서버 문장 로그에 평문이 남지 않는다.
+
+```bash
+pnpm -s api:role-sql --role ddooby_api --password-stdin < <비밀번호 한 줄이 든 파일> \
+  | docker exec -i supabase_db_ddooby-mart psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q
+```
+- 터미널에서는 `--password-stdin`을 빼면 두 번 입력받는다(화면 표시 안 함)
+- 역할이 없으면 만들고 `app_api`를 준다. 있으면 비밀번호만 바꾼다(재실행 가능). 이미 있는 역할에 SUPERUSER·BYPASSRLS 등 위험 속성이 있으면 실패한다
+- 비밀번호 16자 이상, 공백 없는 ASCII. 운영 비밀번호 보관 위치는 배포 태스크에서 정한다
+
+그다음 `apps/api/.env`의 `DATABASE_URL`을 `postgresql://ddooby_api:<정한 비밀번호>@127.0.0.1:54322/postgres`로 둔다. API가 `postgres`로 접속하면 RLS·최소 권한이 무의미해지므로(`postgres`는 BYPASSRLS·표 소유자) 쓰지 않는다.
 
 **DB 테스트** (`apps/api/tests/db/`, 2026-12-11 결과)
 
@@ -125,13 +137,14 @@ pnpm admin:create --email admin@example.com --display-name "운영자"
 - Admin API로 이메일 확인된 Auth 사용자를 만들고 `app.admin_users`에 넣는다. 표 추가가 실패하면 만든 Auth 사용자를 지운다
 - 비밀번호는 인자로 받지 않는다. 자동화에서는 `--password-stdin`(표준 입력 첫 줄)
 - `ADMIN_SETUP_DATABASE_URL`은 이 스크립트만 쓴다. **운영 API 서버 환경변수에는 넣지 않는다**(API 실행 역할은 `admin_users` 쓰기 권한이 없다)
-- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크)
+- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크). **계정 즉시 차단은 이 방법뿐이다** — 로그아웃해도 이미 발급된 access token은 만료(최대 1시간)까지 유효하지만, 비활성화는 다음 요청부터 403이다
+- 스크립트가 `admin_users` 추가에 실패하고 Auth 사용자 삭제까지 실패하면, 남은 `user_id`와 정리 방법을 출력하고 종료 코드 1로 끝난다(T05 리뷰 S3-4)
 
 **인증 테스트**
 
 | 테스트 | 필요 변수 | 내용 |
 |---|---|---|
-| `tests/test_security.py`, `tests/test_admin_me.py` | 없음 | 로컬 생성 키로 JWT·JWKS 캐시·`/admin/me` 401/403/503 |
+| `tests/test_security.py`, `tests/test_admin_me.py`, `tests/test_create_admin.py` | 없음 | 로컬 생성 키로 JWT·JWKS 캐시·`/admin/me` 401/403/503 |
 | `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인 → 200, 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
 
 ```bash
@@ -139,7 +152,23 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 ```
-→ 704 통과(2026-12-11, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개. 변수 없이 `pnpm api:check`는 225 통과 · 479 건너뜀.
+→ 723 통과(2026-12-11 리뷰 반영 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개. 변수 없이 `pnpm api:check`는 234 통과 · 489 건너뜀.
+
+### 배포 점검 목록 — 운영 Auth (T05 리뷰 S2-2·S3-5·S3-7)
+
+로컬 `supabase/config.jsonc`는 운영 프로젝트에 자동 적용되지 않는다. 운영(공개 전) 배포 때 확인한다.
+
+| 항목 | 기대값 | 틀리면 |
+|---|---|---|
+| 공개 가입 | 꺼짐(`Allow new users to sign up` off) | 누구나 계정 생성(관리자 판정에서 403이라 권한 상승은 없음) |
+| 비밀번호 정책 | 최소 12자 이상 | 약한 관리자 비밀번호 |
+| JWT 서명 키 | 비대칭(ES256 또는 RS256), JWKS에 `kid`·`alg` 있음 | 레거시 HS256이면 모든 관리자 요청 401(안전한 쪽 실패) |
+| `SUPABASE_JWT_ISSUER` | 운영 토큰의 `iss`와 정확히 같음(`https://<project>.supabase.co/auth/v1`) | 모든 관리자 요청 401 |
+| `SUPABASE_JWT_AUDIENCE` | `authenticated` | 모든 관리자 요청 401 |
+| access token 수명 | 기본 3600초. 줄일지(예: 10~15분)는 2단계 인증 작업과 함께 결정 | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
+| 로그인 시도 제한 | 웹 서버 IP 하나에 걸리지 않게 앱 수준 제한·CAPTCHA·2단계 인증 중 하나 이상(리뷰 S2-2, 웹 담당) | 무차별 대입 억제 약함, 한 사람이 관리자 로그인 전체를 429로 막을 수 있음 |
+| `ADMIN_SETUP_DATABASE_URL` | 운영 API 서버 환경변수에 **없음** | API 프로세스가 소유자 연결 정보를 가짐 |
+| 2단계 인증 | 공개 전 별도 작업. 붙이면 API가 `aal` claim(`aal2`)을 검사해야 한다 | — |
 
 ### 아직 없는 명령 (담당 태스크에서 추가)
 

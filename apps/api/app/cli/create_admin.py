@@ -131,11 +131,24 @@ def create_admin(
                 (user_id, display_name.strip()),
             )
     except psycopg.Error as exc:
-        call("DELETE", f"{base}/{user_id}", config.secret_key, None)
+        failure = f"admin_users 추가 실패({type(exc).__name__})"
+        if delete_auth_user(base, user_id, config.secret_key, call):
+            raise AdminSetupError(f"{failure}. 만든 Auth 사용자는 지웠습니다") from None
+        # 리뷰 S3-4: 삭제를 확인하지 못하면 남은 사용자를 알린다(비밀번호·키는 출력하지 않는다).
         raise AdminSetupError(
-            f"admin_users 추가 실패({type(exc).__name__}). 만든 Auth 사용자는 지웠습니다"
+            f"{failure}. Auth 사용자 삭제도 실패해 user_id={user_id} 가 남아 있습니다. "
+            "Studio(Authentication > Users)에서 지우거나 "
+            f"DELETE {base}/{user_id} 를 서버 전용 키로 호출해 정리하세요"
         ) from None
     return user_id
+
+
+def delete_auth_user(base: str, user_id: uuid.UUID, key: SecretStr, call: HttpCall) -> bool:
+    try:
+        status, _ = call("DELETE", f"{base}/{user_id}", key, None)
+    except AdminSetupError:
+        return False
+    return 200 <= status < 300
 
 
 def read_password(from_stdin: bool) -> str:
@@ -158,7 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config()
         password = read_password(args.password_stdin)
-        user_id = create_admin(config, args.email, password, args.display_name)
+        user_id = create_admin(config, args.email, password, args.display_name, call=http_call)
     except AdminSetupError as exc:
         print(f"실패: {exc}", file=sys.stderr)
         return 1

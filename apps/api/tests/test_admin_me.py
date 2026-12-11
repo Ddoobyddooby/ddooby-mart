@@ -1,16 +1,19 @@
 """GET /api/v1/admin/me (T05). JWKS·관리자 조회는 가짜로 바꾼다. 실제 Auth·DB 경로는 tests/db."""
 
 import logging
+import re
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from typing import cast
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic import SecretStr
 
+from app.api.v1.router import ADMIN_PREFIX
 from app.core.security import JWKSCache
 from app.modules.admin import dependencies
 from app.modules.admin.repository import AdminLookupUnavailableError, AdminUser
@@ -227,3 +230,80 @@ def test_openapi_documents_admin_me(client: TestClient) -> None:
     assert {"type": "null"} in schema["properties"]["display_name"]["anyOf"]
     # Authorization은 헤더 파라미터로 노출하지 않는다(보안 스키마는 계약 문서에서 설명)
     assert all(p.get("name", "").lower() != "authorization" for p in op.get("parameters", []))
+
+
+# ── 리뷰 S2-1: /api/v1/admin 아래 모든 경로는 라우터 단위로 인증된다 ──
+
+
+def walk_routes(routes: Iterable[object]) -> Iterator[tuple[str, set[str]]]:
+    """앱의 실제 경로·메서드. FastAPI 0.166은 include_router를 지연 객체로 두므로 펼친다."""
+    for route in routes:
+        contexts = getattr(route, "effective_route_contexts", None)
+        if callable(contexts):
+            yield from walk_routes(cast(Iterable[object], contexts()))
+            continue
+        path = getattr(route, "path", None)
+        methods = getattr(route, "methods", None)
+        if isinstance(path, str):
+            yield path, set(cast(Iterable[str], methods or ()))
+
+
+def admin_operations(app: FastAPI) -> list[tuple[str, str]]:
+    walked = {
+        (path, method)
+        for path, methods in walk_routes(app.routes)
+        if path.startswith(ADMIN_PREFIX + "/") or path == ADMIN_PREFIX
+        for method in methods
+        if method not in {"HEAD", "OPTIONS"}
+    }
+    documented = {
+        (path, method.upper())
+        for path, ops in app.openapi()["paths"].items()
+        if path.startswith(ADMIN_PREFIX)
+        for method in ops
+    }
+    # 내부 구조가 바뀌어 경로를 못 찾으면 테스트가 조용히 통과하지 않게 한다.
+    assert documented <= walked, documented - walked
+    assert (ME, "GET") in walked
+    return sorted(walked)
+
+
+def test_every_admin_route_requires_token(env: Env) -> None:
+    app = cast(FastAPI, env.client.app)
+    for path, method in admin_operations(app):
+        concrete = re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)
+        response = env.client.request(method, concrete)
+        assert response.status_code == 401, (method, path)
+        assert response.json()["error"]["code"] == "UNAUTHORIZED"
+        assert response.headers["www-authenticate"] == "Bearer"
+    assert env.admins.calls == []
+
+
+def test_admin_router_enforces_auth_without_endpoint_argument(
+    app_factory: Callable[..., FastAPI], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 엔드포인트가 require_admin을 인자로 받지 않아도 admin_api에 붙이면 막힌다.
+    from app.modules.admin import router as admin_router_module
+
+    probe = APIRouter()
+
+    @probe.post("/probe-unprotected")
+    def unprotected() -> dict[str, bool]:  # pyright: ignore[reportUnusedFunction]
+        return {"ran": True}
+
+    admin_api = APIRouter(prefix="/admin", dependencies=admin_router_module.admin_api.dependencies)
+    admin_api.include_router(probe)
+    app = app_factory()
+    app.include_router(admin_api, prefix="/api/v1")
+    with TestClient(app) as client:
+        response = client.post("/api/v1/admin/probe-unprotected")
+    assert response.status_code == 401
+    dependencies = [d.dependency for d in admin_router_module.admin_api.dependencies]
+    assert dependencies == [admin_router_module.require_admin]
+
+
+def test_admin_lookup_runs_once_per_request(env: Env) -> None:
+    user = uuid.uuid4()
+    env.admins.rows[user] = "운영자"
+    assert env.get(sign(env.key, claims(sub=str(user)))).status_code == 200
+    assert env.admins.calls == [user]  # 라우터 의존성 + 엔드포인트 인자 → 한 번만 조회
