@@ -37,10 +37,17 @@ def test_each_product_type_accepted(db: Conn, world: World, product_type: str) -
         insert(db, "products", product_values(world.group, product_type=product_type))
 
 
+# 실효 기준 단위와 맞는 단위만 받는다(T07 products_unit_compatible). 단·망·팩은 신선식품만(T07)
+_COMPATIBLE_BASE = {"g": "g", "kg": "g", "mL": "mL", "L": "mL", "ea": "ea"}
+
+
 @pytest.mark.parametrize("unit", QUANTITY_UNITS)
 def test_each_quantity_unit_accepted(db: Conn, world: World, unit: str) -> None:
+    base = _COMPATIBLE_BASE.get(unit)
+    override = {"base_quantity": Decimal(1), "base_unit": base} if base else {}
+    values = product_values(world.group, product_type="FRESH", quantity_unit=unit, **override)
     with accepted(db):
-        insert(db, "products", product_values(world.group, quantity_unit=unit))
+        insert(db, "products", values)
 
 
 def test_unknown_product_unit_rejected(db: Conn, world: World) -> None:

@@ -29,7 +29,7 @@ def page_params(
     cursor: Annotated[
         str | None,
         Query(
-            description="이전 응답의 next_cursor. 1024자 초과·해석 실패는 400(app/core/cursor.py)"
+            description="이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)"
         ),
     ] = None,
 ) -> PageParams:

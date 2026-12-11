@@ -16,6 +16,7 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from app.core.cursor import CURSOR_MAX
 from tests.db.conftest import ApiLogin, Connect
 from tests.db.test_catalog_api import make_client
 
@@ -123,7 +124,7 @@ def test_t06_normalizes_t04_data_and_lists_walk(t04_db: str, api_login: ApiLogin
             for _ in range(50):
                 query: dict[str, str | int] = {**params, "limit": 1}
                 if cursor:
-                    assert len(cursor) <= 1024
+                    assert len(cursor) <= CURSOR_MAX
                     query["cursor"] = cursor
                 r = client.get(url, params=query)
                 assert r.status_code == 200, r.text

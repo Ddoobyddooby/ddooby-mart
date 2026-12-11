@@ -97,7 +97,7 @@ def build_world(conn: Conn, admin: uuid.UUID) -> World:
     category = insert(
         conn,
         "categories",
-        {"code": f"t04-{tag}", "name": "라면", "base_quantity": Decimal(1), "base_unit": "ea"},
+        {"code": f"t04-{tag}", "name": "라면", "base_quantity": Decimal(100), "base_unit": "g"},
     )
     group = insert(conn, "product_groups", {"category_id": category, "name": "신라면"})
     product = insert(conn, "products", product_values(group))
@@ -136,7 +136,8 @@ def product_values(group: uuid.UUID, **overrides: object) -> dict[str, object]:
     values: dict[str, object] = {
         "group_id": group,
         "product_type": "STANDARD",
-        "name": "신라면",
+        # 같은 상품군 안 중복 판정(T07 products_identity_key)에 걸리지 않게 이름을 매번 다르게 한다
+        "name": f"신라면 {uuid.uuid4().hex[:8]}",
         "quantity": Decimal(120),
         "quantity_unit": "g",
     }

@@ -1,0 +1,134 @@
+"""상품 API (T07).
+
+공개: GET /api/v1/products/{id}, /products/barcode/{code}(실효 활성 상품만). 목록·검색은 T22.
+관리자: /api/v1/admin/products(+ 바코드·별칭 하위 자원).
+"""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query, Response, status
+
+from app.core.errors import AppError, ErrorDetail
+from app.core.fields import clean_text
+from app.core.pagination import CursorPage, PageParams, page_params
+from app.db.connection import DB
+from app.modules.product import service
+from app.modules.product.schemas import (
+    AliasCreate,
+    AliasItem,
+    BarcodeCreate,
+    BarcodeItem,
+    ProductAdmin,
+    ProductAdminDetail,
+    ProductCreate,
+    ProductPublic,
+    ProductUpdate,
+)
+
+public_router = APIRouter(tags=["products"])
+admin_router = APIRouter(prefix="/products", tags=["admin-products"])
+
+Q_MAX = 100
+
+
+def search_text(
+    q: Annotated[
+        str | None,
+        Query(max_length=Q_MAX, description="이름·브랜드 부분 일치(띄어쓰기·대소문자·전각 무시)"),
+    ] = None,
+) -> str | None:
+    if q is None:
+        return None
+    try:
+        return clean_text(q, "검색어", Q_MAX)
+    except ValueError as exc:
+        detail = ErrorDetail(loc=["query", "q"], message=str(exc), type="value_error")
+        raise AppError(422, "VALIDATION_ERROR", "입력값이 올바르지 않습니다.", [detail]) from None
+
+
+@public_router.get("/products/barcode/{code}", response_model=ProductPublic, summary="바코드 조회")
+def get_product_by_barcode(
+    db: DB, code: Annotated[str, Path(max_length=64, description="스캔·입력한 바코드")]
+) -> ProductPublic:
+    return ProductPublic.model_validate(service.get_public_by_barcode(db, code))
+
+
+@public_router.get("/products/{product_id}", response_model=ProductPublic, summary="상품 상세")
+def get_product(db: DB, product_id: uuid.UUID) -> ProductPublic:
+    return ProductPublic.model_validate(service.get_public(db, product_id))
+
+
+@admin_router.get("", response_model=CursorPage[ProductAdmin], summary="상품 목록(관리자)")
+def admin_list_products(
+    db: DB,
+    paging: Annotated[PageParams, Depends(page_params)],
+    q: Annotated[str | None, Depends(search_text)],
+    category_id: Annotated[uuid.UUID | None, Query(description="카테고리 id 필터")] = None,
+    group_id: Annotated[uuid.UUID | None, Query(description="상품군 id 필터")] = None,
+    active: Annotated[bool | None, Query(description="활성 여부 필터")] = None,
+) -> CursorPage[ProductAdmin]:
+    filters = {"category_id": category_id, "group_id": group_id, "active": active, "q": q}
+    rows, next_cursor = service.list_admin(db, filters, paging.cursor, paging.limit)
+    return CursorPage(items=[ProductAdmin.model_validate(r) for r in rows], next_cursor=next_cursor)
+
+
+@admin_router.post(
+    "", response_model=ProductAdmin, status_code=status.HTTP_201_CREATED, summary="상품 추가"
+)
+def admin_create_product(db: DB, body: ProductCreate) -> ProductAdmin:
+    return ProductAdmin.model_validate(service.create(db, body))
+
+
+@admin_router.get("/{product_id}", response_model=ProductAdminDetail, summary="상품 상세(관리자)")
+def admin_get_product(db: DB, product_id: uuid.UUID) -> ProductAdminDetail:
+    return ProductAdminDetail.model_validate(service.get_admin_detail(db, product_id))
+
+
+@admin_router.patch(
+    "/{product_id}", response_model=ProductAdminDetail, summary="상품 수정·비활성화"
+)
+def admin_update_product(db: DB, product_id: uuid.UUID, body: ProductUpdate) -> ProductAdminDetail:
+    return ProductAdminDetail.model_validate(service.update(db, product_id, body))
+
+
+@admin_router.post(
+    "/{product_id}/barcodes",
+    response_model=BarcodeItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="바코드 연결",
+)
+def admin_add_barcode(db: DB, product_id: uuid.UUID, body: BarcodeCreate) -> BarcodeItem:
+    return BarcodeItem.model_validate(service.add_barcode(db, product_id, body))
+
+
+@admin_router.delete(
+    "/{product_id}/barcodes/{barcode_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="바코드 연결 해제",
+)
+def admin_remove_barcode(db: DB, product_id: uuid.UUID, barcode_id: uuid.UUID) -> Response:
+    service.remove_barcode(db, product_id, barcode_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@admin_router.post(
+    "/{product_id}/aliases",
+    response_model=AliasItem,
+    status_code=status.HTTP_201_CREATED,
+    summary="별칭 추가",
+)
+def admin_add_alias(db: DB, product_id: uuid.UUID, body: AliasCreate) -> AliasItem:
+    return AliasItem.model_validate(service.add_alias(db, product_id, body))
+
+
+@admin_router.delete(
+    "/{product_id}/aliases/{alias_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="별칭 삭제",
+)
+def admin_remove_alias(db: DB, product_id: uuid.UUID, alias_id: uuid.UUID) -> Response:
+    service.remove_alias(db, product_id, alias_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

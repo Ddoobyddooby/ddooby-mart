@@ -1,4 +1,6 @@
-"""DB 제약 위반 → HTTP 오류 매핑을 한 곳에 모은다 (T06, schema.md 7절. T07·T08이 항목을 더한다).
+"""DB 제약 위반 → HTTP 오류 매핑을 한 곳에 모은다 (T06, schema.md 7절).
+
+T07이 상품 항목을 더했다. T08이 가격 항목을 더한다.
 
 서비스 코드는 `with integrity_errors(): ...`로 쓰기를 감싼다.
 등록된 제약 이름이면 정해진 status·code·
@@ -64,6 +66,83 @@ RULES: dict[str, ConstraintRule] = {
     ),
     "categories_immutable_columns": _invalid(
         "base_unit", "카테고리 코드·기준 단위는 바꿀 수 없습니다.", "immutable"
+    ),
+    # ── T07 상품군 ──
+    "product_groups_category_id_name_key": _conflict(
+        "name", "같은 카테고리에 같은 이름의 상품군이 있습니다."
+    ),
+    "product_groups_name_length": _invalid("name", "이름은 1~100자입니다."),
+    "product_groups_name_canonical": _invalid("name", "이름은 공백을 정리한 1~100자여야 합니다."),
+    "product_groups_category_id_fkey": _invalid("category_id", "존재하지 않는 카테고리입니다."),
+    "product_groups_immutable_columns": _invalid(
+        "category_id", "상품군의 카테고리는 바꿀 수 없습니다.", "immutable"
+    ),
+    # ── T07 상품 ──
+    "products_identity_key": _conflict(
+        "name", "같은 상품군에 이름·브랜드·규격·원산지·속성이 같은 상품이 있습니다."
+    ),
+    "products_group_id_fkey": _invalid("group_id", "존재하지 않는 상품군입니다."),
+    "products_product_type_allowed": _invalid("product_type", "허용되지 않는 상품 유형입니다."),
+    "products_name_length": _invalid("name", "이름은 1~200자입니다."),
+    "products_name_canonical": _invalid("name", "이름은 공백을 정리한 1~200자여야 합니다."),
+    "products_brand_canonical": _invalid("brand", "브랜드는 공백을 정리한 1~100자여야 합니다."),
+    "products_manufacturer_canonical": _invalid(
+        "manufacturer", "제조사는 공백을 정리한 1~100자여야 합니다."
+    ),
+    "products_origin_canonical": _invalid("origin", "원산지는 공백을 정리한 1~100자여야 합니다."),
+    "products_quantity_positive": _invalid("quantity", "내용량은 0보다 커야 합니다."),
+    "products_quantity_unit_allowed": _invalid("quantity_unit", "허용되지 않는 단위입니다."),
+    "products_quantity_pair": _invalid("quantity_unit", "내용량과 단위는 함께 입력합니다."),
+    "products_standard_has_quantity": _invalid("quantity", "공산품은 내용량이 필요합니다."),
+    "products_pack_count_positive": _invalid("pack_count", "입수는 1~999입니다."),
+    "products_pack_count_range": _invalid("pack_count", "입수는 1~999입니다."),
+    "products_ea_single_pack": _invalid("pack_count", "개수 단위(ea) 상품의 입수는 1입니다."),
+    "products_fresh_only_units": _invalid(
+        "quantity_unit", "단·망·팩 단위는 신선식품만 쓸 수 있습니다."
+    ),
+    "products_unit_compatible": _invalid(
+        "quantity_unit", "기준 단위와 맞지 않는 단위입니다.", "incompatible_unit"
+    ),
+    "products_base_quantity_positive": _invalid("base_quantity", "기준량은 0보다 커야 합니다."),
+    "products_base_unit_allowed": _invalid("base_unit", "허용되지 않는 단위입니다."),
+    "products_base_pair": _invalid("base_unit", "기준량과 기준 단위는 함께 입력합니다."),
+    "products_attributes_object": _invalid("attributes", "속성은 객체여야 합니다."),
+    "products_attributes_allowed": _invalid("attributes", "허용되지 않는 속성입니다."),
+    "products_group_same_category": _invalid(
+        "group_id", "같은 카테고리의 상품군으로만 옮길 수 있습니다.", "other_category"
+    ),
+    "products_immutable_columns": _invalid(
+        "product_type", "상품 유형·규격·원산지·속성은 바꿀 수 없습니다.", "immutable"
+    ),
+    # ── T07 바코드·별칭 ──
+    # 바코드 중복의 details에는 서비스가 기존 product_id를 붙인다(modules/product/service.py)
+    "product_barcodes_gtin_key": _conflict("code", "이미 다른 상품에 등록된 바코드입니다."),
+    "product_barcodes_raw_code_format": _invalid(
+        "code", "바코드는 숫자 8·12·13·14자리여야 합니다."
+    ),
+    "product_barcodes_gtin_check_digit": _invalid(
+        "code", "바코드 체크 숫자가 맞지 않습니다.", "invalid_check_digit"
+    ),
+    "product_barcodes_not_restricted": _invalid(
+        "code", "매장 내 바코드·쿠폰 번호는 등록할 수 없습니다.", "restricted_barcode"
+    ),
+    "product_aliases_product_id_alias_key": _conflict("alias", "이미 등록된 별칭입니다."),
+    "product_aliases_alias_length": _invalid("alias", "별칭은 1~200자입니다."),
+    "product_aliases_alias_canonical": _invalid(
+        "alias", "별칭은 공백을 정리한 1~200자여야 합니다."
+    ),
+    # ── T07 마트별 상품 ──
+    "store_products_store_id_product_id_key": _conflict(
+        "product_id", "이 마트에 이미 연결된 상품입니다. 비활성이면 다시 활성화하세요."
+    ),
+    "store_products_store_id_fkey": _invalid("store_id", "존재하지 않는 마트입니다."),
+    "store_products_product_id_fkey": _invalid("product_id", "존재하지 않는 상품입니다."),
+    "store_products_store_label_length": _invalid("store_label", "마트 표기는 1~200자입니다."),
+    "store_products_store_label_canonical": _invalid(
+        "store_label", "마트 표기는 공백을 정리한 1~200자여야 합니다."
+    ),
+    "store_products_immutable_columns": _invalid(
+        "store_id", "마트별 상품의 마트·상품은 바꿀 수 없습니다.", "immutable"
     ),
 }
 

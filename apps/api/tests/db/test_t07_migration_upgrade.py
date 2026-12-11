@@ -1,0 +1,196 @@
+"""T07 migration을 T04·T06 데이터가 있는 DB에 적용하는 경로 (T06 리뷰 5차와 같은 방식).
+
+같은 클러스터에 임시 데이터베이스를 만들어 T04 → T06 → 정리 안 된 상품 데이터 → T07 순으로 적용한다.
+공유 DB(postgres)는 건드리지 않고 임시 DB는 끝에 지운다. 운영 이관 전 확인 쿼리는 docs/db/schema.md
+"T07 이관 전 확인"에 있고, 여기서 실패하는 데이터가 그 쿼리에 걸리는 데이터다.
+"""
+
+import secrets
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from tests.db.conftest import ApiLogin, Connect
+from tests.db.test_catalog_api import make_client
+
+MIGRATIONS = Path(__file__).resolve().parents[4] / "supabase" / "migrations"
+T04 = MIGRATIONS / "20261211090000_t04_domain_schema.sql"
+T06 = MIGRATIONS / "20261211120000_t06_catalog_rules.sql"
+T07 = MIGRATIONS / "20261212090000_t07_product_rules.sql"
+
+SP = " "
+TAB, LF, NBSP, FS, IDEO = chr(9), chr(10), chr(0xA0), chr(0x1C), chr(0x3000)
+
+
+def _run(url: str, path: Path) -> None:
+    with psycopg.connect(url) as conn:  # 한 트랜잭션: 실패하면 아무것도 남지 않는다
+        conn.execute(sql.SQL(path.read_text(encoding="utf-8")))  # pyright: ignore[reportArgumentType]
+
+
+def _rows(url: str, query: str, params: tuple[object, ...] = ()) -> list[tuple[Any, ...]]:
+    with psycopg.connect(url) as conn:
+        return conn.execute(sql.SQL(query), params).fetchall()  # pyright: ignore[reportArgumentType]
+
+
+@pytest.fixture
+def t06_db(migration_connect: Connect) -> Iterator[str]:
+    """T06까지 적용된 임시 데이터베이스의 migration 역할 접속 문자열."""
+    name = f"ddooby_t07_upgrade_{secrets.token_hex(4)}"
+    with migration_connect() as admin:
+        admin.autocommit = True
+        admin.execute(sql.SQL("create database {}").format(sql.Identifier(name)))
+        base = admin.info.dsn
+        password = admin.info.password
+    params = conninfo_to_dict(base)
+    params.update(dbname=name, password=password)
+    url = make_conninfo(**params)  # pyright: ignore[reportArgumentType]
+    try:
+        with psycopg.connect(url, autocommit=True) as conn:
+            conn.execute("create schema auth")
+            conn.execute("create table auth.users (id uuid primary key)")
+        _run(url, T04)
+        _run(url, T06)
+        yield url
+    finally:
+        with migration_connect() as admin:
+            admin.autocommit = True
+            admin.execute(
+                sql.SQL("drop database if exists {} with (force)").format(sql.Identifier(name))
+            )
+
+
+def _base_rows(conn: psycopg.Connection[tuple[Any, ...]]) -> tuple[Any, Any, Any]:
+    """카테고리(g)·상품군·마트 1개씩. 상품군 이름은 정리 안 된 원문."""
+    category = conn.execute(
+        "insert into app.categories (code, name, base_quantity, base_unit)"
+        " values ('c1', '라면', 100, 'g') returning id"
+    ).fetchone()
+    assert category
+    group = conn.execute(
+        "insert into app.product_groups (category_id, name) values (%s, %s) returning id",
+        (category[0], TAB + "봉지" + SP * 3 + "라면" + IDEO),
+    ).fetchone()
+    assert group
+    region = conn.execute(
+        "insert into app.regions (code, name) values ('r1', '지역') returning id"
+    ).fetchone()
+    assert region
+    store = conn.execute(
+        "insert into app.stores (region_id, name) values (%s, '마트') returning id", (region[0],)
+    ).fetchone()
+    assert store
+    return category[0], group[0], store[0]
+
+
+def _product(conn: psycopg.Connection[tuple[Any, ...]], group: Any, **values: object) -> Any:
+    row: dict[str, object] = {
+        "group_id": group,
+        "product_type": "STANDARD",
+        "name": "p",
+        "quantity": 120,
+        "quantity_unit": "g",
+        **values,
+    }
+    query = sql.SQL("insert into app.products ({}) values ({}) returning id").format(
+        sql.SQL(", ").join(sql.Identifier(c) for c in row),
+        sql.SQL(", ").join(sql.Placeholder() * len(row)),
+    )
+    found = conn.execute(query, list(row.values())).fetchone()
+    assert found
+    return found[0]
+
+
+def test_t07_normalizes_existing_text_and_api_reads_it(t06_db: str, api_login: ApiLogin) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, store = _base_rows(conn)
+        product = _product(
+            conn,
+            group,
+            name=NBSP + "신라면" + TAB + TAB + "멀티" + LF,
+            brand=TAB + SP + LF,  # 공백 문자뿐(T04 제약 없음) → null
+            manufacturer=SP + "농심" + SP,
+            origin="국내" + IDEO + "산",
+        )
+        conn.execute(
+            "insert into app.product_aliases (product_id, alias) values (%s, %s)",
+            (product, SP + "블랙" + SP * 2 + "신라면" + FS),
+        )
+        conn.execute(
+            "insert into app.store_products (store_id, product_id, store_label)"
+            " values (%s, %s, %s)",
+            (store, product, LF + "신라면(봉)" + SP),
+        )
+
+    _run(t06_db, T07)
+
+    assert _rows(t06_db, "select name from app.product_groups") == [("봉지 라면",)]
+    assert _rows(t06_db, "select name, brand, manufacturer, origin from app.products") == [
+        ("신라면 멀티", None, "농심", "국내 산")
+    ]
+    assert _rows(t06_db, "select alias from app.product_aliases") == [("블랙 신라면",)]
+    assert _rows(t06_db, "select store_label from app.store_products") == [("신라면(봉)",)]
+
+    params = conninfo_to_dict(api_login.url)
+    params["dbname"] = str(conninfo_to_dict(t06_db)["dbname"])
+    login = ApiLogin(role=api_login.role, url=make_conninfo(**params))  # pyright: ignore[reportArgumentType]
+    with make_client(login) as client:
+        detail = client.get(f"/api/v1/admin/products/{product}").json()
+        assert (detail["name"], detail["group_name"]) == ("신라면 멀티", "봉지 라면")
+        assert [a["alias"] for a in detail["aliases"]] == ["블랙 신라면"]
+        listed = client.get("/api/v1/admin/store-products", params={"store_id": str(store)})
+        assert [i["store_label"] for i in listed.json()["items"]] == ["신라면(봉)"]
+
+
+def test_t07_fails_instead_of_merging_products_that_collide(t06_db: str) -> None:
+    # U+001C는 Python 공백이라 정규화가 1칸으로 접지만 이름 키는 접지 않는다(T06과 같은 예외).
+    # 정규화 뒤 같은 상품이 되면 합치지 않고 migration이 실패해야 한다
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        _product(conn, group, name="A B")
+        _product(conn, group, name="A" + FS + "B")
+    with pytest.raises(psycopg.errors.UniqueViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == "products_identity_key"
+    assert _rows(t06_db, "select count(*) from pg_proc where proname = 'clean_text'") == [(0,)]
+
+
+# 정규화로 고칠 수 없는 기존 데이터는 이름 붙은 제약으로 실패한다
+# (확인 쿼리: schema.md "T07 이관 전 확인")
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"name": TAB + LF}, "products_name_canonical"),  # 정리하면 빈 이름
+        ({"brand": "가" * 101}, "products_brand_canonical"),
+        ({"pack_count": 1000}, "products_pack_count_range"),
+        ({"quantity": 30, "quantity_unit": "ea", "pack_count": 2}, "products_ea_single_pack"),
+        ({"quantity": 1, "quantity_unit": "bunch"}, "products_fresh_only_units"),
+        ({"attributes": '{"color": "red"}'}, "products_attributes_allowed"),
+    ],
+)
+def test_t07_fails_on_unfixable_product_rows(
+    t06_db: str, values: dict[str, object], constraint: str
+) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        _product(conn, group, **values)
+    with pytest.raises(psycopg.errors.CheckViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == constraint
+
+
+def test_t07_fails_on_existing_restricted_barcode(t06_db: str) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        product = _product(conn, group)
+        conn.execute(
+            "insert into app.product_barcodes (product_id, raw_code) values (%s, '2012345678903')",
+            (product,),
+        )
+    with pytest.raises(psycopg.errors.CheckViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == "product_barcodes_not_restricted"

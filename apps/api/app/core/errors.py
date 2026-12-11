@@ -13,6 +13,7 @@
 import logging
 import re
 import traceback
+import uuid
 from collections.abc import Mapping, Sequence
 from email.utils import format_datetime, parsedate_to_datetime
 from http import HTTPStatus
@@ -35,6 +36,11 @@ class ErrorDetail(BaseModel):
     loc: list[str | int] = Field(description="오류 위치. 예: ['query', 'limit']")
     message: str
     type: str = Field(description="검증 오류 종류. 예: 'greater_than_equal'")
+    product_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="바코드 중복(409)에서만: 그 바코드가 이미 연결된 상품 id(관리자 전용, T07)",
+    )
 
 
 class ErrorBody(BaseModel):
