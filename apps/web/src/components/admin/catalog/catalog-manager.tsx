@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { LoaderCircle, Plus } from "lucide-react";
 
-import { loadMoreAction, setActiveAction } from "@/app/admin/catalog-actions";
+import { loadMoreAction, reloadAction, setActiveAction } from "@/app/admin/catalog-actions";
 import { ItemForm } from "@/components/admin/catalog/item-form";
 import { StatusBadge } from "@/components/admin/catalog/status-badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +17,7 @@ import {
   type Resource,
   type Store,
 } from "@/lib/admin/catalog";
+import { applyUpdate, focusAfterUpdate, itemVisible, type FocusRequest } from "@/lib/admin/list-state";
 
 /** 조사는 이름 뒤가 아니라 고정된 명사 뒤에 붙인다(이름 끝 받침에 따라 바뀌지 않게). */
 const LABELS: Record<Resource, { noun: string; object: string; subject: string }> = {
@@ -41,13 +42,10 @@ type Props<R extends Resource> = {
   regions?: Region[];
 };
 
-function matchesFilter(item: { active: boolean }, filter: ActiveFilter) {
-  return filter === "all" || (filter === "active") === item.active;
-}
-
 /**
  * 목록 + 등록 + 행별 수정·비활성화/재활성화 + '더 보기'.
- * 변경 결과는 API가 돌려준 항목으로 그 자리에서 바꾼다(목록을 다시 받지 않아 '더 보기'로 펼친 위치가 유지된다).
+ * 변경이 성공하면 (1) API가 돌려준 항목으로 바로 바꾸고 현재 필터에 안 맞으면 빼며 (2) 지금 펼친 개수만큼
+ * 목록을 다시 받아 서버 필터·표시 순서를 반영한다(리뷰 codex S2-2). 포커스는 남은 대상으로 옮긴다.
  */
 export function CatalogManager<R extends Resource>({ resource, initialPage, filter, regionId, regions = [] }: Props<R>) {
   const [items, setItems] = useState<ItemOf<R>[]>(initialPage.items);
@@ -56,7 +54,32 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
   const [status, setStatus] = useState("");
   const [moreError, setMoreError] = useState<string | null>(null);
   const [loadingMore, startLoadMore] = useTransition();
+  const [reloading, startReload] = useTransition();
   const createButtonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const focusRequest = useRef<FocusRequest | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+
+  // 변경 뒤 포커스: 바로 한 번, 목록을 다시 받은 뒤(행 순서가 바뀌면 포커스가 풀릴 수 있어) 한 번 더
+  useEffect(() => {
+    const request = focusRequest.current;
+    if (!request) return;
+    const target =
+      request.kind === "row"
+        ? listRef.current?.querySelector<HTMLElement>(`[data-row-id="${request.id}"] [data-action="${request.action}"]`)
+        : createButtonRef.current;
+    if (target && document.activeElement !== target) target.focus();
+    if (!reloading) focusRequest.current = null;
+  }, [items, focusTick, reloading]);
+
+  function reload(count: number) {
+    startReload(async () => {
+      const result = await reloadAction(resource, filter, count, regionId);
+      if (!result.ok) return setMoreError(result.message);
+      setItems(result.page.items);
+      setCursor(result.page.nextCursor);
+    });
+  }
   const { noun, object, subject } = LABELS[resource];
 
   // 등록 폼을 닫으면 '등록' 버튼으로 포커스를 돌려준다(버튼은 닫힌 뒤에 다시 그려지므로 effect에서)
@@ -75,14 +98,19 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
 
   function onCreated(item: ItemOf<R>) {
     closeCreate();
-    const visible = matchesFilter(item, filter) && (resource !== "stores" || !regionId || (item as Store).regionId === regionId);
+    const visible = itemVisible(resource, item, filter, regionId);
     if (visible) setItems((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
     setStatus(`‘${item.name}’ ${object} 등록했어요.${visible ? "" : " 지금 필터에는 보이지 않아요."}`);
+    reload(items.length + (visible ? 1 : 0));
   }
 
-  function onUpdated(item: ItemOf<R>, message: string) {
-    setItems((current) => current.map((entry) => (entry.id === item.id ? item : entry)));
-    setStatus(message);
+  function onUpdated(item: ItemOf<R>, message: string, action: "edit" | "toggle") {
+    const result = applyUpdate(items, item, itemVisible(resource, item, filter, regionId));
+    focusRequest.current = focusAfterUpdate(result, item.id, action);
+    setItems(result.items);
+    setFocusTick((n) => n + 1);
+    setStatus(result.removedIndex === null ? message : `${message} 지금 필터에 맞지 않아 목록에서 빠졌어요.`);
+    reload(result.items.length);
   }
 
   function loadMore() {
@@ -133,7 +161,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
           {filter === "inactive" ? `비활성 ${subject} 없어요.` : filter === "active" ? `활성 ${subject} 없어요.` : `등록된 ${subject} 없어요.`}
         </p>
       ) : (
-        <ul className="flex flex-col gap-3" aria-label={`${noun} 목록`}>
+        <ul ref={listRef} className="flex flex-col gap-3" aria-label={`${noun} 목록`} aria-busy={reloading}>
           {items.map((item) => (
             <ItemRow
               key={item.id}
@@ -165,6 +193,10 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
             </p>
           ) : null}
         </div>
+      ) : moreError ? (
+        <p role="alert" className="text-center text-sm font-medium text-red-700">
+          {moreError}
+        </p>
       ) : null}
     </div>
   );
@@ -181,7 +213,7 @@ type RowProps<R extends Resource> = {
   item: ItemOf<R>;
   regions: Region[];
   regionLabel?: string;
-  onUpdated: (item: ItemOf<R>, message: string) => void;
+  onUpdated: (item: ItemOf<R>, message: string, action: "edit" | "toggle") => void;
 };
 
 function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onUpdated }: RowProps<R>) {
@@ -219,13 +251,14 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
         setError(result.failure.formError ?? Object.values(result.failure.fieldErrors)[0] ?? "처리하지 못했어요.");
         return;
       }
-      onUpdated(result.item, `‘${result.item.name}’ ${object} ${next ? "다시 활성화" : "비활성화"}했어요.`);
-      close("toggle");
+      // 포커스는 목록(CatalogManager)이 옮긴다: 행이 필터에서 빠질 수 있어서
+      setMode("view");
+      onUpdated(result.item, `‘${result.item.name}’ ${object} ${next ? "다시 활성화" : "비활성화"}했어요.`, "toggle");
     });
   }
 
   return (
-    <li aria-labelledby={titleId} className="rounded-xl border bg-surface p-4">
+    <li data-row-id={item.id} aria-labelledby={titleId} className="rounded-xl border bg-surface p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -238,10 +271,10 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
         </div>
         {mode === "view" ? (
           <div className="flex shrink-0 gap-2">
-            <Button ref={editButtonRef} type="button" variant="outline" size="sm" onClick={() => setMode("edit")} aria-describedby={titleId}>
+            <Button ref={editButtonRef} data-action="edit" type="button" variant="outline" size="sm" onClick={() => setMode("edit")} aria-describedby={titleId}>
               수정
             </Button>
-            <Button ref={toggleButtonRef} type="button" variant="outline" size="sm" onClick={() => setMode("confirm")} aria-describedby={titleId}>
+            <Button ref={toggleButtonRef} data-action="toggle" type="button" variant="outline" size="sm" onClick={() => setMode("confirm")} aria-describedby={titleId}>
               {item.active ? "비활성화" : "재활성화"}
             </Button>
           </div>
@@ -255,8 +288,8 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
             item={item}
             regions={regions}
             onSaved={(saved) => {
-              onUpdated(saved, `‘${saved.name}’ ${object} 저장했어요.`);
-              close("edit");
+              setMode("view");
+              onUpdated(saved, `‘${saved.name}’ ${object} 저장했어요.`, "edit");
             }}
             onCancel={() => close("edit")}
           />

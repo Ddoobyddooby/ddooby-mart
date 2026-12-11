@@ -44,11 +44,12 @@ describe("필터·커서", () => {
     expect(activeQuery("all")).toBeUndefined();
   });
 
-  it("커서는 1~512자, 제어 문자 없음", () => {
+  it("커서는 불투명 값: 계약 상한(1~512자)만 보고 내용·형식은 보지 않는다", () => {
     expect(isValidCursor("eyJpZCI6MX0")).toBe(true);
+    expect(isValidCursor("a".repeat(512))).toBe(true);
+    expect(isValidCursor("v2.0a1b2c3d-~_=+/")).toBe(true);
     expect(isValidCursor("")).toBe(false);
     expect(isValidCursor("a".repeat(513))).toBe(false);
-    expect(isValidCursor("a\nb")).toBe(false);
     expect(isValidCursor(123)).toBe(false);
   });
 });
@@ -97,6 +98,26 @@ describe("등록 검증", () => {
     expect(!long.ok && long.fieldErrors.name).toBe(MESSAGES.nameTooLong);
   });
 
+  it("제어 문자(Cc)·서식 문자(Cf)는 이름·주소에서 거부(공백 정리 뒤 남은 것)", () => {
+    for (const bad of ["a\u0000b", "a\u200bb", "a\ufeffb", "\u202e마트", "a\u0007", "a\u00adb", "a\u2060b"]) {
+      const region = validateRegionCreate({ code: "ok", name: bad });
+      expect(!region.ok && region.fieldErrors.name, JSON.stringify(bad)).toBe(MESSAGES.invisibleChars);
+      const storeResult = validateStoreCreate({ region_id: REGION_ID, name: "x", address: `서울 ${bad}` });
+      expect(!storeResult.ok && storeResult.fieldErrors.address, JSON.stringify(bad)).toBe(MESSAGES.invisibleChars);
+    }
+    // 이름의 탭·개행은 공백으로 접힌다(API와 같음). 주소 안쪽 탭·개행은 남으므로 제어 문자로 거부
+    expect(validateRegionCreate({ code: "ok", name: "a\t\nb" })).toEqual({ ok: true, value: { code: "ok", name: "a b" } });
+    const tabAddress = validateStoreCreate({ region_id: REGION_ID, name: "x", address: "서울\t마포" });
+    expect(!tabAddress.ok && tabAddress.fieldErrors.address).toBe(MESSAGES.invisibleChars);
+    expect(validatePatch("regions", { name: "a\u200bb" }).ok).toBe(false);
+  });
+
+  it("공백 집합은 API(Python \\s)와 같다: U+3000·NBSP는 공백, U+FEFF는 공백이 아님(서식 문자로 거부)", () => {
+    expect(normalizeText("\u3000a\u00a0\u00a0b\u2003")).toBe("a b");
+    expect(normalizeText("a\u001c\u0085b")).toBe("a b");
+    expect(normalizeText("\ufeffa")).toBe("\ufeffa");
+  });
+
   it("이름 길이는 코드 포인트로 센다(이모지 100개 허용)", () => {
     expect(validateRegionCreate({ code: "ok", name: "😀".repeat(100) }).ok).toBe(true);
   });
@@ -106,7 +127,7 @@ describe("등록 검증", () => {
       ok: true,
       value: { region_id: REGION_ID, name: "행복마트" },
     });
-    expect(validateStoreCreate({ region_id: REGION_ID, name: "행복마트", address: " 서울  마포구 " })).toEqual({
+    expect(validateStoreCreate({ region_id: REGION_ID, name: "행복마트", address: " 서울 마포구 " })).toEqual({
       ok: true,
       value: { region_id: REGION_ID, name: "행복마트", address: "서울 마포구" },
     });
@@ -143,6 +164,19 @@ describe("등록 검증", () => {
 describe("수정 본문(바뀐 필드만)", () => {
   it("바뀐 것이 없으면 빈 본문", () => {
     expect(validateUpdate("stores", store, { name: "행복마트 망원점", address: "서울 마포구" })).toEqual({ ok: true, value: {} });
+  });
+
+  it("주소는 앞뒤 공백만 정리(API와 같음): 이름만 고치면 안쪽 연속 공백이 든 주소를 보내지 않는다", () => {
+    const spaced: Store = { ...store, address: "서울  마포구   망원로 1" };
+    expect(validateUpdate("stores", spaced, { name: "새 이름", address: "서울  마포구   망원로 1" })).toEqual({
+      ok: true,
+      value: { name: "새 이름" },
+    });
+    expect(validateUpdate("stores", spaced, { name: store.name, address: "  서울  마포구   망원로 1 \t" })).toEqual({ ok: true, value: {} });
+    expect(validateStoreCreate({ region_id: REGION_ID, name: "x", address: " A  B " })).toEqual({
+      ok: true,
+      value: { region_id: REGION_ID, name: "x", address: "A  B" },
+    });
   });
 
   it("주소를 비우면 address: null로 지운다", () => {

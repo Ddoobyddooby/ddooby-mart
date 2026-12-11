@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 
 import {
+  PAGE_LIMIT,
   RESOURCES,
   isUuid,
   isValidCursor,
@@ -118,4 +119,37 @@ export async function loadMoreAction<R extends Resource>(
   if (result.status === 403) return { ok: false, message: "이 계정에는 관리자 권한이 없어요." };
   if (result.status === 400) return { ok: false, message: "목록 위치가 바뀌었어요. 화면을 새로 고쳐 주세요." };
   return { ok: false, message: "목록을 더 불러오지 못했어요. 잠시 후 다시 시도해 주세요." };
+}
+
+const RELOAD_MAX_ITEMS = 1000;
+
+/**
+ * 변경 뒤 목록 다시 받기(리뷰 codex S2-2): 같은 필터로 처음부터, 지금 펼쳐 둔 개수만큼.
+ * 서버의 필터·표시 순서를 그대로 반영한다. 100개씩 이어 받고 최대 1,000개.
+ */
+export async function reloadAction<R extends Resource>(
+  resource: R,
+  filter: ActiveFilter,
+  count: number,
+  regionId?: string,
+): Promise<LoadMoreResult<R>> {
+  const invalid = { ok: false as const, message: INVALID.formError ?? "" };
+  if (!isResource(resource) || !Number.isInteger(count) || count < 0) return invalid;
+  if (filter !== "all" && filter !== "active" && filter !== "inactive") return invalid;
+  if (regionId !== undefined && !isUuid(regionId)) return invalid;
+
+  const target = Math.min(Math.max(count, PAGE_LIMIT), RELOAD_MAX_ITEMS);
+  const items: ItemOf<R>[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const limit = Math.min(target - items.length, 100);
+    const result = await listResource(resource, { filter, cursor, regionId, limit });
+    if (!result.ok) {
+      if (result.status === 401) redirect(adminLoginHref(`/admin/${resource}`));
+      return { ok: false, message: "목록을 새로 고치지 못했어요. 화면을 새로 고쳐 주세요." };
+    }
+    items.push(...result.page.items);
+    if (!result.page.nextCursor || items.length >= target) return { ok: true, page: { items, nextCursor: result.page.nextCursor } };
+    cursor = result.page.nextCursor;
+  }
 }

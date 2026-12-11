@@ -46,7 +46,10 @@ export const SORT_ORDER_MIN = 0;
 export const SORT_ORDER_MAX = 9999;
 export const NAME_MAX = 100;
 export const ADDRESS_MAX = 300;
-/** 커서는 서버가 만든 불투명 값. 최대 512자(docs/api/contract.md 4절). */
+/**
+ * 커서는 서버가 만든 불투명 값이라 웹은 내용·형식을 보지 않고 그대로 돌려준다.
+ * 상한은 계약(docs/api/contract.md 4절)의 512자만 따른다. 계약 상한이 바뀌면 이 값만 맞춘다.
+ */
 export const CURSOR_MAX = 512;
 export const PAGE_LIMIT = 20;
 
@@ -63,12 +66,31 @@ export function activeQuery(filter: ActiveFilter): string | undefined {
 }
 
 export function isValidCursor(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= CURSOR_MAX && !/[\u0000-\u001f]/.test(value);
+  return typeof value === "string" && value.length > 0 && value.length <= CURSOR_MAX;
 }
 
-/** 앞뒤 공백 제거·연속 공백 1칸(API 저장 규칙과 같게 보여 주려고). 글자 수는 코드 포인트로 센다. */
+/**
+ * 공백 문자: API(Python `str.isspace`, 정규식 `\s`)와 같은 집합. JS `\s`는 U+FEFF를 포함하고 U+001C~U+001F·U+0085를
+ * 빼서 API와 결과가 달라지므로 직접 적는다.
+ */
+const WS = "\\t\\n\\v\\f\\r\\u001c-\\u001f \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+const WS_RUN = new RegExp(`[${WS}]+`, "g");
+const WS_EDGES = new RegExp(`^[${WS}]+|[${WS}]+$`, "g");
+/** 제어 문자(Cc)·서식 문자(Cf, 폭 없는 공백·방향 표시 등). 공백 정리 뒤에도 남으면 거부(리뷰 claude S2-2). */
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
+
+/** 이름 정리(API와 같음): 공백 연속(탭·개행 포함)을 1칸으로, 앞뒤 제거. 글자 수는 코드 포인트로 센다. */
 export function normalizeText(value: string): string {
-  return value.trim().replace(/\s+/g, " ");
+  return value.replace(WS_RUN, " ").replace(WS_EDGES, "");
+}
+
+/** 주소 정리(API와 같음): 앞뒤 공백만 제거, 안쪽 연속 공백은 그대로(리뷰 claude S3-4). */
+export function trimText(value: string): string {
+  return value.replace(WS_EDGES, "");
+}
+
+export function hasInvisibleChars(value: string): boolean {
+  return INVISIBLE.test(value);
 }
 
 function charLength(value: string): number {
@@ -143,6 +165,7 @@ export const MESSAGES = {
   quantityFormat: "0보다 큰 숫자로, 정수 9자리·소수 3자리까지 입력해 주세요. 예: 100, 0.5",
   unitRequired: "기준 단위를 선택해 주세요.",
   sortOrderFormat: `${SORT_ORDER_MIN}~${SORT_ORDER_MAX} 사이 정수로 입력해 주세요.`,
+  invisibleChars: "보이지 않는 문자(제어 문자·폭 없는 공백 등)는 쓸 수 없어요. 지우고 다시 입력해 주세요.",
   noChanges: "바뀐 내용이 없어요.",
   patchInvalid: "요청을 처리할 수 없어요. 화면을 새로 고친 뒤 다시 시도해 주세요.",
 } as const;
@@ -155,6 +178,7 @@ function str(input: Record<string, unknown>, key: string): string {
 function checkName(raw: string, errors: FieldErrors): string {
   const name = normalizeText(raw);
   if (!name) errors.name = MESSAGES.nameRequired;
+  else if (hasInvisibleChars(name)) errors.name = MESSAGES.invisibleChars;
   else if (charLength(name) > NAME_MAX) errors.name = MESSAGES.nameTooLong;
   return name;
 }
@@ -167,9 +191,10 @@ function checkCode(raw: string, errors: FieldErrors): string {
 
 /** 주소: 공백뿐이면 null(지우기). */
 function checkAddress(raw: string, errors: FieldErrors): string | null {
-  const address = normalizeText(raw);
+  const address = trimText(raw);
   if (!address) return null;
-  if (charLength(address) > ADDRESS_MAX) errors.address = MESSAGES.addressTooLong;
+  if (hasInvisibleChars(address)) errors.address = MESSAGES.invisibleChars;
+  else if (charLength(address) > ADDRESS_MAX) errors.address = MESSAGES.addressTooLong;
   return address;
 }
 
