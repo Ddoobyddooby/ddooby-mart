@@ -1,15 +1,16 @@
 /**
  * 관리자 목록의 변경 뒤 상태(리뷰 codex S2-2). 순수 함수라 테스트한다.
- * - 변경된 항목이 현재 필터(활성/비활성, 마트 지역)에 맞지 않으면 목록에서 뺀다
+ * - 변경된 항목이 현재 필터(활성/비활성, 마트 지역·상품군 카테고리)에 맞지 않으면 목록에서 뺀다
  * - 빠진 행이 있으면 포커스는 그 자리의 다음 행 → 이전 행 → (없으면) 등록 버튼
  * 서버 표시 순서는 이 뒤에 목록을 다시 받아 맞춘다(reloadAction).
  */
-import type { ActiveFilter, ItemOf, Page, Resource, Store } from "@/lib/admin/catalog";
+import { scopeOf, type ActiveFilter, type ItemOf, type Page, type Resource } from "@/lib/admin/catalog";
 
-export function itemVisible<R extends Resource>(resource: R, item: ItemOf<R>, filter: ActiveFilter, regionId?: string): boolean {
+/** scopeId: 마트 지역 필터 또는 상품군 카테고리 필터(SCOPE_PARAM). */
+export function itemVisible<R extends Resource>(resource: R, item: ItemOf<R>, filter: ActiveFilter, scopeId?: string): boolean {
   if (filter === "active" && !item.active) return false;
   if (filter === "inactive" && item.active) return false;
-  if (resource === "stores" && regionId && (item as Store).regionId !== regionId) return false;
+  if (scopeId && scopeOf(resource, item) !== scopeId) return false;
   return true;
 }
 

@@ -12,9 +12,11 @@ import {
   parseActiveFilter,
   parseCategory,
   parsePage,
+  parseProductGroup,
   parseStore,
   validateCategoryCreate,
   validatePatch,
+  validateProductGroupCreate,
   validateRegionCreate,
   validateStoreCreate,
   validateUpdate,
@@ -45,13 +47,13 @@ describe("필터·커서", () => {
     expect(activeQuery("all")).toBeUndefined();
   });
 
-  it("커서는 불투명 값: 계약 상한(1~1024자)만 보고 내용·형식은 보지 않는다", () => {
-    expect(CURSOR_MAX).toBe(1024);
+  it("커서는 불투명 값: 계약 상한(1~2048자)만 보고 내용·형식은 보지 않는다", () => {
+    expect(CURSOR_MAX).toBe(2048);
     expect(isValidCursor("eyJpZCI6MX0")).toBe(true);
-    expect(isValidCursor("a".repeat(1024))).toBe(true);
+    expect(isValidCursor("a".repeat(2048))).toBe(true);
     expect(isValidCursor("v2.0a1b2c3d-~_=+/")).toBe(true);
     expect(isValidCursor("")).toBe(false);
-    expect(isValidCursor("a".repeat(1025))).toBe(false);
+    expect(isValidCursor("a".repeat(2049))).toBe(false);
     expect(isValidCursor(123)).toBe(false);
   });
 });
@@ -78,8 +80,8 @@ describe("응답 파싱", () => {
     expect(parsePage("regions", { items: [item], next_cursor: "abc" })?.nextCursor).toBe("abc");
     expect(parsePage("regions", { items: [item, { id: "x" }], next_cursor: null })).toBeNull();
     expect(parsePage("regions", { items: [], next_cursor: "" })).toBeNull();
-    expect(parsePage("regions", { items: [item], next_cursor: "c".repeat(1024) })?.nextCursor).toHaveLength(1024);
-    expect(parsePage("regions", { items: [item], next_cursor: "c".repeat(1025) })).toBeNull();
+    expect(parsePage("regions", { items: [item], next_cursor: "c".repeat(2048) })?.nextCursor).toHaveLength(2048);
+    expect(parsePage("regions", { items: [item], next_cursor: "c".repeat(2049) })).toBeNull();
     expect(parsePage("regions", { items: "no" })).toBeNull();
   });
 });
@@ -297,5 +299,47 @@ describe("표시", () => {
 
   it("공백 정규화", () => {
     expect(normalizeText("  a \t  b\n ")).toBe("a b");
+  });
+});
+
+describe("상품군(T07 계약 B·보완 1)", () => {
+  const raw = {
+    id: STORE_ID,
+    category_id: REGION_ID,
+    category_code: "noodle",
+    category_name: "면류",
+    name: "라면",
+    active: true,
+    created_at: "t",
+    updated_at: "t",
+  };
+
+  it("응답 항목 파싱: category_name 포함, 빠지면 거부", () => {
+    expect(parseProductGroup(raw)).toEqual({ id: STORE_ID, categoryId: REGION_ID, categoryCode: "noodle", categoryName: "면류", name: "라면", active: true });
+    expect(parseProductGroup({ ...raw, category_name: undefined })).toBeNull();
+    expect(parsePage("product-groups", { items: [raw], next_cursor: null })?.items).toHaveLength(1);
+  });
+
+  it("등록: 카테고리 필수, 이름 정리·100자", () => {
+    expect(validateProductGroupCreate({ category_id: REGION_ID, name: "  국산  돼지고기 " })).toEqual({
+      ok: true,
+      value: { category_id: REGION_ID, name: "국산 돼지고기" },
+    });
+    expect(validateProductGroupCreate({ category_id: "", name: "가".repeat(101) })).toEqual({
+      ok: false,
+      fieldErrors: { category_id: MESSAGES.categoryRequired, name: MESSAGES.nameTooLong },
+    });
+  });
+
+  it("수정: 이름·활성만(카테고리 불변)", () => {
+    expect(validatePatch("product-groups", { name: "봉지라면" })).toEqual({ ok: true, value: { name: "봉지라면" } });
+    expect(validatePatch("product-groups", { category_id: REGION_ID }).ok).toBe(false);
+  });
+
+  it("409 이름 중복·422 비활성 카테고리 문구", () => {
+    const conflict = mapApiFailure("product-groups", { ok: false, status: 409, error: { code: "CONFLICT", details: [{ loc: ["body", "name"], message: "", type: "" }] } });
+    expect(conflict.fieldErrors.name).toContain("같은 이름의 상품군");
+    const invalid = mapApiFailure("product-groups", { ok: false, status: 422, error: { code: "VALIDATION_ERROR", details: [{ loc: ["body", "category_id"], message: "", type: "" }] } });
+    expect(invalid.fieldErrors.category_id).toContain("활성 카테고리");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Region, Store } from "@/lib/admin/catalog";
+import type { ProductGroup, Region, Store } from "@/lib/admin/catalog";
 import { applyUpdate, collectPages, focusAfterReload, focusAfterRemoval, focusAfterUpdate, itemVisible, mergeById, movedOutOfRange, resolveReload } from "@/lib/admin/list-state";
 
 const region = (id: string, active = true): Region => ({ id, code: id, name: id, active });
@@ -21,6 +21,13 @@ describe("itemVisible: 현재 필터에 맞는지", () => {
     expect(itemVisible("stores", store, "all", A)).toBe(true);
     expect(itemVisible("stores", store, "all", B)).toBe(false);
     expect(itemVisible("stores", store, "all")).toBe(true);
+  });
+
+  it("상품군은 카테고리 필터를 본다", () => {
+    const group: ProductGroup = { id: "g", categoryId: A, categoryCode: "a", categoryName: "a", name: "g", active: true };
+    expect(itemVisible("product-groups", group, "all", A)).toBe(true);
+    expect(itemVisible("product-groups", group, "all", B)).toBe(false);
+    expect(itemVisible("product-groups", group, "inactive", A)).toBe(false);
   });
 });
 

@@ -13,12 +13,14 @@ import {
   MESSAGES,
   UNIT_LABELS,
   validateCategoryCreate,
+  validateProductGroupCreate,
   validateRegionCreate,
   validateStoreCreate,
   validateUpdate,
   type Category,
   type FieldErrors,
   type ItemOf,
+  type ProductGroup,
   type Region,
   type Resource,
   type Store,
@@ -31,6 +33,8 @@ type Props<R extends Resource> = {
   item?: ItemOf<R>;
   /** 마트: 지역 선택(활성만)과 읽기 전용 지역 이름 표시용 */
   regions?: Region[];
+  /** 상품군: 카테고리 선택(활성만)과 읽기 전용 카테고리 이름 표시용 */
+  categories?: Category[];
   onSaved: (item: ItemOf<R>) => void;
   onCancel: () => void;
 };
@@ -39,7 +43,7 @@ type Props<R extends Resource> = {
  * 등록·수정 폼. 브라우저에서 먼저 검증하고(서버 액션이 다시 검증), 409·422·404는 필드 옆·폼 위에 표시한다.
  * 생성 후 바꿀 수 없는 값(코드·지역·기준 단위)은 수정 폼에서 읽기 전용으로만 보여 준다.
  */
-export function ItemForm<R extends Resource>({ resource, item, regions = [], onSaved, onCancel }: Props<R>) {
+export function ItemForm<R extends Resource>({ resource, item, regions = [], categories = [], onSaved, onCancel }: Props<R>) {
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -93,7 +97,9 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], onS
         ? validateRegionCreate(input)
         : resource === "stores"
           ? validateStoreCreate(input)
-          : validateCategoryCreate(input);
+          : resource === "product-groups"
+            ? validateProductGroupCreate(input)
+            : validateCategoryCreate(input);
     if (!validated.ok) return fail(validated.fieldErrors, null);
     startTransition(async () => {
       const result = await createItemAction(resource, input);
@@ -121,6 +127,7 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], onS
     ) : null;
 
   const activeRegions = regions.filter((region) => region.active);
+  const activeCategories = categories.filter((category) => category.active);
 
   return (
     <form
@@ -149,7 +156,7 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], onS
       ) : null}
 
       {/* 코드: 등록 때만 입력, 수정 땐 읽기 전용 */}
-      {resource !== "stores" ? (
+      {resource === "regions" || resource === "categories" ? (
         editing ? (
           <ReadOnly label="코드" value={(item as Region | Category).code} note="등록 후 바꿀 수 없어요" />
         ) : (
@@ -200,11 +207,43 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], onS
         )
       ) : null}
 
+      {/* 상품군 카테고리: 등록 때만 선택(활성 카테고리만), 수정 땐 읽기 전용 */}
+      {resource === "product-groups" ? (
+        editing ? (
+          <ReadOnly
+            label="카테고리"
+            value={categories.find((category) => category.id === (item as ProductGroup).categoryId)?.name ?? (item as ProductGroup).categoryName}
+            note="등록 후 바꿀 수 없어요"
+          />
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor={`${formId}-category_id`}>카테고리</Label>
+            <NativeSelect {...field("category_id")} defaultValue="">
+              <option value="" disabled>
+                카테고리를 고르세요
+              </option>
+              {activeCategories.map((category) => (
+                <option key={category.id} value={category.id}>
+                  {category.name}
+                </option>
+              ))}
+            </NativeSelect>
+            <p className="text-xs text-muted-foreground">등록 후 바꿀 수 없어요. 상품의 기본 단위가격 기준이 카테고리를 따라요.</p>
+            {activeCategories.length === 0 ? (
+              <p className="text-sm text-muted-foreground">활성 카테고리가 없어요. 카테고리를 먼저 등록하거나 다시 활성화해 주세요.</p>
+            ) : null}
+            {errorText("category_id")}
+          </div>
+        )
+      ) : null}
+
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${formId}-name`}>이름</Label>
         <Input {...field("name")} defaultValue={item?.name ?? ""} autoComplete="off" maxLength={200} />
         {resource === "stores" ? (
           <p className="text-xs text-muted-foreground">같은 지역 안에서 이름이 겹치면 안 돼요. 체인점은 지점명까지 적어 주세요.</p>
+        ) : resource === "product-groups" ? (
+          <p className="text-xs text-muted-foreground">같은 카테고리 안에서 이름이 겹치면 안 돼요. 예: 라면, 계란, 국산 돼지고기</p>
         ) : null}
         {errorText("name")}
       </div>
