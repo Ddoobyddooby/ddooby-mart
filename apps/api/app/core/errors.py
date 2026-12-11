@@ -89,12 +89,15 @@ class AppError(Exception):
         code: str,
         message: str,
         details: Sequence[ErrorDetail] = (),
+        headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.details = list(details)
+        # 4xx에만 전달한다(예: 401의 WWW-Authenticate). 5xx는 _safe_headers 규칙을 따른다.
+        self.headers = dict(headers or {})
 
 
 def code_for_status(status_code: int) -> str:
@@ -209,9 +212,17 @@ async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
             registered,
             get_request_id(request),
         )
-        return error_response(request, exc.status_code, code, message_for_status(exc.status_code))
+        return error_response(
+            request,
+            exc.status_code,
+            code,
+            message_for_status(exc.status_code),
+            headers=_safe_headers(exc.status_code, exc.headers),
+        )
     code = exc.code if _CODE_RE.fullmatch(exc.code) else code_for_status(exc.status_code)
-    return error_response(request, exc.status_code, code, exc.message, exc.details)
+    return error_response(
+        request, exc.status_code, code, exc.message, exc.details, headers=exc.headers or None
+    )
 
 
 async def _handle_http_exception(request: Request, exc: Exception) -> JSONResponse:

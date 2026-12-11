@@ -4,7 +4,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import health
-from app.api.v1.router import api_router
+from app.api.v1.router import ADMIN_PREFIX, api_router
+from app.core.cache_control import NoStoreMiddleware
 from app.core.config import Settings, get_settings
 from app.core.errors import (
     COMMON_ERROR_RESPONSES,
@@ -32,10 +33,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
 
     # 미들웨어는 나중에 추가한 것이 바깥이다. 바깥 → 안쪽:
-    #   RequestID → CORS → UnhandledError → (FastAPI 예외 처리) → 라우터
+    #   RequestID → CORS → NoStore → UnhandledError → (FastAPI 예외 처리) → 라우터
     # - UnhandledError가 CORS 안쪽이라 허용 Origin의 500에도 CORS 헤더가 붙는다.
     # - RequestID가 가장 바깥이라 CORS preflight 응답에도 X-Request-ID가 붙는다.
     app.add_middleware(UnhandledErrorMiddleware)
+    # 관리자 경로는 성공·오류(500 포함) 모두 no-store. UnhandledError 바깥이라 그 500에도 붙는다.
+    app.add_middleware(NoStoreMiddleware, prefixes=[ADMIN_PREFIX])
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
