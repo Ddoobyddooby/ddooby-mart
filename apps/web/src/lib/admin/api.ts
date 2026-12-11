@@ -1,0 +1,90 @@
+/**
+ * 서버(서버 컴포넌트·서버 액션)에서 관리자 API를 부르는 공통 함수.
+ * 같은 출처 프록시(src/app/api/v1/[...path]/route.ts)와 같은 규칙을 lib/api-proxy.ts 함수로 재사용한다.
+ * - 경로는 /api/v1/admin/* 만(buildUpstreamUrl로 점 세그먼트·인코딩 구분자 거부). 토큰은 upstreamAccessToken으로 관리자 경로에만
+ * - 헤더 최소 전달(buildUpstreamHeaders: accept·content-type·request id·Authorization만). 쿠키·Host 없음
+ * - cache no-store, redirect manual, 시간 제한
+ * 토큰은 서버에서만 다루고 브라우저 JS로 내려가지 않는다. 토큰·본문은 로그에 남기지 않는다.
+ */
+import { buildUpstreamHeaders, buildUpstreamUrl, isAdminPath, newRequestId, upstreamAccessToken } from "@/lib/api-proxy";
+
+export type ApiErrorDetail = { loc: (string | number)[]; message: string; type: string };
+export type ApiErrorBody = { code: string; details: ApiErrorDetail[] };
+
+export type AdminApiResult =
+  | { ok: true; status: number; data: unknown }
+  | { ok: false; status: number | null; error: ApiErrorBody | null };
+
+export type AdminApiRequest = {
+  method: "GET" | "POST" | "PATCH";
+  /** /api/v1/admin/... 형태. 각 세그먼트는 호출 쪽이 검증한 값이어야 한다. */
+  path: string;
+  query?: Record<string, string | undefined>;
+  body?: unknown;
+};
+
+export type AdminApiDeps = {
+  apiBaseUrl: URL | null;
+  getToken: () => Promise<string | null>;
+  fetchImpl?: (input: URL, init: RequestInit) => Promise<Response>;
+};
+
+const TIMEOUT_MS = 15000;
+
+export async function callAdminApi(request: AdminApiRequest, deps: AdminApiDeps): Promise<AdminApiResult> {
+  if (!isAdminPath(request.path)) return { ok: false, status: null, error: null };
+  if (!deps.apiBaseUrl) return { ok: false, status: null, error: null };
+
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(request.query ?? {})) {
+    if (value !== undefined) search.set(key, value);
+  }
+  const url = buildUpstreamUrl(deps.apiBaseUrl, request.path, search.size ? `?${search.toString()}` : "");
+  if (!url) return { ok: false, status: null, error: null };
+
+  const token = await upstreamAccessToken(request.path, deps.getToken);
+  if (!token) return { ok: false, status: 401, error: { code: "UNAUTHORIZED", details: [] } };
+
+  const incoming = new Headers({ accept: "application/json" });
+  if (request.body !== undefined) incoming.set("content-type", "application/json");
+  const headers = buildUpstreamHeaders(incoming, token);
+  headers.set("x-request-id", newRequestId());
+
+  let response: Response;
+  try {
+    response = await (deps.fetchImpl ?? fetch)(url, {
+      method: request.method,
+      headers,
+      body: request.body === undefined ? undefined : JSON.stringify(request.body),
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  } catch {
+    return { ok: false, status: null, error: null };
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.status >= 200 && response.status < 300) return { ok: true, status: response.status, data: payload };
+  if (response.status >= 300 && response.status < 400) return { ok: false, status: null, error: null };
+  return { ok: false, status: response.status, error: parseErrorBody(payload) };
+}
+
+/** 공통 오류 모양 {"error":{code,message,details,request_id}}에서 분기에 필요한 것만. message는 화면에 쓰지 않는다. */
+export function parseErrorBody(payload: unknown): ApiErrorBody | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const error = (payload as { error?: unknown }).error;
+  if (typeof error !== "object" || error === null) return null;
+  const { code, details } = error as { code?: unknown; details?: unknown };
+  if (typeof code !== "string") return null;
+  const parsed: ApiErrorDetail[] = [];
+  if (Array.isArray(details)) {
+    for (const item of details) {
+      if (typeof item !== "object" || item === null) continue;
+      const { loc, message, type } = item as { loc?: unknown; message?: unknown; type?: unknown };
+      if (!Array.isArray(loc) || !loc.every((part) => typeof part === "string" || typeof part === "number")) continue;
+      parsed.push({ loc, message: typeof message === "string" ? message : "", type: typeof type === "string" ? type : "" });
+    }
+  }
+  return { code, details: parsed };
+}

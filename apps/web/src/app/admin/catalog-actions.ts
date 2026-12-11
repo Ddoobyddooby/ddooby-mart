@@ -1,0 +1,121 @@
+"use server";
+
+import { redirect } from "next/navigation";
+
+import {
+  RESOURCES,
+  isUuid,
+  isValidCursor,
+  mapApiFailure,
+  parseItem,
+  validateCategoryCreate,
+  validatePatch,
+  validateRegionCreate,
+  validateStoreCreate,
+  type ActiveFilter,
+  type FormFailure,
+  type ItemOf,
+  type Page,
+  type Resource,
+} from "@/lib/admin/catalog";
+import { adminApi, listResource } from "@/lib/admin/catalog-server";
+import { adminLoginHref } from "@/lib/admin/redirect";
+
+/**
+ * 지역·마트·카테고리 변경 서버 액션(T06).
+ * 방식: 서버 액션 → 서버에서 FastAPI 호출(claude-main 승인 2026-12-11).
+ * - Next.js가 서버 액션 요청의 Origin을 확인한다(CSRF). 토큰은 서버에서만 다루고 브라우저 JS에는 없다.
+ * - 호출 규칙(관리자 경로만 토큰, 최소 헤더, no-store)은 lib/admin/api.ts → lib/api-proxy.ts 공통 함수.
+ * - 액션은 공개 엔드포인트라 인자를 모두 다시 검증한다. 권한 판단은 API(require_admin)가 한다.
+ * - 401이면 로그인 화면으로 보낸다(next는 그 자원 목록).
+ */
+
+export type MutationResult<R extends Resource> = { ok: true; item: ItemOf<R> } | { ok: false; failure: FormFailure };
+
+const INVALID: FormFailure = {
+  kind: "validation",
+  formError: "요청을 처리할 수 없어요. 화면을 새로 고친 뒤 다시 시도해 주세요.",
+  fieldErrors: {},
+};
+const UNAVAILABLE: FormFailure = {
+  kind: "unavailable",
+  formError: "지금은 저장할 수 없어요. 연결을 확인하고 잠시 후 다시 시도해 주세요.",
+  fieldErrors: {},
+};
+
+function isResource(value: unknown): value is Resource {
+  return typeof value === "string" && (RESOURCES as readonly string[]).includes(value);
+}
+
+function toStringRecord(input: unknown): Record<string, unknown> | null {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input)) if (typeof value === "string") out[key] = value;
+  return out;
+}
+
+function validateCreate(resource: Resource, input: Record<string, unknown>) {
+  if (resource === "regions") return validateRegionCreate(input);
+  if (resource === "stores") return validateStoreCreate(input);
+  return validateCategoryCreate(input);
+}
+
+async function send<R extends Resource>(
+  resource: R,
+  method: "POST" | "PATCH",
+  path: string,
+  body: Record<string, unknown>,
+): Promise<MutationResult<R>> {
+  const result = await adminApi({ method, path, body });
+  if (!result.ok) {
+    const failure = mapApiFailure(resource, result);
+    if (failure.kind === "unauthenticated") redirect(adminLoginHref(`/admin/${resource}`));
+    return { ok: false, failure };
+  }
+  const item = parseItem(resource, result.data);
+  return item ? { ok: true, item } : { ok: false, failure: UNAVAILABLE };
+}
+
+export async function createItemAction<R extends Resource>(resource: R, input: unknown): Promise<MutationResult<R>> {
+  if (!isResource(resource)) return { ok: false, failure: INVALID };
+  const record = toStringRecord(input);
+  if (!record) return { ok: false, failure: INVALID };
+  const validated = validateCreate(resource, record);
+  if (!validated.ok) return { ok: false, failure: { kind: "validation", formError: null, fieldErrors: validated.fieldErrors } };
+  return send(resource, "POST", `/api/v1/admin/${resource}`, validated.value);
+}
+
+export async function updateItemAction<R extends Resource>(resource: R, id: string, patch: unknown): Promise<MutationResult<R>> {
+  if (!isResource(resource) || !isUuid(id)) return { ok: false, failure: INVALID };
+  const validated = validatePatch(resource, patch);
+  if (!validated.ok) {
+    const { _form: formError, ...fieldErrors } = validated.fieldErrors;
+    return { ok: false, failure: { kind: "validation", formError: formError ?? null, fieldErrors } };
+  }
+  return send(resource, "PATCH", `/api/v1/admin/${resource}/${id}`, validated.value);
+}
+
+export async function setActiveAction<R extends Resource>(resource: R, id: string, active: boolean): Promise<MutationResult<R>> {
+  if (typeof active !== "boolean") return { ok: false, failure: INVALID };
+  return updateItemAction(resource, id, { active });
+}
+
+export type LoadMoreResult<R extends Resource> = { ok: true; page: Page<ItemOf<R>> } | { ok: false; message: string };
+
+/** '더 보기': 다음 커서 페이지. 401은 로그인으로. */
+export async function loadMoreAction<R extends Resource>(
+  resource: R,
+  filter: ActiveFilter,
+  cursor: string,
+  regionId?: string,
+): Promise<LoadMoreResult<R>> {
+  if (!isResource(resource) || !isValidCursor(cursor)) return { ok: false, message: INVALID.formError ?? "" };
+  if (filter !== "all" && filter !== "active" && filter !== "inactive") return { ok: false, message: INVALID.formError ?? "" };
+  if (regionId !== undefined && !isUuid(regionId)) return { ok: false, message: INVALID.formError ?? "" };
+  const result = await listResource(resource, { filter, cursor, regionId });
+  if (result.ok) return { ok: true, page: result.page };
+  if (result.status === 401) redirect(adminLoginHref(`/admin/${resource}`));
+  if (result.status === 403) return { ok: false, message: "이 계정에는 관리자 권한이 없어요." };
+  if (result.status === 400) return { ok: false, message: "목록 위치가 바뀌었어요. 화면을 새로 고쳐 주세요." };
+  return { ok: false, message: "목록을 더 불러오지 못했어요. 잠시 후 다시 시도해 주세요." };
+}

@@ -1,3 +1,7 @@
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
+
+import { ADMIN_MENU } from "@/components/admin/admin-nav";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { AdminForbidden, AdminUnavailable } from "@/components/admin/admin-status";
 import { adminDisplayName } from "@/lib/admin/me";
@@ -22,14 +26,28 @@ export default async function AdminHomePage() {
   }
 
   return (
-    <AdminShell signedIn>
+    <AdminShell signedIn section="home">
       <section aria-labelledby="admin-title">
         <h1 id="admin-title" className="text-2xl font-bold">
           관리자: {adminDisplayName(result.admin)}
         </h1>
-        <p className="mt-6 rounded-lg border border-dashed bg-surface px-4 py-10 text-center text-sm text-muted-foreground">
-          관리 메뉴는 준비 중이에요.
-        </p>
+        <h2 className="mt-6 text-sm font-semibold text-muted-foreground">관리 메뉴</h2>
+        <ul className="mt-2 grid gap-3 sm:grid-cols-3">
+          {ADMIN_MENU.map((item) => (
+            <li key={item.section}>
+              <Link
+                href={item.href}
+                className="flex h-full items-center justify-between gap-3 rounded-xl border bg-surface p-4 hover:bg-accent"
+              >
+                <span>
+                  <span className="block text-lg font-bold">{item.label}</span>
+                  <span className="mt-1 block text-sm text-muted-foreground">{item.description}</span>
+                </span>
+                <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground" />
+              </Link>
+            </li>
+          ))}
+        </ul>
       </section>
     </AdminShell>
   );

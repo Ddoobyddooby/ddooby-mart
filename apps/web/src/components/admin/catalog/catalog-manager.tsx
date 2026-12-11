@@ -1,0 +1,337 @@
+"use client";
+
+import { useEffect, useRef, useState, useTransition } from "react";
+import { LoaderCircle, Plus } from "lucide-react";
+
+import { loadMoreAction, setActiveAction } from "@/app/admin/catalog-actions";
+import { ItemForm } from "@/components/admin/catalog/item-form";
+import { StatusBadge } from "@/components/admin/catalog/status-badge";
+import { Button } from "@/components/ui/button";
+import {
+  formatBaseQuantity,
+  type ActiveFilter,
+  type Category,
+  type ItemOf,
+  type Page,
+  type Region,
+  type Resource,
+  type Store,
+} from "@/lib/admin/catalog";
+
+/** 조사는 이름 뒤가 아니라 고정된 명사 뒤에 붙인다(이름 끝 받침에 따라 바뀌지 않게). */
+const LABELS: Record<Resource, { noun: string; object: string; subject: string }> = {
+  regions: { noun: "지역", object: "지역을", subject: "지역이" },
+  stores: { noun: "마트", object: "마트를", subject: "마트가" },
+  categories: { noun: "카테고리", object: "카테고리를", subject: "카테고리가" },
+};
+
+/** 비활성화 확인 문구(사용자 결정 2026-12-11: 데이터 보존, 재활성화하면 다시 보임). */
+const DEACTIVATE_NOTE: Record<Resource, string> = {
+  regions: "이 지역과 지역 안의 마트가 소비자 화면에서 빠져요. 데이터는 남고, 다시 활성화하면 보여요.",
+  stores: "소비자 화면과 가격 비교에서 빠지고 새 가격을 입력할 수 없어요. 데이터는 남고, 다시 활성화하면 보여요.",
+  categories: "소비자 화면의 카테고리 목록에서 빠져요. 데이터는 남고, 다시 활성화하면 보여요.",
+};
+
+type Props<R extends Resource> = {
+  resource: R;
+  initialPage: Page<ItemOf<R>>;
+  filter: ActiveFilter;
+  regionId?: string;
+  /** 마트: 지역 선택·이름 표시용(비활성 포함 전체) */
+  regions?: Region[];
+};
+
+function matchesFilter(item: { active: boolean }, filter: ActiveFilter) {
+  return filter === "all" || (filter === "active") === item.active;
+}
+
+/**
+ * 목록 + 등록 + 행별 수정·비활성화/재활성화 + '더 보기'.
+ * 변경 결과는 API가 돌려준 항목으로 그 자리에서 바꾼다(목록을 다시 받지 않아 '더 보기'로 펼친 위치가 유지된다).
+ */
+export function CatalogManager<R extends Resource>({ resource, initialPage, filter, regionId, regions = [] }: Props<R>) {
+  const [items, setItems] = useState<ItemOf<R>[]>(initialPage.items);
+  const [cursor, setCursor] = useState<string | null>(initialPage.nextCursor);
+  const [creating, setCreating] = useState(false);
+  const [status, setStatus] = useState("");
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const [loadingMore, startLoadMore] = useTransition();
+  const createButtonRef = useRef<HTMLButtonElement>(null);
+  const { noun, object, subject } = LABELS[resource];
+
+  // 등록 폼을 닫으면 '등록' 버튼으로 포커스를 돌려준다(버튼은 닫힌 뒤에 다시 그려지므로 effect에서)
+  const focusCreateButton = useRef(false);
+  useEffect(() => {
+    if (!creating && focusCreateButton.current) {
+      focusCreateButton.current = false;
+      createButtonRef.current?.focus();
+    }
+  }, [creating]);
+
+  function closeCreate() {
+    focusCreateButton.current = true;
+    setCreating(false);
+  }
+
+  function onCreated(item: ItemOf<R>) {
+    closeCreate();
+    const visible = matchesFilter(item, filter) && (resource !== "stores" || !regionId || (item as Store).regionId === regionId);
+    if (visible) setItems((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
+    setStatus(`‘${item.name}’ ${object} 등록했어요.${visible ? "" : " 지금 필터에는 보이지 않아요."}`);
+  }
+
+  function onUpdated(item: ItemOf<R>, message: string) {
+    setItems((current) => current.map((entry) => (entry.id === item.id ? item : entry)));
+    setStatus(message);
+  }
+
+  function loadMore() {
+    if (!cursor) return;
+    setMoreError(null);
+    startLoadMore(async () => {
+      const result = await loadMoreAction(resource, filter, cursor, regionId);
+      if (!result.ok) return setMoreError(result.message);
+      setItems((current) => {
+        const seen = new Set(current.map((entry) => entry.id));
+        return [...current, ...result.page.items.filter((entry) => !seen.has(entry.id))];
+      });
+      setCursor(result.page.nextCursor);
+    });
+  }
+
+  const regionById = new Map(regions.map((region) => [region.id, region]));
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p role="status" aria-live="polite" className="min-h-5 text-sm font-medium text-primary">
+        {status}
+      </p>
+
+      {creating ? (
+        <section aria-labelledby={`${resource}-create-title`} className="rounded-xl border bg-surface p-4 sm:p-6">
+          <h2 id={`${resource}-create-title`} className="mb-4 text-lg font-bold">
+            새 {noun} 등록
+          </h2>
+          <ItemForm
+            resource={resource}
+            regions={regions}
+            onSaved={onCreated}
+            onCancel={closeCreate}
+          />
+        </section>
+      ) : (
+        <div>
+          <Button ref={createButtonRef} type="button" onClick={() => setCreating(true)}>
+            <Plus aria-hidden />
+            {noun} 등록
+          </Button>
+        </div>
+      )}
+
+      {items.length === 0 ? (
+        <p className="rounded-xl border border-dashed bg-surface px-4 py-10 text-center text-sm text-muted-foreground">
+          {filter === "inactive" ? `비활성 ${subject} 없어요.` : filter === "active" ? `활성 ${subject} 없어요.` : `등록된 ${subject} 없어요.`}
+        </p>
+      ) : (
+        <ul className="flex flex-col gap-3" aria-label={`${noun} 목록`}>
+          {items.map((item) => (
+            <ItemRow
+              key={item.id}
+              resource={resource}
+              item={item}
+              regions={regions}
+              regionLabel={resource === "stores" ? regionLabel(regionById, item as Store) : undefined}
+              onUpdated={onUpdated}
+            />
+          ))}
+        </ul>
+      )}
+
+      {cursor ? (
+        <div className="flex flex-col items-center gap-2">
+          <Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore} aria-busy={loadingMore}>
+            {loadingMore ? (
+              <>
+                <LoaderCircle aria-hidden className="animate-spin" />
+                불러오는 중…
+              </>
+            ) : (
+              "더 보기"
+            )}
+          </Button>
+          {moreError ? (
+            <p role="alert" className="text-sm font-medium text-red-700">
+              {moreError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function regionLabel(regionById: Map<string, Region>, store: Store) {
+  const region = regionById.get(store.regionId);
+  if (!region) return store.regionCode;
+  return region.active ? region.name : `${region.name} (비활성 지역)`;
+}
+
+type RowProps<R extends Resource> = {
+  resource: R;
+  item: ItemOf<R>;
+  regions: Region[];
+  regionLabel?: string;
+  onUpdated: (item: ItemOf<R>, message: string) => void;
+};
+
+function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onUpdated }: RowProps<R>) {
+  const [mode, setMode] = useState<"view" | "edit" | "confirm">("view");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const toggleButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<"edit" | "toggle" | null>(null);
+  const { object } = LABELS[resource];
+  const titleId = `${item.id}-title`;
+
+  // 확인 UI가 열리면 확인 영역으로 포커스, 닫히면 누른 버튼으로 되돌린다
+  useEffect(() => {
+    if (mode === "confirm") confirmRef.current?.focus();
+    if (mode === "view" && returnFocus.current) {
+      (returnFocus.current === "edit" ? editButtonRef : toggleButtonRef).current?.focus();
+      returnFocus.current = null;
+    }
+  }, [mode]);
+
+  function close(focus: "edit" | "toggle") {
+    returnFocus.current = focus;
+    setError(null);
+    setMode("view");
+  }
+
+  function toggleActive() {
+    const next = !item.active;
+    setError(null);
+    startTransition(async () => {
+      const result = await setActiveAction(resource, item.id, next);
+      if (!result.ok) {
+        setError(result.failure.formError ?? Object.values(result.failure.fieldErrors)[0] ?? "처리하지 못했어요.");
+        return;
+      }
+      onUpdated(result.item, `‘${result.item.name}’ ${object} ${next ? "다시 활성화" : "비활성화"}했어요.`);
+      close("toggle");
+    });
+  }
+
+  return (
+    <li aria-labelledby={titleId} className="rounded-xl border bg-surface p-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 id={titleId} className={item.active ? "font-bold" : "font-bold text-muted-foreground"}>
+              {item.name}
+            </h3>
+            <StatusBadge active={item.active} />
+          </div>
+          <Summary resource={resource} item={item} regionLabel={regionLabel} />
+        </div>
+        {mode === "view" ? (
+          <div className="flex shrink-0 gap-2">
+            <Button ref={editButtonRef} type="button" variant="outline" size="sm" onClick={() => setMode("edit")} aria-describedby={titleId}>
+              수정
+            </Button>
+            <Button ref={toggleButtonRef} type="button" variant="outline" size="sm" onClick={() => setMode("confirm")} aria-describedby={titleId}>
+              {item.active ? "비활성화" : "재활성화"}
+            </Button>
+          </div>
+        ) : null}
+      </div>
+
+      {mode === "edit" ? (
+        <section aria-label={`${item.name} 수정`} className="mt-4 border-t pt-4">
+          <ItemForm
+            resource={resource}
+            item={item}
+            regions={regions}
+            onSaved={(saved) => {
+              onUpdated(saved, `‘${saved.name}’ ${object} 저장했어요.`);
+              close("edit");
+            }}
+            onCancel={() => close("edit")}
+          />
+        </section>
+      ) : null}
+
+      {mode === "confirm" ? (
+        <div
+          ref={confirmRef}
+          tabIndex={-1}
+          role="group"
+          aria-labelledby={`${item.id}-confirm-title`}
+          aria-describedby={`${item.id}-confirm-desc`}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !pending) close("toggle");
+          }}
+          className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4"
+        >
+          <p id={`${item.id}-confirm-title`} className="font-bold">
+            ‘{item.name}’ {object} {item.active ? "비활성화할까요?" : "다시 활성화할까요?"}
+          </p>
+          <p id={`${item.id}-confirm-desc`} className="mt-1 text-sm text-muted-foreground">
+            {item.active ? DEACTIVATE_NOTE[resource] : "소비자 화면에 다시 보여요."}
+          </p>
+          {error ? (
+            <p role="alert" className="mt-2 text-sm font-medium text-red-700">
+              {error}
+            </p>
+          ) : null}
+          <div className="mt-3 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button type="button" variant="outline" onClick={() => close("toggle")} disabled={pending}>
+              취소
+            </Button>
+            <Button type="button" onClick={toggleActive} disabled={pending} aria-busy={pending}>
+              {pending ? (
+                <>
+                  <LoaderCircle aria-hidden className="animate-spin" />
+                  처리 중…
+                </>
+              ) : item.active ? (
+                "비활성화"
+              ) : (
+                "재활성화"
+              )}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function Summary<R extends Resource>({ resource, item, regionLabel }: { resource: R; item: ItemOf<R>; regionLabel?: string }) {
+  const rows: [string, string][] = [];
+  if (resource === "regions") rows.push(["코드", (item as Region).code]);
+  if (resource === "stores") {
+    const store = item as Store;
+    rows.push(["지역", regionLabel ?? store.regionCode], ["주소", store.address ?? "없음"]);
+  }
+  if (resource === "categories") {
+    const category = item as Category;
+    rows.push(
+      ["코드", category.code],
+      ["기준량", formatBaseQuantity(category.baseQuantity, category.baseUnit) ?? "확인 불가"],
+      ["정렬", String(category.sortOrder)],
+    );
+  }
+  return (
+    <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex gap-1">
+          <dt>{label}</dt>
+          <dd className="font-medium text-foreground">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
