@@ -96,7 +96,7 @@
 - 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다.
 - 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
 
-## 4. 목록 pagination (초안)
+## 4. 목록 pagination
 
 커서 방식. 가격 이력처럼 계속 쌓이는 목록에서 중복·누락을 줄이려는 선택이다.
 
@@ -115,8 +115,10 @@
 
 - `next_cursor`가 `null`이면 마지막 페이지다.
 - `total`은 기본으로 주지 않는다(큰 테이블에서 count 비용). 관리자 목록에 필요하면 그 태스크에서 정한다.
-- 정렬 기준과 커서 인코딩(정렬 키 + id)은 엔드포인트별 구현(T06~)에서 정한다.
-- 구현: `app/core/pagination.py`의 `page_params`, `CursorPage[T]`. 아직 쓰는 엔드포인트는 없다(테스트 전용 경로로만 검증).
+- 정렬은 엔드포인트마다 서버가 고정한다(정렬 키 + `id`로 동점 없음). 클라이언트는 받은 순서대로 표시한다.
+- 커서 = base64url(JSON `{"k": <목록 종류>, "v": [정렬 키…, id]}`), 패딩 없음(T06, `app/core/cursor.py`). 서명하지 않는다: 값을 바꿔도 시작 위치만 달라지고 필터·권한(활성만 등)은 서버가 매번 적용한다. 다른 목록의 커서·모양·타입 오류는 400 `BAD_REQUEST`.
+- keyset 방식(`(정렬 키, id) > (커서 값)`)이라 페이지 사이에 행이 추가·비활성화돼도 이미 본 행이 다시 나오지 않는다. 그 사이 앞쪽에 추가된 행은 이번 순회에서 빠질 수 있다.
+- 구현: `app/core/pagination.py`(`page_params`, `CursorPage[T]`), `app/core/listing.py`(`limit + 1`로 다음 페이지 판단).
 
 ## 5. 관리자 인증 (T05, 2026-12-11)
 
@@ -155,6 +157,60 @@
 
 - `display_name`은 `string | null`(DB가 NULL이면 null, 2026-12-11 claude-main 결정). 웹은 null이면 "관리자"로 표시
 - 로그: 거부 분류(`auth_rejected reason=…`, `admin_forbidden`)와 요청 ID만. 토큰·claim 값·사용자 ID는 남기지 않는다
+
+## 5.1 지역·마트·카테고리 (T06, 2026-12-11 claude-main 최종 계약)
+
+**공개 API** — 인증 없음, 활성만. 캐시 정책은 기본값(T29에서 정리)
+
+| 요청 | 응답 항목 | 정렬·pagination |
+|---|---|---|
+| `GET /api/v1/regions` | `{id, code, name}` | 이름·id. 전체 반환(`next_cursor` 항상 null) |
+| `GET /api/v1/stores?region=<code>&limit&cursor` | `{id, region_code, name, address}` | 이름·id. 커서 |
+| `GET /api/v1/stores/{id}` | 위 항목 하나 | 비활성 마트, 비활성 지역의 마트, 없는 id → 404 |
+| `GET /api/v1/categories` | `{id, code, name, base_quantity, base_unit, sort_order}` | `sort_order`·이름·id. 전체 반환 |
+
+- 비활성 지역의 마트는 마트가 활성이어도 공개 목록·상세에서 빠진다. 없는 `region` 코드는 빈 목록
+
+**관리자 API** — `admin_api` 묶음(5절 관리자 경로 규칙), 비활성 포함, no-store
+
+| 요청 | 본문 | 비고 |
+|---|---|---|
+| `GET /admin/regions?active&limit&cursor` | — | 이름·id |
+| `POST /admin/regions` | `{code, name}` | 201 |
+| `PATCH /admin/regions/{id}` | `{name?, active?}` | `code`는 변경 불가 |
+| `GET /admin/stores?active&region_id&limit&cursor` | — | 이름·id |
+| `POST /admin/stores` | `{region_id, name, address?}` | 201. 없는·비활성 지역이면 422 `["body","region_id"]` |
+| `PATCH /admin/stores/{id}` | `{name?, address?, active?}` | `region_id` 변경 불가. `address: null`이면 지운다 |
+| `GET /admin/categories?active&limit&cursor` | — | `sort_order`·이름·id |
+| `POST /admin/categories` | `{code, name, base_quantity, base_unit, sort_order?}` | 201. `sort_order` 기본 0 |
+| `PATCH /admin/categories/{id}` | `{name?, base_quantity?, sort_order?, active?}` | `code`·`base_unit` 변경 불가 |
+
+- 응답 항목: 공개 필드 + `active`, `created_at`, `updated_at`. 관리자 마트는 `{id, region_id, region_code, name, address, active, created_at, updated_at}`
+- 삭제 없음. 비활성화·재활성화는 `PATCH {"active": false|true}`. 수정 200, 없는 id 404
+- PATCH: 보내지 않은 필드는 그대로. 본문 `{}`는 현재 값 200. 모르는 필드(`code`·`region_id`·`base_unit` 포함)와 null 불가 필드의 null은 422
+- `active`는 JSON boolean만(`"false"` 문자열은 422). 쿼리 `?active=`는 `true`·`false`
+
+**입력 규칙**
+
+| 필드 | 규칙 |
+|---|---|
+| `code` | `^[a-z0-9][a-z0-9-]{0,63}$`, 생성 후 불변 |
+| `name` | 저장 전 앞뒤 공백 제거·연속 공백 1칸, 정리 후 1~100자 |
+| `address` | 앞뒤 공백 제거 후 1~300자. 빈 문자열 422(지우려면 null), POST에서 생략하면 null |
+| `base_quantity` | 문자열 `^[0-9]{1,9}(\.[0-9]{1,3})?$`, 0 아님. 응답은 뒤쪽 0을 뺀 표기("100.500" → "100.5") |
+| `base_unit` | `g`·`mL`·`ea`, 생성 후 불변 |
+| `sort_order` | 정수 0~9999(문자열·bool 422) |
+
+**오류** — 제약 이름 → HTTP 매핑은 `app/db/integrity.py` 한 곳(T07·T08이 항목을 더한다). 등록되지 않은 제약 위반은 500으로 둔다
+
+| 상황 | status · code | `details[].loc` |
+|---|---|---|
+| 지역·카테고리 코드 중복 | 409 `CONFLICT` | `["body","code"]` |
+| 같은 지역 마트 이름 중복(비활성 포함, 대소문자·공백·NFC 차이 무시) | 409 `CONFLICT` | `["body","name"]` |
+| 형식·범위·불변 필드 | 422 `VALIDATION_ERROR` | `["body","<필드>"]` |
+| 없는·비활성 `region_id`로 마트 생성 | 422 `VALIDATION_ERROR` | `["body","region_id"]` |
+| 없는 id | 404 `NOT_FOUND` | — |
+| 깨진 커서 | 400 `BAD_REQUEST` | — |
 
 ## 6. 상태 확인
 

@@ -50,9 +50,9 @@ erDiagram
 | 표 | 주요 열 | 주요 제약 |
 |---|---|---|
 | `admin_users` | `user_id`, `display_name`, `active` | `user_id` UNIQUE, FK `auth.users(id)` RESTRICT. JWT 검증·비활성 거부는 T05 |
-| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$` |
-| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 이름 중복 여부는 정하지 않았다(T06) |
-| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부) |
+| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$`. `code` 불변(`regions_immutable_columns`, T06) |
+| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 같은 지역 안 이름 중복 금지(비활성 포함, `stores_region_name_key` = `(region_id, app.store_name_key(name))` 고유 인덱스). `region_id` 불변(`stores_immutable_columns`) (T06) |
+| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부). `code`·`base_unit` 불변(`categories_immutable_columns`), `sort_order` 0~9999(`categories_sort_order_range`) (T06) |
 | `product_groups` | `category_id`, `name`, `active` | `(category_id, name)` UNIQUE |
 | `products` | `group_id`, `product_type`, `name`, `brand`, `manufacturer`, `origin`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `attributes`, `active` | `product_type` STANDARD·FRESH. STANDARD는 수량 필수, FRESH는 생략 가능. 수량·단위 짝, 기준 단위 재정의 짝, `attributes`는 JSON 객체 |
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
@@ -133,7 +133,11 @@ erDiagram
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
 |---|---|---|
 | 스키마 `app` | 없음 | USAGE |
-| `regions`, `stores`, `categories`, `product_groups`, `products` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| `regions` | 없음 | SELECT, INSERT, UPDATE(`name`, `active`) (T06) |
+| `stores` | 없음 | SELECT, INSERT, UPDATE(`name`, `address`, `active`) (T06) |
+| `categories` | 없음 | SELECT, INSERT, UPDATE(`name`, `base_quantity`, `sort_order`, `active`) (T06) |
+| `product_groups`, `products` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| 함수 `app.store_name_key(text)` | 없음 | EXECUTE(마트 이름 고유 인덱스 식이라 INSERT·UPDATE하는 역할에 필요) (T06) |
 | `store_products` | 없음 | SELECT, INSERT, UPDATE(`store_label`, `active`) |
 | `promotions` | 없음 | SELECT, INSERT, UPDATE(`title`, `description`, `active`) |
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
@@ -151,6 +155,14 @@ erDiagram
 - 로그인 역할과 비밀번호는 migration·Git에 넣지 않는다. 로컬 만드는 법은 [DEVELOPMENT 3절](../DEVELOPMENT.md)
 - `app_api`는 migration이 만든다. 역할은 클러스터 전역 객체라 `db:reset` 뒤에도 남는다(2026-12-11 확인: reset 전후 OID 같음). migration은 있으면 속성만 확인하고, 위험 속성(LOGIN·SUPERUSER·BYPASSRLS 등)이 있으면 실패한다
 
+### 마트 이름 중복 판정 (T06)
+
+`app.store_name_key(name)` = 앞뒤 공백 제거 → 유니코드 NFC → 연속 공백(탭·개행 포함) 1칸 → `lower()`. 같은 한글이 조합형·완성형으로 들어와도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
+
+### seed (`supabase/seed.sql`, 로컬 `db:reset` 전용, T06)
+
+지역 `dasan-jigeum`(다산동 지금지구) 1개, 카테고리 8개(정육 100 g, 채소 100 g, 과일 100 g, 쌀 1000 g, 계란 1 ea, 라면 1 ea, 우유 100 mL, 음료 100 mL). 마트는 없다(실데이터 T30). 테스트는 seed에 기대지 않는다(고유 코드로 자기 행을 만든다). 운영 DB에는 넣지 않는다.
+
 ## 7. API(T06~T09)가 이어받는 것
 
 | 항목 | 담당 |
@@ -167,7 +179,9 @@ erDiagram
 | 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07 |
 | 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07 |
 | 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07 |
-| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다) | T06·T08 |
+| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08 |
+| 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T07·T09 |
+| 비활성 카테고리는 공개 목록에서 빠진다. 그 카테고리 상품을 어떻게 보일지 | T07 |
 | 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
 | `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09·F-11(T21~) |
 | 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |
