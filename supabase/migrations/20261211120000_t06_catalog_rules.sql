@@ -37,6 +37,28 @@ grant execute on function app.store_name_key(text) to app_api;
 -- 비활성 마트도 포함한다. 같은 지점을 다시 쓰려면 새로 만들지 않고 재활성화한다.
 create unique index stores_region_name_key on app.stores (region_id, app.store_name_key(name));
 
+-- 기존 행 정규화 (T06 리뷰 5차): T04 데이터가 있는 DB에도 아래 정규형 제약을 걸 수 있게, 제약 전에 API 정리 규칙과
+-- 같게 고친다. 이름 = 공백 문자(아래 집합, API의 Python `\s`와 같음) 연속을 ' ' 한 칸으로 접고 앞뒤 제거.
+-- 주소 = 앞뒤 공백 문자 제거, 남는 것이 없으면 null(안쪽은 API처럼 그대로). 값이 바뀌는 행만 UPDATE한다.
+-- 고유 키(stores_region_name_key): 키 함수가 NFKC 뒤 공백을 접어 계산하므로 정규화해도 대부분 키가 그대로라 새
+-- 충돌이 없다. 예외는 U+001C~001F(Python에서는 공백, PG 정규식 `\s`·NFKC에서는 아님): 이 문자가 든 이름이
+-- 같은 지역의 다른 이름과 같아지면 고유 인덱스 위반으로 이 migration 전체가 실패한다(조용히 합치지 않는다).
+-- 정규화 뒤에도 빈 이름·100자 초과가 남으면 아래 정규형 제약에서 실패한다. 운영 이관 전 확인 쿼리는
+-- docs/db/schema.md "이름·주소 정규형"
+update app.regions
+  set name = pg_catalog.btrim(pg_catalog.regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')
+  where name <> pg_catalog.btrim(pg_catalog.regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ');
+update app.stores
+  set name = pg_catalog.btrim(pg_catalog.regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')
+  where name <> pg_catalog.btrim(pg_catalog.regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ');
+update app.categories
+  set name = pg_catalog.btrim(pg_catalog.regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')
+  where name <> pg_catalog.btrim(pg_catalog.regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ');
+update app.stores
+  set address = nullif(pg_catalog.regexp_replace(address, '^[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+$', '', 'g'), '')
+  where address is distinct from
+    nullif(pg_catalog.regexp_replace(address, '^[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+$', '', 'g'), '');
+
 -- 이름·주소 정규형 (T06 리뷰 4차, codex S2-R3): DB도 API 정리 결과와 같은 값만 받는다.
 -- T04의 *_name_length(btrim 후 1~100자)만으로는 앞뒤 공백을 붙인 원문이 몇 자든 저장돼, 그 원문을 정렬 키로 담는
 -- 목록 커서가 상한(1024자)을 넘을 수 있었다. 여기서 원문 길이를 직접 제한해 커서 길이를 데이터로 묶는다.

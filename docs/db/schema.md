@@ -165,6 +165,23 @@ erDiagram
 - 공백 집합은 API(Python `re` `\s` = `str.isspace()`)와 정확히 같다: U+0009~000D, U+001C~001F, U+0020, U+0085, U+00A0, U+1680, U+2000~200A, U+2028·2029, U+202F, U+205F, U+3000. 테스트가 전 집합을 확인한다
 - 이유: T04 `*_name_length`는 `btrim` 뒤 길이만 봐서, 앞뒤 공백을 붙인 원문(315자·814자)이 저장되고 그 원문을 정렬 키로 담는 목록 커서가 상한(1024자)을 넘을 수 있었다. 원문 길이를 제한해 커서 길이를 데이터로 묶는다. T04 제약은 그대로 둔다(새 제약이 더 엄격)
 - 제어·서식 문자(Cc·Cf) 거부는 API·웹 몫이다. DB가 받는 가장 넓은 문자(제어 문자, JSON 6바이트)로도 커서는 903자다
+- **기존 행 정규화(T06 리뷰 5차)**: 같은 migration이 제약을 걸기 전에 기존 이름을 API 규칙대로 고친다(공백 문자 연속 → 한 칸, 앞뒤 제거). 주소는 앞뒤 공백 문자를 지우고, 남는 것이 없으면 null로 만든다. 값이 바뀌는 행만 UPDATE한다. 이름 키는 이미 공백을 접어 계산하므로 새 충돌은 생기지 않는다. 예외는 U+001C~001F로, Python에서는 공백이지만 PG 정규식 `\s`·NFKC에서는 공백이 아니다. 이 문자 때문에 같은 지역 안에서 이름이 같아지면 migration 전체가 실패한다(합치지 않는다). 테스트 `tests/db/test_t06_migration_upgrade.py`(임시 데이터베이스에서 T04 → 비정규 데이터 → T06)
+- **운영 이관 전 확인 쿼리**(T04 데이터가 있는 DB에 T06을 적용하기 전에 실행한다. 결과가 0행이어야 한다)
+
+```sql
+-- 1) 정규화한 뒤에도 비거나 100자를 넘는 이름
+select 'regions' t, id, name from app.regions where char_length(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')) not between 1 and 100
+union all select 'stores', id, name from app.stores where char_length(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')) not between 1 and 100
+union all select 'categories', id, name from app.categories where char_length(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')) not between 1 and 100;
+-- 2) 정규화한 뒤 300자를 넘는 주소
+select id, address from app.stores
+where char_length(regexp_replace(address, '^[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+$', '', 'g')) > 300;
+-- 3) 정규화한 뒤 같은 지역에서 키가 겹치는 마트(T06 키 함수와 같은 식)
+select region_id, k, count(*) from (
+  select region_id, lower(btrim(regexp_replace(normalize(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' '), nfkc) collate pg_c_utf8, '\s+', ' ', 'g'), ' ')) k
+  from app.stores) x
+group by region_id, k having count(*) > 1;
+```
 
 **collation 선택과 운영 점검**
 
