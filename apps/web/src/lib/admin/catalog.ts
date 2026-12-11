@@ -76,8 +76,11 @@ export function isValidCursor(value: unknown): value is string {
 const WS = "\\t\\n\\v\\f\\r\\u001c-\\u001f \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const WS_RUN = new RegExp(`[${WS}]+`, "g");
 const WS_EDGES = new RegExp(`^[${WS}]+|[${WS}]+$`, "g");
-/** 제어 문자(Cc)·서식 문자(Cf, 폭 없는 공백·방향 표시 등). 공백 정리 뒤에도 남으면 거부(리뷰 claude S2-2). */
-const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
+/**
+ * 제어 문자(Cc)·서식 문자(Cf, 폭 없는 공백·방향 표시 등)·짝 없는 서로게이트(Cs). 공백 정리 뒤에도 남으면 거부
+ * (리뷰 claude S2-2, API 0e7a7c8과 같은 규칙). u 플래그라 짝 맞은 서로게이트(이모지 등)는 한 글자로 보아 걸리지 않는다.
+ */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Cs}]/u;
 
 /** 이름 정리(API와 같음): 공백 연속(탭·개행 포함)을 1칸으로, 앞뒤 제거. 글자 수는 코드 포인트로 센다. */
 export function normalizeText(value: string): string {

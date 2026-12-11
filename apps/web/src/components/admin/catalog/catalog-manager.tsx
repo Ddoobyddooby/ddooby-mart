@@ -17,6 +17,7 @@ import {
   type Resource,
   type Store,
 } from "@/lib/admin/catalog";
+import { cn } from "@/lib/utils";
 import { applyUpdate, focusAfterUpdate, itemVisible, type FocusRequest } from "@/lib/admin/list-state";
 
 /** 조사는 이름 뒤가 아니라 고정된 명사 뒤에 붙인다(이름 끝 받침에 따라 바뀌지 않게). */
@@ -131,7 +132,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
 
   return (
     <div className="flex flex-col gap-4">
-      <p role="status" aria-live="polite" className="min-h-5 text-sm font-medium text-primary">
+      <p role="status" aria-live="polite" className="min-h-5 text-sm font-medium text-primary [overflow-wrap:anywhere]">
         {status}
       </p>
 
@@ -262,7 +263,8 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 id={titleId} className={item.active ? "font-bold" : "font-bold text-muted-foreground"}>
+            {/* 띄어쓰기 없는 긴 이름(최대 100자)도 줄바꿈해 화면 밖으로 넘치지 않게 */}
+            <h3 id={titleId} className={cn("min-w-0 font-bold [overflow-wrap:anywhere]", !item.active && "text-muted-foreground")}>
               {item.name}
             </h3>
             <StatusBadge active={item.active} />
@@ -308,7 +310,7 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
           }}
           className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-4"
         >
-          <p id={`${item.id}-confirm-title`} className="font-bold">
+          <p id={`${item.id}-confirm-title`} className="font-bold [overflow-wrap:anywhere]">
             ‘{item.name}’ {object} {item.active ? "비활성화할까요?" : "다시 활성화할까요?"}
           </p>
           <p id={`${item.id}-confirm-desc`} className="mt-1 text-sm text-muted-foreground">
@@ -360,9 +362,9 @@ function Summary<R extends Resource>({ resource, item, regionLabel }: { resource
   return (
     <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
       {rows.map(([label, value]) => (
-        <div key={label} className="flex gap-1">
+        <div key={label} className="flex min-w-0 gap-1">
           <dt>{label}</dt>
-          <dd className="font-medium text-foreground">{value}</dd>
+          <dd className="min-w-0 font-medium text-foreground [overflow-wrap:anywhere]">{value}</dd>
         </div>
       ))}
     </dl>

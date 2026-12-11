@@ -74,7 +74,7 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], onS
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    const input = Object.fromEntries(new FormData(event.currentTarget).entries());
+    const input = readFormValues(event.currentTarget);
 
     if (editing) {
       const validated = validateUpdate(resource, item, input);
@@ -294,6 +294,20 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], onS
       </div>
     </form>
   );
+}
+
+/**
+ * 폼 값 읽기. FormData는 짝 없는 서로게이트를 U+FFFD로 바꿔 버려 검증을 피해 저장되므로(T06 재통합에서 확인),
+ * 입력 요소의 value를 그대로 읽어 "보이지 않는 문자" 검사가 원래 값을 보게 한다.
+ */
+function readFormValues(form: HTMLFormElement): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const element of Array.from(form.elements)) {
+    if ((element instanceof HTMLInputElement || element instanceof HTMLSelectElement) && element.name && !element.disabled) {
+      values[element.name] = element.value;
+    }
+  }
+  return values;
 }
 
 function ReadOnly({ label, value, note }: { label: string; value: string; note: string }) {

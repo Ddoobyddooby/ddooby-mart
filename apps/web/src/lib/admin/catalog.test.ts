@@ -112,6 +112,18 @@ describe("등록 검증", () => {
     expect(validatePatch("regions", { name: "a\u200bb" }).ok).toBe(false);
   });
 
+  it("짝 없는 서로게이트(Cs)도 거부, 짝 맞은 4바이트 문자는 허용", () => {
+    for (const bad of ["a\ud800", "\udc00b", "a\udfffb\ud83d"]) {
+      const region = validateRegionCreate({ code: "ok", name: bad });
+      expect(!region.ok && region.fieldErrors.name, JSON.stringify(bad)).toBe(MESSAGES.invisibleChars);
+      const storeResult = validateStoreCreate({ region_id: REGION_ID, name: "x", address: bad });
+      expect(!storeResult.ok && storeResult.fieldErrors.address, JSON.stringify(bad)).toBe(MESSAGES.invisibleChars);
+      expect(validatePatch("stores", { address: bad }).ok).toBe(false);
+    }
+    expect(validateRegionCreate({ code: "ok", name: "𝔸".repeat(100) }).ok).toBe(true);
+    expect(validateRegionCreate({ code: "ok", name: "😀마트" }).ok).toBe(true);
+  });
+
   it("공백 집합은 API(Python \\s)와 같다: U+3000·NBSP는 공백, U+FEFF는 공백이 아님(서식 문자로 거부)", () => {
     expect(normalizeText("\u3000a\u00a0\u00a0b\u2003")).toBe("a b");
     expect(normalizeText("a\u001c\u0085b")).toBe("a b");
