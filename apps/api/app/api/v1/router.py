@@ -2,6 +2,11 @@
 
 from fastapi import APIRouter
 
+from app.modules.admin.router import admin_api
+
 API_V1_PREFIX = "/api/v1"
 
 api_router = APIRouter(prefix=API_V1_PREFIX)
+api_router.include_router(admin_api)
+
+ADMIN_PREFIX = f"{API_V1_PREFIX}/admin"
