@@ -27,3 +27,13 @@
 | `admin-home-390.png` | API 200 자리 표시 |
 
 목 API는 계약(401 `UNAUTHORIZED`·403 `FORBIDDEN`·200 `{user_id, display_name}`)대로 답하는 저장소 밖 스크립트이고, 403·200 캡처의 세션은 서명 없는 가짜 쿠키다(웹은 토큰을 검증하지 않고 API에 넘기기만 하므로). 실제 FastAPI·관리자 계정 통합 확인은 미확인.
+
+## 통합 확인 캡처 (2026-12-11, 실제 FastAPI `feat/T05-api-admin-auth` 8262157 + 로컬 Supabase Auth)
+
+| 파일 | 내용 |
+|---|---|
+| `integration-admin-390.png` · `integration-admin-1280.png` | `pnpm admin:create`로 만든 관리자 로그인 → `/admin` "관리자: 이름" |
+| `integration-inactive-390.png` | 로그인 상태에서 `admin_users.active=false` 후 새로고침 → 권한 없음 |
+| `integration-forbidden-390.png` · `integration-forbidden-1280.png` | Admin API로 만든 비관리자 Auth 사용자 로그인 → 권한 없음 |
+
+테스트 계정·`admin_users` 행·임시 API 로그인 역할은 확인 뒤 지웠다(행 수 0 확인).
