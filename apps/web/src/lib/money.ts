@@ -41,10 +41,15 @@ export function formatWon(value: Won): string | null {
   return formatValidated(value);
 }
 
-/** "20" → "20", "1000.5" → "1,000.5". 받은 소수 자릿수를 그대로 둔다(반올림 없음). 형식이 틀리면 null. */
-export function formatPercent(value: DecimalStr): string | null {
+/** DecimalStr 표시: "1000.5" → "1,000.5". 받은 소수 자릿수를 그대로 둔다(반올림 없음). 형식이 틀리면 null. 수량·기준량에도 쓴다. */
+export function formatDecimal(value: DecimalStr): string | null {
   if (typeof value !== "string" || value.length > MAX_LENGTH || !DECIMAL_PATTERN.test(value)) {
     return null;
   }
   return formatValidated(value);
+}
+
+/** "20" → "20", "1000.5" → "1,000.5". formatDecimal과 같은 규칙. */
+export function formatPercent(value: DecimalStr): string | null {
+  return formatDecimal(value);
 }

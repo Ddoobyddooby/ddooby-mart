@@ -48,10 +48,14 @@
   - QA(2026-12-11): claude-review 보안 리뷰 대행(WORKFLOW 8.8 보안 필터 대비) → 지적 있음, 반영 보류 아님(S2 2·S3 7) → 수정 06c89cb(API)·9d15a9b(웹), claude-main diff·재검사 확인. 원문 [T05-review](../.claude-out/T05-review.md).
   - 공개 전 필수(R01 전): 관리자 2단계 인증(TOTP, aal2 검사), 로그인 시도 제한(웹 서버 경유라 Supabase IP 제한이 서버 IP에 걸림 — 앱 수준 IP·이메일 제한/CAPTCHA, 리뷰 S2-2).
 
-- [ ] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
+- [x] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
   - 선행: T04,T05; 담당 경로 후보: `region/store/category modules and admin UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 참조 무결성.
+  - 결정(2026-12-11 사용자): 공유 로컬 DB 유지(migration·seed·reset은 claude-2만, 전후 알림), 같은 지역 마트 이름 중복 금지(비활성 포함), 비활성 마트·지역은 소비자 화면·비교 제외 → SPEC 6절. 로컬 seed 카테고리 8개 유지. claude-main: 삭제 없음(비활성화), 코드·기준 단위·소속 지역 불변, 기준량 변경 허용, 웹 변경은 서버 액션 + T05 프록시 규칙.
+  - 확인 메모(2026-12-12): API(claude-2, PR #13) 공개·관리자 지역/마트/카테고리, 이름 정규형·NFKC 키(`pg_c_utf8`) 고유 인덱스, 불변 트리거, 요청 단위 트랜잭션(응답 전 커밋), 제약→HTTP 매핑, keyset 커서(상한 1024) → [API 계약](api/contract.md)·[스키마](db/schema.md). DB·Auth 포함 api:check 886 통과(claude-main 재실행). 웹(claude-1, PR #14) `/admin/regions|stores|categories` → [T06-admin](design/T06-admin/README.md), 213 통과. 실제 API 통합 4회(claude-1) 통과. 미확인: 운영 PG 버전·`pg_c_utf8`(R01 점검), 지역 비활성화와 마트 생성 경합의 결정적 테스트, 요청별 DB 연결 비용(풀 없음), 하이드레이션 전 '더 보기' 무반응.
+  - QA(2026-12-11~12): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1 2: 응답 뒤 커밋, 커서 길이) → 수정 1~2차·재리뷰 2회 → 재리뷰 2회차 codex 보류(S2-R3 비정규 이름 커서, S2-R4 재적재 중복)·claude-review RR2-1(커서 서로게이트 500) → 수정 3~6차 → RR2-1 claude-main 테스트로 해제, S2-R3·S2-R4 codex 해제 확인 3차로 해제. 원문 [codex](../.codex-out/T06-review.md)·[claude-review](../.claude-out/T06-review.md).
+  - 넘김: T07·T08은 같은 `DB` 의존성(응답 전 커밋)과 `integrity.RULES`를 재사용. T08 가격 입력 차단·비교는 `stores.active AND regions.active`. main 반영 뒤 migration 변경은 새 파일로만.
 
 - [ ] **T07** claude-1/2 — 상품군/표준/마트별 상품, 속성 및 바코드 unique, 수동 등록
   - 선행: T06; 담당 경로 후보: `product modules and admin UI`
@@ -202,6 +206,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 게이트 확인.
   - 공개 전 확인(T05 넘김): 관리자 2단계 인증, 로그인 시도 제한, 운영 Auth 설정 점검 목록(docs/DEVELOPMENT.md).
+  - 공개 전 확인(T06 넘김): 운영 DB가 PostgreSQL 17 이상이고 `pg_c_utf8` collation(provider `b`)이 있는지, 운영 이관 전 이름·주소 정규형 확인 쿼리 3종([스키마](db/schema.md)), `--include-seed` 금지.
 
 ## v0.4 — 스마트 장보기
 

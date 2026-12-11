@@ -1,0 +1,39 @@
+import Link from "next/link";
+
+import { cn } from "@/lib/utils";
+
+export type AdminSection = "home" | "regions" | "stores" | "categories";
+
+export const ADMIN_MENU: { section: Exclude<AdminSection, "home">; href: string; label: string; description: string }[] = [
+  { section: "regions", href: "/admin/regions", label: "지역", description: "동네(지역) 등록·이름 수정·비활성화" },
+  { section: "stores", href: "/admin/stores", label: "마트", description: "지역별 마트 등록·주소 수정·비활성화" },
+  { section: "categories", href: "/admin/categories", label: "카테고리", description: "상품 분류와 단위가격 기준량 관리" },
+];
+
+/** 관리자 공통 탐색. 현재 위치는 aria-current와 밑줄로 표시(색만으로 구분하지 않음). */
+export function AdminNav({ current }: { current: AdminSection }) {
+  const links = [{ section: "home" as const, href: "/admin", label: "홈" }, ...ADMIN_MENU];
+  return (
+    <nav aria-label="관리 메뉴" className="border-b bg-surface">
+      <ul className="mx-auto flex w-full max-w-5xl gap-1 overflow-x-auto px-2 sm:px-4">
+        {links.map((link) => {
+          const selected = link.section === current;
+          return (
+            <li key={link.section}>
+              <Link
+                href={link.href}
+                aria-current={selected ? "page" : undefined}
+                className={cn(
+                  "flex h-11 items-center border-b-2 px-3 text-sm whitespace-nowrap",
+                  selected ? "border-primary font-bold text-primary" : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {link.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
