@@ -1,6 +1,6 @@
 import uuid
 
-from app.core.cursor import decode_cursor
+from app.core.cursor import decode_cursor, invalid_cursor
 from app.core.errors import AppError, ErrorDetail
 from app.core.listing import page
 from app.db.connection import Conn, Row
@@ -13,19 +13,21 @@ PUBLIC_CURSOR = "stores"
 ADMIN_CURSOR = "admin-stores"
 
 
-def _after(cursor: str | None, kind: str) -> tuple[str, uuid.UUID] | None:
+def _after(conn: Conn, cursor: str | None, kind: str) -> tuple[str, uuid.UUID] | None:
     if not cursor:
         return None
-    name, store_id = decode_cursor(cursor, kind, ["str", "uuid"])
-    assert isinstance(name, str) and isinstance(store_id, uuid.UUID)
-    return name, store_id
+    after = repository.sort_key(conn, decode_cursor(cursor, kind))
+    if after is None:
+        raise invalid_cursor()
+    return after
 
 
 def list_public(
     conn: Conn, region_code: str | None, cursor: str | None, limit: int
 ) -> tuple[list[Row], str | None]:
-    rows = repository.list_public(conn, region_code, _after(cursor, PUBLIC_CURSOR), limit + 1)
-    return page(rows, limit, PUBLIC_CURSOR, lambda r: [r["name"], r["id"]])
+    after = _after(conn, cursor, PUBLIC_CURSOR)
+    rows = repository.list_public(conn, region_code, after, limit + 1)
+    return page(rows, limit, PUBLIC_CURSOR)
 
 
 def get_public(conn: Conn, store_id: uuid.UUID) -> Row:
@@ -38,9 +40,9 @@ def get_public(conn: Conn, store_id: uuid.UUID) -> Row:
 def list_admin(
     conn: Conn, active: bool | None, region_id: uuid.UUID | None, cursor: str | None, limit: int
 ) -> tuple[list[Row], str | None]:
-    after = _after(cursor, ADMIN_CURSOR)
+    after = _after(conn, cursor, ADMIN_CURSOR)
     rows = repository.list_admin(conn, active, region_id, after, limit + 1)
-    return page(rows, limit, ADMIN_CURSOR, lambda r: [r["name"], r["id"]])
+    return page(rows, limit, ADMIN_CURSOR)
 
 
 def create(conn: Conn, body: StoreCreate) -> Row:

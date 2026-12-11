@@ -14,6 +14,12 @@ ADMIN_SELECT = sql.SQL(
 )
 
 
+def sort_key(conn: Conn, store_id: uuid.UUID) -> tuple[str, uuid.UUID] | None:
+    """커서 위치. 활성 여부와 무관하게 읽는다(위치만 정하고 행은 목록 필터가 다시 거른다)."""
+    row = conn.execute("select name, id from app.stores where id = %s", (store_id,)).fetchone()
+    return (row["name"], row["id"]) if row else None
+
+
 def list_public(
     conn: Conn, region_code: str | None, after: tuple[str, uuid.UUID] | None, limit: int
 ) -> list[Row]:

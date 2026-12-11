@@ -1,6 +1,6 @@
 import uuid
 
-from app.core.cursor import decode_cursor
+from app.core.cursor import decode_cursor, invalid_cursor
 from app.core.errors import DEFAULT_MESSAGES, AppError
 from app.core.listing import page
 from app.db.connection import Conn, Row
@@ -24,11 +24,11 @@ def list_admin(
 ) -> tuple[list[Row], str | None]:
     after = None
     if cursor:
-        name, region_id = decode_cursor(cursor, ADMIN_CURSOR, ["str", "uuid"])
-        assert isinstance(name, str) and isinstance(region_id, uuid.UUID)
-        after = (name, region_id)
+        after = repository.sort_key(conn, decode_cursor(cursor, ADMIN_CURSOR))
+        if after is None:
+            raise invalid_cursor()
     rows = repository.list_admin(conn, active, after, limit + 1)
-    return page(rows, limit, ADMIN_CURSOR, lambda r: [r["name"], r["id"]])
+    return page(rows, limit, ADMIN_CURSOR)
 
 
 def create(conn: Conn, body: RegionCreate) -> Row:

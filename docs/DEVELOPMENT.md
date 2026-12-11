@@ -50,7 +50,7 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T06 이후 DB 변수 없이 235 통과 · 554 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T06 이후 DB 변수 없이 235 통과 · 588 건너뜀 |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버. 포트를 안 주면 uvicorn 기본 `:8000`, 탭별 포트는 `pnpm api:dev --port 8002`(스크립트에 `--port`가 없어 인자가 하나만 들어간다, T05 리뷰 S3-6) | `/health/live` 200 확인 |
 
@@ -118,6 +118,8 @@ pnpm api:check
 
 - `pnpm db:reset`은 migration 뒤 `supabase/seed.sql`을 넣는다: 지역 `dasan-jigeum` 1개, 카테고리 8개(목록은 [schema.md](db/schema.md) "seed"). 마트는 없다. 다시 실행해도 같은 결과(code 기준 `on conflict do nothing`)
 - **사용자 결정(2026-12-11)**: 로컬 DB 공유 유지. migration·seed·`db:reset`은 claude-2만 하고, 실행 직전·직후 claude-main에 한 줄 알린다. 테스트는 다른 탭과 동시에 돌려도 부딪히지 않게 고유 코드(`t06-<hex>` 등)·롤백·자기 행 정리를 쓴다. 두 탭이 동시에 migration이 필요하면 그때 다시 정한다
+- **운영 반영에 seed를 넣지 않는다**: `supabase db push`에 `--include-seed`를 쓰지 않는다(seed는 로컬 `db:reset` 전용)
+- DB를 쓰는 엔드포인트는 `app/db/connection.py`의 `DB`(=`Depends(get_db, scope="function")`)만 쓴다. 커밋이 응답 전에 끝나서 201·200이면 저장 완료, 커밋 실패는 503이다. 기본 수명(`Depends(get_db)`)으로 바꾸면 응답 뒤에 커밋돼 실패가 성공으로 나간다(T06 리뷰 S1-1, 회귀 테스트 `test_failure_at_commit_or_query_is_503_and_nothing_saved`)
 - 카탈로그 API 테스트(`tests/db/test_catalog_api.py`)는 API가 커밋하므로 테스트마다 만든 지역·마트·카테고리를 끝에 지운다. 공개 목록은 seed·다른 탭 데이터와 섞이므로 "내 행이 있다/없다"로만 확인한다
 
 ### 관리자 인증 (T05, 2026-12-11 macOS arm64 확인)
@@ -158,7 +160,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 ```
-→ 789 통과(2026-12-11 T06 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 235 통과 · 554 건너뜀.
+→ 823 통과(2026-12-11 T06 리뷰 수정 1차 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 235 통과 · 588 건너뜀.
 
 ### 배포 점검 목록 — 운영 Auth (T05 리뷰 S2-2·S3-5·S3-7)
 

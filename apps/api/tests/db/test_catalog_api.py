@@ -5,6 +5,7 @@
 - 공개 목록은 다른 탭·seed 데이터와 섞여 있으므로 "내 행이 있다/없다"로만 확인한다
 """
 
+import json
 import secrets
 import threading
 import unicodedata
@@ -16,6 +17,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
+from psycopg import sql
 from pydantic import SecretStr
 
 from app.core.config import Settings
@@ -486,10 +488,10 @@ def test_category_cursor_walks_in_order(api: Api) -> None:
     [
         "not-a-cursor!",
         "e30",  # {}
-        encode_cursor("admin-stores", ["x", str(uuid.uuid4())]),  # 다른 목록의 커서
-        encode_cursor("stores", ["x"]),  # 개수가 다름
-        encode_cursor("stores", [1, str(uuid.uuid4())]),  # 타입이 다름
-        encode_cursor("stores", ["x", "not-uuid"]),
+        encode_cursor("admin-stores", uuid.uuid4()),  # 다른 목록의 커서
+        "eyJrIjoic3RvcmVzIn0",  # {"k":"stores"} id 없음
+        "eyJrIjoic3RvcmVzIiwiaWQiOiJub3QtdXVpZCJ9",  # {"k":"stores","id":"not-uuid"}
+        "eyJrIjoic3RvcmVzIiwidiI6WyJ4IiwiMSJdfQ",  # 이전 형식 {"k":"stores","v":["x","1"]}
     ],
 )
 def test_broken_cursor_is_400(api: Api, cursor: str) -> None:
@@ -499,5 +501,241 @@ def test_broken_cursor_is_400(api: Api, cursor: str) -> None:
 
 @pytest.mark.parametrize("url", [f"{ADMIN}/regions", f"{ADMIN}/categories"])
 def test_admin_list_rejects_cursor_of_other_list(api: Api, url: str) -> None:
-    other = encode_cursor("stores", ["x", str(uuid.uuid4())])
+    other = encode_cursor("stores", uuid.uuid4())
     assert error_of(api.client.get(url, params={"cursor": other}))[:2] == (400, "BAD_REQUEST")
+
+
+# ══ 리뷰 1차 회귀 (codex S1-1·S1-2·S2-1·S3-1, claude S2-1·S2-2·S3-1·S3-5) ══
+
+
+# ── 커밋은 응답 전에 끝난다 ──
+
+
+@pytest.fixture
+def injected_failures(migration_connect: Connect) -> Iterator[str]:
+    """이 테스트만의 코드 접두어. 그 지역 INSERT는 커밋 때(deferred) 또는 문장 중에 실패한다."""
+    tag = secrets.token_hex(4)
+    fn = f"t06_fail_{tag}"
+    ddl = [
+        f"create function app.{fn}() returns trigger language plpgsql as $$"
+        " begin raise exception 'injected' using errcode = 'query_canceled'; end $$",
+        f"create constraint trigger {fn}_commit after insert on app.regions"
+        f" deferrable initially deferred for each row"
+        f" when (new.code like 't06-commitfail-{tag}%') execute function app.{fn}()",
+        f"create trigger {fn}_query before insert on app.regions for each row"
+        f" when (new.code like 't06-queryfail-{tag}%') execute function app.{fn}()",
+    ]
+    # 식별자·접두어는 이 테스트가 만든 16진수뿐이라 문자열 조립이 안전하다
+    with migration_connect() as conn:
+        for statement in ddl:
+            conn.execute(sql.SQL(statement))  # pyright: ignore[reportArgumentType]
+    try:
+        yield tag
+    finally:
+        with migration_connect() as conn:
+            for statement in (
+                f"drop trigger {fn}_commit on app.regions",
+                f"drop trigger {fn}_query on app.regions",
+                f"drop function app.{fn}()",
+            ):
+                conn.execute(sql.SQL(statement))  # pyright: ignore[reportArgumentType]
+
+
+def region_count(migration_connect: Connect, code: str) -> int:
+    with migration_connect() as conn:
+        row = conn.execute("select count(*) from app.regions where code = %s", (code,)).fetchone()
+    assert row is not None
+    return int(row[0])  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("phase", ["commitfail", "queryfail"])
+def test_failure_at_commit_or_query_is_503_and_nothing_saved(
+    api: Api, migration_connect: Connect, injected_failures: str, phase: str
+) -> None:
+    code = f"t06-{phase}-{injected_failures}"
+    r = api.client.post(f"{ADMIN}/regions", json={"code": code, "name": "실패 주입"})
+    assert error_of(r)[:2] == (503, "DATABASE_UNAVAILABLE"), r.text
+    assert region_count(migration_connect, code) == 0
+
+
+def test_success_response_means_committed(api: Api, migration_connect: Connect) -> None:
+    region = api.region()
+    assert region_count(migration_connect, region["code"]) == 1  # 응답을 받은 시점에 이미 커밋
+    assert api.patch("regions", region["id"], {"name": "바뀐 이름"}).status_code == 200
+    with migration_connect() as conn:
+        row = conn.execute("select name from app.regions where id = %s", (region["id"],)).fetchone()
+    assert row == ("바뀐 이름",)
+
+
+# ── 발급한 커서는 항상 다시 받는다 ──
+
+FOUR_BYTE = "\U0001d4d0"  # MATHEMATICAL BOLD SCRIPT CAPITAL A, UTF-8 4바이트
+ESCAPED = '"\\'  # JSON에서 각각 두 글자로 늘어나는 문자
+
+
+def long_names(prefix: str, count: int) -> list[str]:
+    return [(prefix * 100)[:99] + str(i) for i in range(count)]
+
+
+@pytest.mark.parametrize("filler", [FOUR_BYTE, ESCAPED])
+def test_cursor_from_longest_names_walks_every_list(api: Api, filler: str) -> None:
+    region = api.region("a", name=long_names(filler, 1)[0])
+    api.region("b", name=long_names(filler, 2)[1])
+    names = long_names(filler, 3)
+    for name in names:
+        assert api.store(region["id"], name).status_code == 201
+    for i, name in enumerate(names):
+        r = api.category(f"c{i}", name=name, sort_order=9999)
+        assert r.status_code == 201, r.text
+
+    def walk(url: str) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(500):
+            params: dict[str, str | int] = {"limit": 1}
+            if cursor:
+                assert len(cursor) <= 512
+                params["cursor"] = cursor
+            r = api.client.get(url, params=params)
+            assert r.status_code == 200, r.text
+            items += r.json()["items"]
+            cursor = r.json()["next_cursor"]
+            if cursor is None:
+                return items
+        raise AssertionError("끝나지 않음")
+
+    public = walk(f"{PUBLIC}/stores?region={region['code']}")
+    assert [s["name"] for s in public] == names
+    admin = walk(f"{ADMIN}/stores?region_id={region['id']}")
+    assert [s["name"] for s in admin] == names
+    assert {region["id"]} <= {r["id"] for r in walk(f"{ADMIN}/regions")}
+    mine = [c["name"] for c in walk(f"{ADMIN}/categories") if c["code"].startswith(api.code())]
+    assert mine == names
+
+
+@pytest.mark.parametrize(
+    "url",
+    [f"{PUBLIC}/stores", f"{ADMIN}/stores", f"{ADMIN}/regions", f"{ADMIN}/categories"],
+)
+def test_cursor_to_missing_row_is_400(api: Api, url: str) -> None:
+    kind = {
+        f"{PUBLIC}/stores": "stores",
+        f"{ADMIN}/stores": "admin-stores",
+        f"{ADMIN}/regions": "admin-regions",
+        f"{ADMIN}/categories": "admin-categories",
+    }[url]
+    region = api.region()  # 다른 목록의 실제 id
+    for target in (str(uuid.uuid4()), region["id"] if "regions" not in url else str(uuid.uuid4())):
+        r = api.client.get(url, params={"cursor": encode_cursor(kind, uuid.UUID(target))})
+        assert error_of(r)[:2] == (400, "BAD_REQUEST"), (url, r.text)
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "abc\x00def",
+        "eyJrIjoic3RvcmVzIiwiaWQiOiJcdTAwMDAifQ",  # {"k":"stores","id":"\u0000"}
+        "eyJrIjoic3RvcmVzIiwiaWQiOjEyMzQ1Njc4OTAxMjM0NTY3ODkwfQ",  # id가 큰 정수
+    ],
+)
+def test_cursor_with_nul_or_wrong_type_is_400(api: Api, cursor: str) -> None:
+    r = api.client.get(f"{PUBLIC}/stores", params={"cursor": cursor})
+    assert error_of(r)[:2] == (400, "BAD_REQUEST")
+
+
+# ── 이름·주소의 NUL·제어·서식 문자 ──
+
+
+@pytest.mark.parametrize("bad", ["a\x00b", "a\x07b", "a\u200bb", "\ufeffa", "a\u200eb", "a\u202eb"])
+def test_name_and_address_reject_control_and_format_chars(api: Api, bad: str) -> None:
+    region = api.region()
+    assert error_of(api.store(region["id"], bad))[:3] == (
+        422,
+        "VALIDATION_ERROR",
+        [["body", "name"]],
+    )
+    assert error_of(api.store(region["id"], "정상", address=bad))[2] == [["body", "address"]]
+    r = api.client.post(f"{ADMIN}/regions", json={"code": api.code("x"), "name": bad})
+    assert error_of(r)[2] == [["body", "name"]]
+    assert error_of(api.patch("regions", region["id"], {"name": bad}))[2] == [["body", "name"]]
+
+
+def test_lone_surrogate_in_json_is_422(api: Api) -> None:
+    # 짝 없는 서로게이트(Cs)는 UTF-8로 저장할 수 없다. JSON 이스케이프 그대로 보낸다
+    region = api.region()
+    for field_name in ("name", "address"):
+        body = {"region_id": region["id"], "name": "ok", "address": "ok"}
+        body[field_name] = "SURROGATE"
+        raw = json.dumps(body).replace("SURROGATE", "a\\ud800b")
+        r = api.client.post(
+            f"{ADMIN}/stores", content=raw.encode(), headers={"Content-Type": "application/json"}
+        )
+        assert error_of(r)[:3] == (422, "VALIDATION_ERROR", [["body", field_name]]), r.text
+
+
+# ── DB 이름 키: 공백·너비 차이 ──
+
+
+@pytest.mark.parametrize(
+    "variant",
+    ["\tQA Corner\n", "QA\u3000Corner", "\uff31\uff21 Corner", "QA\u00a0corner", " qa   corner "],
+)
+def test_db_name_key_catches_variants_outside_api(mdb: Conn, variant: str) -> None:
+    # API 정리를 거치지 않는 경로(소유자·이관)에서도 같은 지역 같은 이름은 막힌다
+    row = mdb.execute(
+        "insert into app.regions (code, name) values (%s, 'x') returning id",
+        (f"t06-key-{secrets.token_hex(3)}",),
+    ).fetchone()
+    assert row
+    mdb.execute("insert into app.stores (region_id, name) values (%s, 'QA Corner')", (row[0],))
+    with violates(mdb, "23505", "stores_region_name_key"):
+        mdb.execute("insert into app.stores (region_id, name) values (%s, %s)", (row[0], variant))
+
+
+def test_api_rejects_fullwidth_duplicate(api: Api) -> None:
+    region = api.region()
+    assert api.store(region["id"], "OO마트").status_code == 201
+    assert error_of(api.store(region["id"], "\uff2f\uff2f마트"))[:2] == (409, "CONFLICT")
+
+
+# ── 명시적 null의 위치 ──
+
+
+@pytest.mark.parametrize(
+    ("kind", "field_name"),
+    [
+        ("regions", "name"),
+        ("regions", "active"),
+        ("stores", "name"),
+        ("stores", "active"),
+        ("categories", "name"),
+        ("categories", "base_quantity"),
+        ("categories", "sort_order"),
+        ("categories", "active"),
+    ],
+)
+def test_null_on_non_nullable_field_points_at_field(api: Api, kind: str, field_name: str) -> None:
+    region = api.region()
+    target = {
+        "regions": region,
+        "stores": api.store(region["id"], "마트", address="주소").json(),
+        "categories": api.category().json(),
+    }[kind]
+    r = api.patch(kind, target["id"], {field_name: None})
+    assert error_of(r) == (422, "VALIDATION_ERROR", [["body", field_name]])
+
+
+# ── 제약 이름 매핑이 실제 DB와 맞는다 ──
+
+
+def test_integrity_rules_name_real_constraints(mdb: Conn) -> None:
+    from app.db.integrity import RULES
+
+    rows = mdb.execute(
+        "select conname from pg_constraint where connamespace = 'app'::regnamespace"
+        " union select indexname from pg_indexes where schemaname = 'app'"
+        " union select tgname from pg_trigger t join pg_class c on c.oid = t.tgrelid"
+        " where c.relnamespace = 'app'::regnamespace and not t.tgisinternal"
+    ).fetchall()
+    names = {str(r[0]) for r in rows}
+    assert set(RULES) <= names, set(RULES) - names

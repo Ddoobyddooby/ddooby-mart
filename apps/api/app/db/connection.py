@@ -2,6 +2,10 @@
 
 - 요청마다 연결 하나, 트랜잭션 하나.
   엔드포인트가 정상 종료하면 커밋, 예외면 롤백한다
+- **커밋은 응답을 보내기 전에 끝난다**(`Depends(get_db, scope="function")`).
+  FastAPI의 기본 yield 수명("request")은
+  응답을 보낸 뒤 종료 코드를 실행해서 COMMIT 실패가 201·200으로 나갈 수
+  있다(T06 리뷰 S1-1). T07·T08도 `DB`를 그대로 쓰고 다른 수명으로 Depends하지 않는다
 - 연결 실패·시간 초과는 503 `DATABASE_UNAVAILABLE`.
   예외 메시지(연결 문자열 포함 가능)는 남기지 않는다
 - 연결 풀은 아직 없다(T10에서 판단). 관리자 조회(modules/admin/repository.py)도 같은 방식이다
@@ -49,11 +53,11 @@ def get_db(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[Con
         with conn.transaction():
             yield conn
     except psycopg.OperationalError as exc:
-        # 실행 중 연결 끊김·statement_timeout(QueryCanceled는 OperationalError 하위)
+        # 실행·커밋 중 연결 끊김·statement_timeout(QueryCanceled는 OperationalError 하위)
         logger.warning("db_query_failed error_type=%s", type(exc).__name__)
         raise _unavailable() from None
     finally:
         conn.close()
 
 
-DB = Annotated[Conn, Depends(get_db)]
+DB = Annotated[Conn, Depends(get_db, scope="function")]

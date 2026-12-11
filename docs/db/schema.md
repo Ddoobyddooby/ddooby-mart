@@ -157,11 +157,17 @@ erDiagram
 
 ### 마트 이름 중복 판정 (T06)
 
-`app.store_name_key(name)` = 앞뒤 공백 제거 → 유니코드 NFC → 연속 공백(탭·개행 포함) 1칸 → `lower()`. 같은 한글이 조합형·완성형으로 들어와도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
+`app.store_name_key(name)` = 유니코드 NFKC → 연속 공백(탭·개행 포함) 1칸 → 앞뒤 공백 제거 → `lower()`, collation `pg_c_utf8` 고정(T06 리뷰 1차, claude-main 결정). 같은 한글이 조합형·완성형으로 들어와도, 전각 영숫자(ＯＯ마트)·특수 공백(U+3000·NBSP)이 섞여도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 접은 뒤 앞뒤를 지우므로 앞뒤 탭·개행도 키에 남지 않는다(API를 거치지 않는 이관·직접 입력도 같은 규칙). 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
+
+**collation 선택과 운영 점검**
+
+- 키 함수의 대소문자·공백 판정은 DB 기본 collation(로컬은 ICU `en_US.UTF-8`)이 아니라 PG17 내장 provider의 `pg_c_utf8`로 고정한다. ICU·libc 버전이나 운영 DB 로케일과 무관하게 PostgreSQL에 포함된 유니코드 표로 판정하므로, 환경마다 키가 달라지지 않는다. 언어별 특례(터키어 `İ` 등)는 없다. 대상 데이터(한글·영문 지점명)에는 필요 없다
+- 운영 확인: `select collname, collprovider, collversion from pg_collation where collname = 'pg_c_utf8';` → provider `b`(builtin)가 있어야 한다(PG17 이상). 참고로 DB 기본 collation은 `select datcollate, datlocprovider, datcollversion from pg_database where datname = current_database();`
+- 유니코드 표(NFKC·대소문자)는 PostgreSQL 메이저 업그레이드 때 바뀔 수 있다. 업그레이드 뒤, 또는 collation 버전 불일치 경고가 나오면 `REINDEX INDEX CONCURRENTLY app.stores_region_name_key;`를 실행한다. 새 키로 중복이 생겨 실패하면 해당 마트를 관리자가 정리(이름 변경·비활성은 이름을 계속 차지하므로 이름 변경)한 뒤 다시 실행한다
 
 ### seed (`supabase/seed.sql`, 로컬 `db:reset` 전용, T06)
 
-지역 `dasan-jigeum`(다산동 지금지구) 1개, 카테고리 8개(정육 100 g, 채소 100 g, 과일 100 g, 쌀 1000 g, 계란 1 ea, 라면 1 ea, 우유 100 mL, 음료 100 mL). 마트는 없다(실데이터 T30). 테스트는 seed에 기대지 않는다(고유 코드로 자기 행을 만든다). 운영 DB에는 넣지 않는다.
+지역 `dasan-jigeum`(다산동 지금지구) 1개, 카테고리 8개(정육 100 g, 채소 100 g, 과일 100 g, 쌀 1000 g, 계란 1 ea, 라면 1 ea, 우유 100 mL, 음료 100 mL). 마트는 없다(실데이터 T30). 테스트는 seed에 기대지 않는다(고유 코드로 자기 행을 만든다). 운영 DB에는 넣지 않는다(`supabase db push`에 `--include-seed`를 쓰지 않는다).
 
 ## 7. API(T06~T09)가 이어받는 것
 
@@ -180,6 +186,7 @@ erDiagram
 | 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07 |
 | 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07 |
 | 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08 |
+| **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08·T09 |
 | 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T07·T09 |
 | 비활성 카테고리는 공개 목록에서 빠진다. 그 카테고리 상품을 어떻게 보일지 | T07 |
 | 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |

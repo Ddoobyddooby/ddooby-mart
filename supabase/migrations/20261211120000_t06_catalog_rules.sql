@@ -6,9 +6,13 @@
 -- - 새 객체 권한: 함수는 PUBLIC EXECUTE 회수(T04 전역 기본 권한 + 명시 회수), 새 표 없음
 
 -- 마트 이름 비교 키. 표시 이름은 입력값을 그대로 두고(API가 앞뒤 공백·연속 공백만 정리) 중복 판정만 이 키로 한다.
--- 1. 앞뒤 공백 제거  2. 유니코드 NFC 정규화(같은 한글이 조합형·완성형으로 다르게 들어오는 경우)
--- 3. 연속 공백(탭·개행 포함) → 공백 1칸  4. lower()(영문 지점명 "GS The Fresh" 대소문자)
+-- 1. 유니코드 NFKC 정규화: 조합형·완성형 한글, 전각 영숫자(ＯＯ → OO), 특수 공백(U+3000·NBSP → 공백)을 같게
+-- 2. 연속 공백(탭·개행 포함) → 공백 1칸  3. 앞뒤 공백 제거(공백을 접은 뒤라 탭·개행도 빠진다)
+-- 4. lower()(영문 지점명 "GS The Fresh" 대소문자)
 -- 공백을 아예 없애지는 않는다: "OO마트 1호점"과 "OO마트1호점"은 다른 지점일 수 있어 관리자 판단에 맡긴다.
+-- collation은 PG17 내장 provider `pg_c_utf8`로 고정한다: DB 기본 collation(ICU·libc)이나 OS·ICU 버전과
+-- 무관하게 PostgreSQL에 포함된 유니코드 표로 대소문자·공백을 판정한다(언어별 규칙 없음. 예: 터키어 İ 특례 없음).
+-- 유니코드 표는 PostgreSQL 메이저 업그레이드 때만 바뀐다. 절차는 docs/db/schema.md "마트 이름 중복 판정"
 create function app.store_name_key(name text)
 returns text
 language sql
@@ -18,11 +22,14 @@ parallel safe
 set search_path = ''
 as $$
   select pg_catalog.lower(
-    pg_catalog.regexp_replace(normalize(pg_catalog.btrim(name), nfc), '\s+', ' ', 'g')
+    pg_catalog.btrim(
+      pg_catalog.regexp_replace(
+        normalize(name, nfkc) collate pg_catalog.pg_c_utf8, '\s+', ' ', 'g'),
+      ' ')
   )
 $$;
 comment on function app.store_name_key(text) is
-  '마트 이름 중복 판정 키: btrim → NFC → 연속 공백 1칸 → lower (T06)';
+  '마트 이름 중복 판정 키: NFKC → 연속 공백 1칸 → 앞뒤 공백 제거 → lower, collation pg_c_utf8 (T06)';
 revoke all on function app.store_name_key(text) from public;
 -- 고유 인덱스 식이라 마트를 넣고 이름을 바꾸는 역할(app_api)은 EXECUTE가 있어야 한다.
 grant execute on function app.store_name_key(text) to app_api;
