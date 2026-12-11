@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Region, Store } from "@/lib/admin/catalog";
-import { applyUpdate, collectPages, focusAfterReload, focusAfterRemoval, focusAfterUpdate, itemVisible, mergeById, movedOutOfRange } from "@/lib/admin/list-state";
+import { applyUpdate, collectPages, focusAfterReload, focusAfterRemoval, focusAfterUpdate, itemVisible, mergeById, movedOutOfRange, resolveReload } from "@/lib/admin/list-state";
 
 const region = (id: string, active = true): Region => ({ id, code: id, name: id, active });
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -244,5 +244,76 @@ describe("재적재 ID 중복 제거(리뷰 codex S2-R4)", () => {
     const prev = rows.slice(0, 1000).map((r) => r.id);
     const request = { kind: "row" as const, id: "id-0010", action: "edit" as const };
     expect(focusAfterReload(prev, ids, request)).toBe(request);
+  });
+
+  it("미완료면 기존 펼침 상태·기존 커서 유지, 수정한 행만 갱신(수정 6차, codex 사례)", async () => {
+    const pad = (i: number) => String(i).padStart(4, "0");
+    const rows: Row[] = Array.from({ length: 1010 }, (_, i) => ({ id: `id-${pad(i)}`, name: `Sample ${pad(i)}` }));
+    // 화면: 1,000개 펼침, 기존 커서는 Sample 0999 다음
+    const shownBefore = rows.slice(0, 1000).map((r) => ({ ...r }));
+    const oldCursor = JSON.stringify(["Sample 0999", "id-0999"]);
+    // 첫 행(0010)을 수정 → onUpdated가 그 자리에서 API 응답 값으로 갱신
+    const edited = { id: "id-0010", name: "Sample 0010 수정" };
+    const update = applyUpdate(shownBefore, edited, true);
+    const request = focusAfterUpdate(update, edited.id, "edit");
+    // 재적재: 첫 페이지 직후 0000~0005가 0998·0999 사이로 이동 → 15쪽에서 999개 미완료
+    const api = fakeApi(rows.map((r) => (r.id === edited.id ? { ...edited } : { ...r })));
+    let pages = 0;
+    const fetchPage = async (cursor: string | undefined, limit: number) => {
+      const result = await api.fetchPage(cursor, limit);
+      if (++pages === 1) {
+        for (let k = 0; k < 6; k++) {
+          const row = api.rows.find((r) => r.id === `id-${pad(k)}`);
+          if (row) row.name = `Sample 0998~${k}`;
+        }
+      }
+      return result;
+    };
+    const collected = await collectPages(fetchPage, update.items.length, { pageSize: 100, maxPages: 15 });
+    expect(collected.ok && collected.complete).toBe(false);
+    if (!collected.ok) return;
+    expect(collected.page.items).toHaveLength(999);
+
+    const outcome = resolveReload(
+      { items: update.items, cursor: oldCursor },
+      collected,
+      request,
+      shownBefore.map((r) => r.id),
+      { id: edited.id, visible: true },
+    );
+    expect(outcome.notice).toBe("partial");
+    expect(outcome.items).toHaveLength(1000);
+    expect(new Set(outcome.items.map((r) => r.id)).size).toBe(1000);
+    expect(outcome.items.find((r) => r.id === "id-0999")?.name).toBe("Sample 0999");
+    expect(outcome.items[10]).toEqual(edited);
+    expect(outcome.cursor).toBe(oldCursor);
+    expect(outcome.focus).toEqual({ kind: "row", id: "id-0010", action: "edit" });
+  });
+
+  it("미완료 + 수정한 행이 필터 밖: 그 행만 빠지고 포커스는 기존 폴백(다음 행)", () => {
+    const shown = [sample(0), sample(1), sample(2)];
+    const update = applyUpdate(shown, { ...sample(1), name: "x" }, false);
+    const request = focusAfterUpdate(update, "id-001", "toggle");
+    const outcome = resolveReload({ items: update.items, cursor: "old" }, { page: { items: [sample(0)], nextCursor: "new" }, complete: false }, request, shown.map((r) => r.id), {
+      id: "id-001",
+      visible: false,
+    });
+    expect(outcome.items.map((r) => r.id)).toEqual(["id-000", "id-002"]);
+    expect(outcome.cursor).toBe("old");
+    expect(outcome.focus).toEqual({ kind: "row", id: "id-002", action: "edit" });
+    expect(outcome.notice).toBe("partial");
+  });
+
+  it("완료면 지금 동작 그대로: 받은 목록·커서, 범위 밖이면 moved", () => {
+    const shown = [sample(0), sample(1), sample(2)];
+    const request = { kind: "row" as const, id: "id-000", action: "edit" as const };
+    const outcome = resolveReload({ items: shown, cursor: "old" }, { page: { items: [sample(1), sample(2), sample(3)], nextCursor: "new" }, complete: true }, request, shown.map((r) => r.id), {
+      id: "id-000",
+      visible: true,
+    });
+    expect(outcome.items.map((r) => r.id)).toEqual(["id-001", "id-002", "id-003"]);
+    expect(outcome.cursor).toBe("new");
+    expect(outcome.focus).toEqual({ kind: "row", id: "id-001", action: "edit" });
+    expect(outcome.notice).toBe("moved");
   });
 });

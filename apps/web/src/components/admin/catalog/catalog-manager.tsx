@@ -18,7 +18,7 @@ import {
   type Store,
 } from "@/lib/admin/catalog";
 import { cn } from "@/lib/utils";
-import { applyUpdate, focusAfterReload, focusAfterUpdate, itemVisible, mergeById, movedOutOfRange, type FocusRequest } from "@/lib/admin/list-state";
+import { applyUpdate, focusAfterUpdate, itemVisible, mergeById, resolveReload, type FocusRequest } from "@/lib/admin/list-state";
 
 /** 조사는 이름 뒤가 아니라 고정된 명사 뒤에 붙인다(이름 끝 받침에 따라 바뀌지 않게). */
 const LABELS: Record<Resource, { noun: string; object: string; subject: string }> = {
@@ -48,7 +48,7 @@ type Props<R extends Resource> = {
  * 변경이 성공하면 (1) API가 돌려준 항목으로 바로 바꾸고 현재 필터에 안 맞으면 빼며 (2) 지금 펼친 개수만큼
  * 목록을 다시 받아 서버 필터·표시 순서를 반영한다(리뷰 codex S2-2). 포커스는 남은 대상으로 옮긴다.
  */
-const PARTIAL_RELOAD = "목록이 바뀌는 중이라 일부만 다시 불러왔어요. '더 보기'로 이어서 볼 수 있어요.";
+const PARTIAL_RELOAD = "목록이 바뀌는 중이라 최신 순서로 다시 불러오지 못했어요. 새로고침하면 최신 목록을 볼 수 있어요.";
 
 export function CatalogManager<R extends Resource>({ resource, initialPage, filter, regionId, regions = [] }: Props<R>) {
   const [items, setItems] = useState<ItemOf<R>[]>(initialPage.items);
@@ -79,20 +79,24 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
    * 펼친 개수만큼 다시 받는다. track: 방금 바꾼 행(필터에 남았는지·바꾸기 전 목록 순서·상태 문구).
    * 다시 받은 범위에 그 행이 없으면(정렬로 뒤쪽에 밀려남) 포커스를 인접 행으로, 문구로 알린다.
    */
-  function reload(count: number, track?: { id: string; visible: boolean; prevIds: string[]; message: string }) {
+  function reload(shown: ItemOf<R>[], track?: { id: string; visible: boolean; prevIds: string[]; message: string }) {
+    const count = shown.length;
     startReload(async () => {
       const result = await reloadAction(resource, filter, count, regionId);
       if (!result.ok) return setMoreError(result.message);
-      const nextIds = result.page.items.map((entry) => entry.id);
-      focusRequest.current = focusAfterReload(track?.prevIds ?? items.map((entry) => entry.id), nextIds, focusRequest.current);
-      if (!result.complete) {
-        // 상한에서 멈춤: 받은 행과 마지막 커서를 두고 '더 보기'로 빠진 행부터 이어 받게 알린다(리뷰 codex S2-R4)
-        setStatus((current) => `${track ? track.message : current} ${PARTIAL_RELOAD}`.trim());
-      } else if (track && movedOutOfRange(track.id, track.visible, nextIds)) {
-        setStatus(`${track.message} 수정한 항목이 목록 뒤쪽으로 이동했어요.`);
-      }
-      setItems(result.page.items);
-      setCursor(result.page.nextCursor);
+      // 미완료면 받은 결과를 버리고 지금 화면(바꾼 행만 반영된 펼침 상태)과 기존 커서를 둔다(리뷰 codex S2-R4)
+      const outcome = resolveReload(
+        { items: shown, cursor },
+        result,
+        focusRequest.current,
+        track?.prevIds ?? shown.map((entry) => entry.id),
+        track,
+      );
+      focusRequest.current = outcome.focus;
+      if (outcome.notice === "partial") setStatus((current) => `${current} ${PARTIAL_RELOAD}`.trim());
+      if (outcome.notice === "moved" && track) setStatus(`${track.message} 수정한 항목이 목록 뒤쪽으로 이동했어요.`);
+      setItems(outcome.items);
+      setCursor(outcome.cursor);
     });
   }
   const { noun, object, subject } = LABELS[resource];
@@ -114,9 +118,10 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
   function onCreated(item: ItemOf<R>) {
     closeCreate();
     const visible = itemVisible(resource, item, filter, regionId);
-    if (visible) setItems((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
+    const shown = visible ? [item, ...items.filter((entry) => entry.id !== item.id)] : items;
+    setItems(shown);
     setStatus(`‘${item.name}’ ${object} 등록했어요.${visible ? "" : " 지금 필터에는 보이지 않아요."}`);
-    reload(items.length + (visible ? 1 : 0));
+    reload(shown);
   }
 
   function onUpdated(item: ItemOf<R>, message: string, action: "edit" | "toggle") {
@@ -125,7 +130,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
     setItems(result.items);
     setFocusTick((n) => n + 1);
     setStatus(result.removedIndex === null ? message : `${message} 지금 필터에 맞지 않아 목록에서 빠졌어요.`);
-    reload(result.items.length, {
+    reload(result.items, {
       id: item.id,
       visible: result.removedIndex === null,
       prevIds: items.map((entry) => entry.id),
@@ -195,7 +200,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
 
       {cursor ? (
         <div className="flex flex-col items-center gap-2">
-          <Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore} aria-busy={loadingMore}>
+          <Button type="button" variant="outline" onClick={loadMore} disabled={loadingMore || reloading} aria-busy={loadingMore}>
             {loadingMore ? (
               <>
                 <LoaderCircle aria-hidden className="animate-spin" />

@@ -76,8 +76,8 @@ export type CollectResult<T, E> = { ok: true; page: Page<T>; complete: boolean }
  * 펼쳐 둔 개수(target)만큼 처음부터 다시 받는다. 고유 행 수가 target에 이르거나 마지막 페이지가 나오면 멈추고,
  * 같은 행이 되풀이되는 응답에도 끝나도록 maxPages를 넘지 않는다. 다음 '더 보기' 커서는 마지막으로 받은 페이지의 것.
  *
- * complete=false(리뷰 codex S2-R4 15쪽 상한): 목표 미달·마지막 페이지 아님 상태로 상한에 닿았다. 빠진 행은 반환 커서
- * 바로 다음에 있으므로, 화면은 받은 행과 그 커서를 그대로 두고 '더 보기'로 이어 받게 한다(조용히 끝난 것처럼 다루지 않는다).
+ * complete=false(리뷰 codex S2-R4 15쪽 상한): 목표 미달·마지막 페이지 아님 상태로 상한에 닿았다. 이때 받은 결과는
+ * 펼친 행 일부가 빠져 있을 수 있으므로 화면은 쓰지 않는다(resolveReload).
  */
 export async function collectPages<T extends { id: string }, E>(
   fetchPage: (cursor: string | undefined, limit: number) => Promise<PageFetchResult<T, E>>,
@@ -95,4 +95,28 @@ export async function collectPages<T extends { id: string }, E>(
     if (pageNo >= options.maxPages) return { ok: true, page: { items, nextCursor: next }, complete: false };
     cursor = next;
   }
+}
+
+export type ReloadOutcome<T> = { items: T[]; cursor: string | null; focus: FocusRequest | null; notice: "partial" | "moved" | null };
+
+/**
+ * 재적재 결과를 화면 상태로(리뷰 codex S2-R4, 수정 6차). current는 방금 바꾼 행을 이미 반영한 화면 목록과 기존 커서.
+ * - 완료: 받은 목록·커서로 바꾸고, 포커스 대상이 빠졌으면 인접 행. 바꾼 행이 필터에 남았는데 범위 밖이면 "moved"
+ * - 미완료: 받은 결과를 버리고 current(펼침 상태·기존 next_cursor)와 포커스 요청을 그대로 둔다. 데이터를 잃지 않는다. "partial"
+ */
+export function resolveReload<T extends { id: string }>(
+  current: { items: T[]; cursor: string | null },
+  result: { page: Page<T>; complete: boolean },
+  request: FocusRequest | null,
+  prevIds: string[],
+  track?: { id: string; visible: boolean },
+): ReloadOutcome<T> {
+  if (!result.complete) return { items: current.items, cursor: current.cursor, focus: request, notice: "partial" };
+  const nextIds = result.page.items.map((entry) => entry.id);
+  return {
+    items: result.page.items,
+    cursor: result.page.nextCursor,
+    focus: focusAfterReload(prevIds, nextIds, request),
+    notice: track && movedOutOfRange(track.id, track.visible, nextIds) ? "moved" : null,
+  };
 }
