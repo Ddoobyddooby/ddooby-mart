@@ -524,6 +524,22 @@ def test_category_cursor_sort_order_out_of_range_is_400(api: Api, order: object)
     assert error_of(r)[:2] == (400, "BAD_REQUEST"), r.text
 
 
+@pytest.mark.parametrize(
+    ("url", "payload"),
+    [
+        (f"{PUBLIC}/stores", {"k": "stores", "v": ["a" + chr(0xD800) + "b", SOME_ID]}),
+        (
+            f"{ADMIN}/categories",
+            {"k": "admin-categories", "v": [0, "a" + chr(0xDFFF), SOME_ID]},
+        ),
+    ],
+)
+def test_cursor_with_lone_surrogate_is_400(api: Api, url: str, payload: object) -> None:
+    # json.dumps(ensure_ascii=True)가 짝 없는 서로게이트를 "\ud800" 이스케이프로 보낸다
+    r = api.client.get(url, params={"cursor": raw_cursor(payload)})
+    assert error_of(r)[:2] == (400, "BAD_REQUEST"), r.text
+
+
 @pytest.mark.parametrize("url", [f"{ADMIN}/regions", f"{ADMIN}/categories"])
 def test_admin_list_rejects_cursor_of_other_list(api: Api, url: str) -> None:
     other = encode_cursor("stores", ["x", uuid.uuid4()])

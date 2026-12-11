@@ -9,7 +9,8 @@
 - 서명하지 않는다: 값을 바꿔도 "어디서부터 보여 줄지"만 달라지고, 필터·권한(활성만 등)은 서버가 매번
   다시 적용하므로 볼 수 없는 행이 드러나지 않는다.
   커서로 DB 행을 조회하지 않으므로 id 존재 여부도 드러나지 않는다
-- 상한 초과, 종류(`k`)·개수·타입 불일치, NUL, 범위 밖 정렬 순서는 400 `BAD_REQUEST`
+- 상한 초과, 종류(`k`)·개수·타입 불일치, NUL·짝 없는 서로게이트, 범위 밖 정렬 순서는
+  400 `BAD_REQUEST`
 """
 
 import base64
@@ -42,7 +43,10 @@ def encode_cursor(kind: str, values: Sequence[object]) -> str:
 
 def _check(value: object, expected: KeyType) -> object:
     if expected == "str" and isinstance(value, str):
-        if len(value) <= STR_MAX and "\x00" not in value:
+        # NUL과 짝 없는 서로게이트(U+D800~DFFF)는 DB로 보낼 수 없어 500이 된다(T06 리뷰 RR2-1)
+        if len(value) <= STR_MAX and not any(
+            ch == "\x00" or "\ud800" <= ch <= "\udfff" for ch in value
+        ):
             return value
     elif expected == "sort_order" and isinstance(value, int) and not isinstance(value, bool):
         if 0 <= value <= SORT_ORDER_MAX:
