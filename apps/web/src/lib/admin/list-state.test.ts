@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Region, Store } from "@/lib/admin/catalog";
-import { applyUpdate, focusAfterRemoval, focusAfterUpdate, itemVisible } from "@/lib/admin/list-state";
+import { applyUpdate, focusAfterReload, focusAfterRemoval, focusAfterUpdate, itemVisible, movedOutOfRange } from "@/lib/admin/list-state";
 
 const region = (id: string, active = true): Region => ({ id, code: id, name: id, active });
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -69,5 +69,44 @@ describe("applyUpdate + 포커스", () => {
     expect(focusAfterRemoval(["a", "b"], 0)).toBe("a");
     expect(focusAfterRemoval(["a", "b"], 2)).toBe("b");
     expect(focusAfterRemoval([], 0)).toBeNull();
+  });
+});
+
+describe("다시 받은 뒤 포커스(리뷰 codex S2-R2)", () => {
+  const prev = ["r1", "r2", "r3", "r4"];
+
+  it("정렬 이동으로 표시 범위 밖: 원래 자리의 다음 행 '수정', 문구 알림 대상", () => {
+    // 21개 중 20개 표시, 첫 행 이름을 정렬상 마지막으로 → 다시 받은 20개에 r1 없음
+    const next = ["r2", "r3", "r4", "r21"];
+    expect(focusAfterReload(prev, next, { kind: "row", id: "r1", action: "edit" })).toEqual({ kind: "row", id: "r2", action: "edit" });
+    expect(movedOutOfRange("r1", true, next)).toBe(true);
+  });
+
+  it("마지막 자리 행이 밀려나면 이전 행", () => {
+    expect(focusAfterReload(prev, ["r1", "r2", "r3"], { kind: "row", id: "r4", action: "toggle" })).toEqual({
+      kind: "row",
+      id: "r3",
+      action: "edit",
+    });
+  });
+
+  it("대상이 남아 있으면(순서만 바뀜) 그대로", () => {
+    const request = { kind: "row" as const, id: "r1", action: "edit" as const };
+    expect(focusAfterReload(prev, ["r2", "r1", "r3", "r4"], request)).toBe(request);
+    expect(movedOutOfRange("r1", true, ["r2", "r1"])).toBe(false);
+  });
+
+  it("필터 밖으로 빠진 경우는 '뒤쪽 이동' 문구 대상이 아니다", () => {
+    expect(movedOutOfRange("r1", false, ["r2"])).toBe(false);
+  });
+
+  it("다시 받은 목록이 비면 등록 버튼, 등록 버튼 요청·없음은 그대로", () => {
+    expect(focusAfterReload(prev, [], { kind: "row", id: "r2", action: "edit" })).toEqual({ kind: "create" });
+    expect(focusAfterReload(prev, [], { kind: "create" })).toEqual({ kind: "create" });
+    expect(focusAfterReload(prev, ["r1"], null)).toBeNull();
+  });
+
+  it("바꾸기 전 목록에 없던 대상이면 첫 행으로", () => {
+    expect(focusAfterReload(prev, ["r2", "r3"], { kind: "row", id: "zz", action: "edit" })).toEqual({ kind: "row", id: "r2", action: "edit" });
   });
 });

@@ -18,7 +18,7 @@ import {
   type Store,
 } from "@/lib/admin/catalog";
 import { cn } from "@/lib/utils";
-import { applyUpdate, focusAfterUpdate, itemVisible, type FocusRequest } from "@/lib/admin/list-state";
+import { applyUpdate, focusAfterReload, focusAfterUpdate, itemVisible, movedOutOfRange, type FocusRequest } from "@/lib/admin/list-state";
 
 /** 조사는 이름 뒤가 아니라 고정된 명사 뒤에 붙인다(이름 끝 받침에 따라 바뀌지 않게). */
 const LABELS: Record<Resource, { noun: string; object: string; subject: string }> = {
@@ -73,10 +73,19 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
     if (!reloading) focusRequest.current = null;
   }, [items, focusTick, reloading]);
 
-  function reload(count: number) {
+  /**
+   * 펼친 개수만큼 다시 받는다. track: 방금 바꾼 행(필터에 남았는지·바꾸기 전 목록 순서·상태 문구).
+   * 다시 받은 범위에 그 행이 없으면(정렬로 뒤쪽에 밀려남) 포커스를 인접 행으로, 문구로 알린다.
+   */
+  function reload(count: number, track?: { id: string; visible: boolean; prevIds: string[]; message: string }) {
     startReload(async () => {
       const result = await reloadAction(resource, filter, count, regionId);
       if (!result.ok) return setMoreError(result.message);
+      const nextIds = result.page.items.map((entry) => entry.id);
+      focusRequest.current = focusAfterReload(track?.prevIds ?? items.map((entry) => entry.id), nextIds, focusRequest.current);
+      if (track && movedOutOfRange(track.id, track.visible, nextIds)) {
+        setStatus(`${track.message} 수정한 항목이 목록 뒤쪽으로 이동했어요.`);
+      }
       setItems(result.page.items);
       setCursor(result.page.nextCursor);
     });
@@ -111,7 +120,12 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
     setItems(result.items);
     setFocusTick((n) => n + 1);
     setStatus(result.removedIndex === null ? message : `${message} 지금 필터에 맞지 않아 목록에서 빠졌어요.`);
-    reload(result.items.length);
+    reload(result.items.length, {
+      id: item.id,
+      visible: result.removedIndex === null,
+      prevIds: items.map((entry) => entry.id),
+      message,
+    });
   }
 
   function loadMore() {

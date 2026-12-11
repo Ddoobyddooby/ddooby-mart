@@ -36,3 +36,21 @@ export function focusAfterUpdate(result: UpdateResult<{ id: string }>, updatedId
   const next = focusAfterRemoval(result.items.map((entry) => entry.id), result.removedIndex);
   return next ? { kind: "row", id: next, action: "edit" } : { kind: "create" };
 }
+
+/**
+ * 목록을 다시 받은 뒤 포커스 대상 확인(리뷰 codex S2-R2). 이름·정렬 변경으로 대상 행이 표시 범위(펼친 개수) 밖으로
+ * 밀려나도 포커스가 본문으로 떨어지지 않게: 대상이 남았으면 그대로, 없으면 원래 자리의 다음 행 → 이전 행의 '수정' →
+ * 등록 버튼.
+ */
+export function focusAfterReload(prevIds: string[], nextIds: string[], request: FocusRequest | null): FocusRequest | null {
+  if (!request || request.kind === "create") return request;
+  if (nextIds.includes(request.id)) return request;
+  const index = Math.max(prevIds.indexOf(request.id), 0);
+  const fallback = nextIds[index] ?? nextIds[index - 1] ?? nextIds[nextIds.length - 1];
+  return fallback ? { kind: "row", id: fallback, action: "edit" } : { kind: "create" };
+}
+
+/** 변경한 항목이 필터에는 맞지만 다시 받은 표시 범위에 없으면 정렬로 뒤쪽에 밀려난 것. */
+export function movedOutOfRange(updatedId: string, stillVisible: boolean, nextIds: string[]): boolean {
+  return stillVisible && !nextIds.includes(updatedId);
+}

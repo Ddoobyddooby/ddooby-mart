@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  CURSOR_MAX,
   MESSAGES,
   activeQuery,
   formatBaseQuantity,
@@ -44,12 +45,13 @@ describe("필터·커서", () => {
     expect(activeQuery("all")).toBeUndefined();
   });
 
-  it("커서는 불투명 값: 계약 상한(1~512자)만 보고 내용·형식은 보지 않는다", () => {
+  it("커서는 불투명 값: 계약 상한(1~1024자)만 보고 내용·형식은 보지 않는다", () => {
+    expect(CURSOR_MAX).toBe(1024);
     expect(isValidCursor("eyJpZCI6MX0")).toBe(true);
-    expect(isValidCursor("a".repeat(512))).toBe(true);
+    expect(isValidCursor("a".repeat(1024))).toBe(true);
     expect(isValidCursor("v2.0a1b2c3d-~_=+/")).toBe(true);
     expect(isValidCursor("")).toBe(false);
-    expect(isValidCursor("a".repeat(513))).toBe(false);
+    expect(isValidCursor("a".repeat(1025))).toBe(false);
     expect(isValidCursor(123)).toBe(false);
   });
 });
@@ -76,6 +78,8 @@ describe("응답 파싱", () => {
     expect(parsePage("regions", { items: [item], next_cursor: "abc" })?.nextCursor).toBe("abc");
     expect(parsePage("regions", { items: [item, { id: "x" }], next_cursor: null })).toBeNull();
     expect(parsePage("regions", { items: [], next_cursor: "" })).toBeNull();
+    expect(parsePage("regions", { items: [item], next_cursor: "c".repeat(1024) })?.nextCursor).toHaveLength(1024);
+    expect(parsePage("regions", { items: [item], next_cursor: "c".repeat(1025) })).toBeNull();
     expect(parsePage("regions", { items: "no" })).toBeNull();
   });
 });

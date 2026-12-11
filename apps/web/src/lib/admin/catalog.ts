@@ -48,9 +48,9 @@ export const NAME_MAX = 100;
 export const ADDRESS_MAX = 300;
 /**
  * 커서는 서버가 만든 불투명 값이라 웹은 내용·형식을 보지 않고 그대로 돌려준다.
- * 상한은 계약(docs/api/contract.md 4절)의 512자만 따른다. 계약 상한이 바뀌면 이 값만 맞춘다.
+ * 상한은 계약(docs/api/contract.md 4절)의 1024자만 따른다(2026-12-11 512 → 1024, 커서에 정렬 키 포함). 계약 상한이 바뀌면 이 값만 맞춘다.
  */
-export const CURSOR_MAX = 512;
+export const CURSOR_MAX = 1024;
 export const PAGE_LIMIT = 20;
 
 export function isUuid(value: unknown): value is string {
