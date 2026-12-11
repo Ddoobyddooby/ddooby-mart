@@ -33,6 +33,9 @@
   - 선행: T03; 담당 경로 후보: `supabase/migrations, apps/api/app/db`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략 및 독립 리뷰: 무결성.
+  - 결정(2026-12-11 사용자): T04 동안 공유 로컬 DB 유지(DB 작업 탭은 claude-2 하나), T06~T08 전에 worktree별 테스트 DB 분리 재검토. 금액 상한 99,999,999원, 정상가 ≥ 판매가, 철회 후 정정 불가 → SPEC 6절.
+  - 사전 테스트 전략(2026-12-11): codex-main이 OpenAI 보안 필터로 응답 차단 → claude-review 대행 → [T04-test-plan](../.claude-out/T04-test-plan.md). 반영: 전용 스키마 `app`, 최소 권한 실행 역할, NaN 거부, 이력 복합 FK, GTIN-14 정규화.
+  - 확인 메모(2026-12-11, claude-2, 브랜치 `feat/T04-db-schema`): migration 1개(표 12개, `app_api` 역할, RLS·권한 회수, 불변 이력 트리거) → [스키마 문서](db/schema.md). `db:reset` 연속 2회 종료 0, 스키마 덤프 동일, `db diff` 변경 없음, reset 뒤 역할 유지. DB 포함 `api:check` 555 통과(claude-main 재실행 동일, 실행 뒤 app 행 0·테스트 역할 0·anon/authenticated/service_role 권한 0). 미확인: 운영 cloud 기본 권한, CLI의 migration 트랜잭션 실행 여부, 풀러 로그인 역할 형식, Windows. QA 대기: 듀얼 리뷰(codex-main + claude-review, WORKFLOW 8.8).
 
 - [ ] **T05** claude-1/2 — 관리자 JWT·권한, 비관리자 거부 및 DB 역할 검증
   - 선행: T02,T03,T04; 담당 경로 후보: `web/admin/login, api/core/security`
