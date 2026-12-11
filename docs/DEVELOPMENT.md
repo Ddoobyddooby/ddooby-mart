@@ -50,7 +50,7 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T04 이후 DB 변수 없이 159 통과 · 467 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T05 이후 DB 변수 없이 225 통과 · 479 건너뜀 |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버 `:8000`. 탭별 포트는 `pnpm api:dev --port 8002` | `/health/live` 200 확인 |
 
@@ -102,6 +102,45 @@ pnpm api:check
 - 데이터는 테스트마다 트랜잭션 롤백. 동시성 테스트(X1~X4)만 커밋하고 끝에 자기 행을 지운다. 시드에 기대지 않는다
 - 테스트는 `db:reset`을 부르지 않는다. 테스트 중에는 `auth.users`에 임시 사용자 1명을 만들었다 지운다
 
+### 관리자 인증 (T05, 2026-12-11 macOS arm64 확인)
+
+규칙은 [API 계약 5절](api/contract.md). 로컬 Supabase 설정(`supabase/config.jsonc`): 공개 가입 끔(`auth.enable_signup = false`), 비밀번호 최소 12자.
+
+**Auth 설정을 바꿨을 때 — 로컬 Supabase 재시작** (공유 DB라 다른 탭도 끊긴다. 직전·직후 claude-main에 알린다)
+
+```bash
+pnpm db:stop     # 기본으로 데이터 볼륨을 보존한다(--no-backup 쓰지 않는다)
+pnpm db:start
+```
+확인: `curl -s http://127.0.0.1:54321/auth/v1/settings -H "apikey: <PUBLISHABLE_KEY>"`의 `disable_signup`이 `true`. 2026-12-11 재시작 뒤 migration·`app_api` 역할·데이터 유지 확인.
+
+**첫 관리자 만들기** (서버 전용. 공개 가입이 꺼져 있어 이 방법뿐이다)
+
+`apps/api/.env`에 `SUPABASE_URL`, `SUPABASE_SECRET_KEY`(로컬은 `pnpm db:status`의 `SECRET_KEY`), `ADMIN_SETUP_DATABASE_URL`(소유자 연결, 로컬 `postgresql://postgres:postgres@127.0.0.1:54322/postgres`)을 둔다.
+
+```bash
+pnpm admin:create --email admin@example.com --display-name "운영자"
+# 비밀번호를 두 번 입력(화면에 표시 안 함, 12자 이상)
+```
+- Admin API로 이메일 확인된 Auth 사용자를 만들고 `app.admin_users`에 넣는다. 표 추가가 실패하면 만든 Auth 사용자를 지운다
+- 비밀번호는 인자로 받지 않는다. 자동화에서는 `--password-stdin`(표준 입력 첫 줄)
+- `ADMIN_SETUP_DATABASE_URL`은 이 스크립트만 쓴다. **운영 API 서버 환경변수에는 넣지 않는다**(API 실행 역할은 `admin_users` 쓰기 권한이 없다)
+- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크)
+
+**인증 테스트**
+
+| 테스트 | 필요 변수 | 내용 |
+|---|---|---|
+| `tests/test_security.py`, `tests/test_admin_me.py` | 없음 | 로컬 생성 키로 JWT·JWKS 캐시·`/admin/me` 401/403/503 |
+| `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인 → 200, 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
+
+```bash
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
+TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
+```
+→ 704 통과(2026-12-11, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개. 변수 없이 `pnpm api:check`는 225 통과 · 479 건너뜀.
+
 ### 아직 없는 명령 (담당 태스크에서 추가)
 
 | 명령 | 태스크 |
@@ -137,4 +176,6 @@ pnpm api:check
 - Windows에서의 설치·실행 (Docker Desktop, corepack, uv)
 - 앱이 생긴 뒤의 lint/typecheck/test/build 실제 검사: apps/web은 T02에서 확인, apps/api는 T03
 - 원격(Preview/Production) Supabase · Vercel · Render 연결
+- 운영 Supabase의 JWT 서명 키(비대칭 키 전환 여부), `SUPABASE_JWT_ISSUER` 값, 공개 가입 끔·비밀번호 정책 적용(T05는 로컬 `config.jsonc`만 바꿨다)
+- 관리자 조회는 요청마다 DB 연결을 새로 연다(연결 풀 없음). 부하에서의 비용 미측정
 - 운영(cloud) Supabase의 기본 권한·`postgres` 속성이 로컬과 같은지, 운영 API 로그인 역할 생성·비밀번호 보관 절차(T04 미확인, [schema 8절](db/schema.md))

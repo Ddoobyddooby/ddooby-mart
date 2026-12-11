@@ -23,11 +23,17 @@ class Settings(BaseSettings):
     # DB — T03에서는 /health/ready의 읽기 전용 연결 확인에만 쓴다.
     database_url: SecretStr | None = None
 
-    # 아래는 이름만 고정해 둔다. T03에서는 읽지 않으며 외부 호출도 하지 않는다.
+    # 관리자 생성 스크립트(app.cli.create_admin) 전용 소유자 연결. API 요청 처리에는 쓰지 않는다.
+    # 운영 API 서버 환경에는 넣지 않는다(docs/DEVELOPMENT.md 3절).
+    admin_setup_database_url: SecretStr | None = None
+
+    # 관리자 인증(T05): JWKS 위치·iss·aud 검증. 비밀 키는 관리자 생성 스크립트만 쓴다.
     supabase_url: str | None = None
     supabase_secret_key: SecretStr | None = None
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str | None = None
+
+    # 아래는 이름만 고정해 둔다. 아직 읽지 않으며 외부 호출도 하지 않는다.
     openai_api_key: SecretStr | None = None
     ai_extraction_model: str | None = None
     ai_fallback_model: str | None = None

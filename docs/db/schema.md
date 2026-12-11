@@ -139,7 +139,7 @@ erDiagram
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
 | `price_sources` | 없음 | SELECT, INSERT (UPDATE 없음. 마트·유형은 소유자에게도 불변) |
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
-| `admin_users` | 없음 | SELECT (쓰기 경로는 T05에서 정한다) |
+| `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
 | `auth`·`storage` 스키마 | (Supabase 기본) | 없음 |
@@ -161,7 +161,7 @@ erDiagram
 | "13일까지" → `14일 00:00+09:00` 변환 | T08 |
 | 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08 |
 | 출처를 찾지 못한 23503(`*_source_id_fkey`)은 "출처 없음 또는 아직 커밋 안 됨"이다. 출처 등록과 가격 등록을 같은 트랜잭션에서 하면 생기지 않는다 | T08 |
-| 전역 함수 기본 권한 때문에 `postgres`가 만드는 함수(`public` 포함)에 PUBLIC EXECUTE가 없다. Supabase 내부 역할(`supabase_auth_admin`·`authenticator`·`supabase_storage_admin`)이 함수를 부르게 하려면(예: Auth hook) EXECUTE를 명시한다. anon·authenticated·service_role은 `public` 스키마 단위 기본 권한으로 영향 없음(재리뷰 1 R1) | T05 |
+| 전역 함수 기본 권한 때문에 `postgres`가 만드는 함수(`public` 포함)에 PUBLIC EXECUTE가 없다. Supabase 내부 역할(`supabase_auth_admin`·`authenticator`·`supabase_storage_admin`)이 함수를 부르게 하려면(예: Auth hook) EXECUTE를 명시한다. anon·authenticated·service_role은 `public` 스키마 단위 기본 권한으로 영향 없음(재리뷰 1 R1) | T05: **해당 없음**(2026-12-11). T05는 Auth hook·DB 함수를 만들지 않는다. 관리자 판정은 API가 `admin_users`를 조회한다. 이후 hook을 쓰면 그 태스크에서 EXECUTE를 명시한다 |
 | 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08 |
 | 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08 |
 | 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07 |

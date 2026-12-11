@@ -81,8 +81,8 @@
 | 200 | — | 조회 성공, 수정(PATCH) 성공, 동작 요청(`POST .../publish` 등) 성공 |
 | 201 | — | 새 리소스 생성(POST). 응답 본문에 생성된 리소스를 담는다 |
 | 400 | `BAD_REQUEST` | 형식은 맞지만 해석할 수 없는 요청(예: 깨진 `cursor`) |
-| 401 | `UNAUTHORIZED` | 토큰 없음·만료·서명 불일치 (T05) |
-| 403 | `FORBIDDEN` | 인증은 됐지만 관리자 권한 없음 (T05) |
+| 401 | `UNAUTHORIZED` | 토큰 없음·만료·서명 불일치 (5절) |
+| 403 | `FORBIDDEN` | 인증은 됐지만 관리자 권한 없음 (5절) |
 | 404 | `NOT_FOUND` | 없는 경로·리소스. 비공개·미승인 데이터도 공개 API에서는 404로 숨긴다 |
 | 405 | `METHOD_NOT_ALLOWED` | 경로는 있지만 메서드가 다름. `Allow` 헤더 포함 |
 | 409 | `CONFLICT` 또는 도메인 코드 | 현재 상태와 충돌(중복 바코드, 이미 철회·공개된 항목) |
@@ -118,9 +118,38 @@
 - 정렬 기준과 커서 인코딩(정렬 키 + id)은 엔드포인트별 구현(T06~)에서 정한다.
 - 구현: `app/core/pagination.py`의 `page_params`, `CursorPage[T]`. 아직 쓰는 엔드포인트는 없다(테스트 전용 경로로만 검증).
 
-## 5. 인증 전달 (자리만)
+## 5. 관리자 인증 (T05, 2026-12-11)
 
-관리자 API(`/api/v1/admin/*`)는 `Authorization: Bearer <Supabase JWT>`. 검증 규칙은 PLAN 3.3절, 구현은 T05.
+- 로그인: Supabase Auth 이메일+비밀번호(사용자 결정). 공개 가입은 꺼져 있다(`auth.enable_signup = false`). 관리자 계정은 서버 전용 스크립트 `pnpm admin:create`로만 만든다(docs/DEVELOPMENT.md 3절). 2단계 인증(TOTP)은 공개 전 별도 작업
+- 전달: 웹 서버(Next.js 같은 출처 프록시)가 브라우저 세션의 access token을 `Authorization: Bearer <token>`으로 FastAPI에 넘긴다. 브라우저가 FastAPI를 직접 부르지 않는다
+- 관리자 경로(`/api/v1/admin/*`)의 모든 응답(오류 포함)은 `Cache-Control: no-store`
+
+**토큰 검증** (`app/core/security.py`)
+
+| 항목 | 규칙 |
+|---|---|
+| 서명 키 | `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. 10분 캐시. 모르는 `kid`는 키 회전으로 보고 다시 받는다(30초에 한 번까지). 갱신 실패 시 갖고 있던 키를 계속 쓴다 |
+| 알고리즘 | `ES256`·`RS256`만. `none`·`HS*`는 헤더만 보고 거부. 헤더 `alg`가 JWKS 키의 `alg`와 달라도 거부 |
+| claim | 필수 `exp`·`iat`·`sub`(UUID)·`iss`(= `SUPABASE_JWT_ISSUER`)·`aud`(= `SUPABASE_JWT_AUDIENCE`). `nbf`가 있으면 검사. 시계 오차 30초 허용 |
+| 관리자 | `sub` = `app.admin_users.user_id`이고 `active = true`. API 실행 역할(app_api)로 읽기만 한다 |
+
+**상태·코드** — 실패 이유는 응답에 쓰지 않는다. 메시지는 3절 기본 문구, `details`는 빈 배열
+
+| 상황 | status | `code` | 비고 |
+|---|---|---|---|
+| 헤더 없음, Bearer 아님, 형식 오류, 서명·알고리즘·`iss`·`aud`·만료·`nbf` 실패, 모르는 `kid` | 401 | `UNAUTHORIZED` | `WWW-Authenticate: Bearer`. DB를 조회하지 않는다 |
+| 유효한 토큰이지만 `admin_users`에 없음 또는 `active = false` | 403 | `FORBIDDEN` | |
+| JWKS를 한 번도 받지 못함, 인증 설정(`SUPABASE_URL`·`_JWT_ISSUER`·`_JWT_AUDIENCE`) 없음 | 503 | `SERVICE_UNAVAILABLE` | 토큰 잘못이 아니므로 401로 바꾸지 않는다 |
+| 관리자 조회 DB 실패, `DATABASE_URL` 없음 | 503 | `DATABASE_UNAVAILABLE` | |
+
+**`GET /api/v1/admin/me`** — 현재 관리자
+
+```json
+{ "user_id": "6f1c…", "display_name": "운영자" }
+```
+
+- `display_name`은 `string | null`(DB가 NULL이면 null, 2026-12-11 claude-main 결정). 웹은 null이면 "관리자"로 표시
+- 로그: 거부 분류(`auth_rejected reason=…`, `admin_forbidden`)와 요청 ID만. 토큰·claim 값·사용자 ID는 남기지 않는다
 
 ## 6. 상태 확인
 

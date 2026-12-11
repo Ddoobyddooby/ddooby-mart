@@ -26,7 +26,8 @@
     "api:format": "uv --directory apps/api run --locked ruff format .",
     "api:typecheck": "uv --directory apps/api run --locked pyright",
     "api:test": "uv --directory apps/api run --locked pytest",
-    "api:check": "pnpm api:lint && pnpm api:typecheck && pnpm api:test"
+    "api:check": "pnpm api:lint && pnpm api:typecheck && pnpm api:test",
+    "admin:create": "uv --directory apps/api run --locked python -m app.cli.create_admin"
   },
   "devDependencies": {
     "supabase": "3.6.0"
