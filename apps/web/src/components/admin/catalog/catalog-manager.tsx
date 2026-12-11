@@ -18,7 +18,7 @@ import {
   type Store,
 } from "@/lib/admin/catalog";
 import { cn } from "@/lib/utils";
-import { applyUpdate, focusAfterReload, focusAfterUpdate, itemVisible, movedOutOfRange, type FocusRequest } from "@/lib/admin/list-state";
+import { applyUpdate, focusAfterReload, focusAfterUpdate, itemVisible, mergeById, movedOutOfRange, type FocusRequest } from "@/lib/admin/list-state";
 
 /** 조사는 이름 뒤가 아니라 고정된 명사 뒤에 붙인다(이름 끝 받침에 따라 바뀌지 않게). */
 const LABELS: Record<Resource, { noun: string; object: string; subject: string }> = {
@@ -134,10 +134,8 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
     startLoadMore(async () => {
       const result = await loadMoreAction(resource, filter, cursor, regionId);
       if (!result.ok) return setMoreError(result.message);
-      setItems((current) => {
-        const seen = new Set(current.map((entry) => entry.id));
-        return [...current, ...result.page.items.filter((entry) => !seen.has(entry.id))];
-      });
+      // 재적재와 같은 규칙: 같은 ID는 새로 받은 값·위치로 한 행만(리뷰 codex S2-R4)
+      setItems((current) => mergeById(current, result.page.items));
       setCursor(result.page.nextCursor);
     });
   }

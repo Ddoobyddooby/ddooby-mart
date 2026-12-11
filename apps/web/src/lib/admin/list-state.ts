@@ -4,7 +4,7 @@
  * - 빠진 행이 있으면 포커스는 그 자리의 다음 행 → 이전 행 → (없으면) 등록 버튼
  * 서버 표시 순서는 이 뒤에 목록을 다시 받아 맞춘다(reloadAction).
  */
-import type { ActiveFilter, ItemOf, Resource, Store } from "@/lib/admin/catalog";
+import type { ActiveFilter, ItemOf, Page, Resource, Store } from "@/lib/admin/catalog";
 
 export function itemVisible<R extends Resource>(resource: R, item: ItemOf<R>, filter: ActiveFilter, regionId?: string): boolean {
   if (filter === "active" && !item.active) return false;
@@ -53,4 +53,40 @@ export function focusAfterReload(prevIds: string[], nextIds: string[], request: 
 /** 변경한 항목이 필터에는 맞지만 다시 받은 표시 범위에 없으면 정렬로 뒤쪽에 밀려난 것. */
 export function movedOutOfRange(updatedId: string, stillVisible: boolean, nextIds: string[]): boolean {
   return stillVisible && !nextIds.includes(updatedId);
+}
+
+/**
+ * 받은 페이지를 ID로 합친다(리뷰 codex S2-R4). 같은 ID가 다시 오면 앞서 받은 행을 지우고 새로 받은 값을 새 위치에 둔다.
+ * 근거: 커서는 발급 당시 경계를 유지하므로, 두 페이지 사이에 이름이 정렬상 뒤로 바뀐 행은 다음 페이지에 다시 나온다.
+ * 나중에 받은 쪽이 최신 값이고 위치도 지금 정렬 순서에 맞으므로 그것만 남긴다(ID당 한 행).
+ */
+export function mergeById<T extends { id: string }>(items: T[], incoming: T[]): T[] {
+  const ids = new Set(incoming.map((item) => item.id));
+  const kept = items.filter((item) => !ids.has(item.id));
+  const seen = new Set<string>();
+  const added = incoming.filter((item) => !seen.has(item.id) && Boolean(seen.add(item.id)));
+  return [...kept, ...added];
+}
+
+export type PageFetchResult<T, E> = { ok: true; page: Page<T> } | { ok: false; error: E };
+
+/**
+ * 펼쳐 둔 개수(target)만큼 처음부터 다시 받는다. 고유 행 수가 target에 이르거나 마지막 페이지가 나오면 멈추고,
+ * 같은 행이 되풀이되는 응답에도 끝나도록 maxPages를 넘지 않는다. 다음 '더 보기' 커서는 마지막으로 받은 페이지의 것.
+ */
+export async function collectPages<T extends { id: string }, E>(
+  fetchPage: (cursor: string | undefined, limit: number) => Promise<PageFetchResult<T, E>>,
+  target: number,
+  options: { pageSize: number; maxPages: number },
+): Promise<PageFetchResult<T, E>> {
+  let items: T[] = [];
+  let cursor: string | undefined;
+  for (let pageNo = 1; ; pageNo++) {
+    const result = await fetchPage(cursor, Math.max(1, Math.min(target - items.length, options.pageSize)));
+    if (!result.ok) return result;
+    items = mergeById(items, result.page.items);
+    const next = result.page.nextCursor;
+    if (!next || items.length >= target || pageNo >= options.maxPages) return { ok: true, page: { items, nextCursor: next } };
+    cursor = next;
+  }
 }

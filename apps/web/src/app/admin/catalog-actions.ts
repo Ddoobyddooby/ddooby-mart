@@ -20,6 +20,7 @@ import {
   type Resource,
 } from "@/lib/admin/catalog";
 import { adminApi, listResource } from "@/lib/admin/catalog-server";
+import { collectPages } from "@/lib/admin/list-state";
 import { adminLoginHref } from "@/lib/admin/redirect";
 
 /**
@@ -139,17 +140,18 @@ export async function reloadAction<R extends Resource>(
   if (regionId !== undefined && !isUuid(regionId)) return invalid;
 
   const target = Math.min(Math.max(count, PAGE_LIMIT), RELOAD_MAX_ITEMS);
-  const items: ItemOf<R>[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const limit = Math.min(target - items.length, 100);
-    const result = await listResource(resource, { filter, cursor, regionId, limit });
-    if (!result.ok) {
-      if (result.status === 401) redirect(adminLoginHref(`/admin/${resource}`));
-      return { ok: false, message: "목록을 새로 고치지 못했어요. 화면을 새로 고쳐 주세요." };
-    }
-    items.push(...result.page.items);
-    if (!result.page.nextCursor || items.length >= target) return { ok: true, page: { items, nextCursor: result.page.nextCursor } };
-    cursor = result.page.nextCursor;
+  // ID로 합치고 고유 행 수로 target을 센다(리뷰 codex S2-R4). 상한: target 페이지 수 + 여유 5쪽
+  const result = await collectPages(
+    async (cursor, limit) => {
+      const page = await listResource(resource, { filter, cursor, regionId, limit });
+      return page.ok ? page : { ok: false as const, error: page.status };
+    },
+    target,
+    { pageSize: 100, maxPages: Math.ceil(RELOAD_MAX_ITEMS / 100) + 5 },
+  );
+  if (!result.ok) {
+    if (result.error === 401) redirect(adminLoginHref(`/admin/${resource}`));
+    return { ok: false, message: "목록을 새로 고치지 못했어요. 화면을 새로 고쳐 주세요." };
   }
+  return { ok: true, page: result.page };
 }

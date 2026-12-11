@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Region, Store } from "@/lib/admin/catalog";
-import { applyUpdate, focusAfterReload, focusAfterRemoval, focusAfterUpdate, itemVisible, movedOutOfRange } from "@/lib/admin/list-state";
+import { applyUpdate, collectPages, focusAfterReload, focusAfterRemoval, focusAfterUpdate, itemVisible, mergeById, movedOutOfRange } from "@/lib/admin/list-state";
 
 const region = (id: string, active = true): Region => ({ id, code: id, name: id, active });
 const A = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -108,5 +108,93 @@ describe("다시 받은 뒤 포커스(리뷰 codex S2-R2)", () => {
 
   it("바꾸기 전 목록에 없던 대상이면 첫 행으로", () => {
     expect(focusAfterReload(prev, ["r2", "r3"], { kind: "row", id: "zz", action: "edit" })).toEqual({ kind: "row", id: "r2", action: "edit" });
+  });
+});
+
+describe("재적재 ID 중복 제거(리뷰 codex S2-R4)", () => {
+  type Row = { id: string; name: string };
+  const sample = (i: number): Row => ({ id: `id-${String(i).padStart(3, "0")}`, name: `Sample ${String(i).padStart(3, "0")}` });
+
+  /** 계약대로: (name, id) 순 정렬, 커서는 발급 당시 경계(마지막 행의 name·id)를 담는다. */
+  function fakeApi(rows: Row[]) {
+    const calls: { cursor: string | undefined; limit: number }[] = [];
+    const sorted = () => [...rows].sort((a, b) => (a.name === b.name ? a.id.localeCompare(b.id) : a.name < b.name ? -1 : 1));
+    const fetchPage = async (cursor: string | undefined, limit: number) => {
+      calls.push({ cursor, limit });
+      const after = cursor ? (JSON.parse(cursor) as [string, string]) : null;
+      const rest = sorted().filter((r) => !after || r.name > after[0] || (r.name === after[0] && r.id > after[1]));
+      const items = rest.slice(0, limit).map((r) => ({ ...r }));
+      const last = items[items.length - 1];
+      return { ok: true as const, page: { items, nextCursor: rest.length > limit && last ? JSON.stringify([last.name, last.id]) : null } };
+    };
+    return { rows, calls, fetchPage };
+  }
+
+  it("두 페이지 사이에 경계 행 이름이 뒤로 바뀌어도 ID당 한 행, 미수정 행 유지, 다음 커서는 마지막 페이지 것", async () => {
+    const api = fakeApi(Array.from({ length: 125 }, (_, i) => sample(i)));
+    let first = true;
+    const fetchPage = async (cursor: string | undefined, limit: number) => {
+      const result = await api.fetchPage(cursor, limit);
+      if (first) {
+        first = false;
+        // 첫 100개를 받은 직후 다른 관리자가 경계 행 Sample 099를 뒤로 옮긴다
+        const row = api.rows.find((r) => r.id === "id-099");
+        if (row) row.name = "Sample 099b moved";
+      }
+      return result;
+    };
+    const result = await collectPages(fetchPage, 120, { pageSize: 100, maxPages: 15 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const ids = result.page.items.map((r) => r.id);
+    expect(ids).toHaveLength(120);
+    expect(new Set(ids).size).toBe(120);
+    // 이전에 보이던 미수정 행(Sample 000~119, 099 제외)이 모두 남고, 119가 밀려나지 않는다
+    for (let i = 0; i < 120; i++) expect(ids).toContain(sample(i).id);
+    // 바뀐 행은 최신 값·새 위치(098 바로 뒤가 아니라 서버 순서대로 100 앞)
+    const moved = result.page.items.find((r) => r.id === "id-099");
+    expect(moved?.name).toBe("Sample 099b moved");
+    expect(ids.indexOf("id-099")).toBe(99);
+    // 요청: 100 → 20(중복 1 포함) → 1
+    expect(api.calls.map((c) => c.limit)).toEqual([100, 20, 1]);
+    // 다음 '더 보기' 커서는 마지막 페이지의 것 → 이어 받으면 120~124
+    expect(result.page.nextCursor).toBe(JSON.stringify(["Sample 119", "id-119"]));
+    const more = await api.fetchPage(result.page.nextCursor ?? undefined, 20);
+    expect(more.ok && more.page.items.map((r) => r.id)).toEqual(["id-120", "id-121", "id-122", "id-123", "id-124"]);
+    // 포커스: 수정 대상(첫 행)이 남아 있으면 그대로, 고유 ID로만 판단
+    const request = { kind: "row" as const, id: "id-000", action: "edit" as const };
+    expect(focusAfterReload(ids, ids, request)).toBe(request);
+  });
+
+  it("마지막 페이지에 이르면 target보다 적어도 멈추고 커서 null", async () => {
+    const api = fakeApi(Array.from({ length: 30 }, (_, i) => sample(i)));
+    const result = await collectPages(api.fetchPage, 120, { pageSize: 100, maxPages: 15 });
+    expect(result.ok && result.page.items).toHaveLength(30);
+    expect(result.ok && result.page.nextCursor).toBeNull();
+  });
+
+  it("같은 행만 되풀이하는 응답에도 maxPages에서 멈춘다", async () => {
+    let n = 0;
+    const result = await collectPages(
+      async () => ({ ok: true as const, page: { items: [sample(1)], nextCursor: `c${++n}` } }),
+      20,
+      { pageSize: 100, maxPages: 15 },
+    );
+    expect(n).toBe(15);
+    expect(result.ok && result.page.items).toEqual([sample(1)]);
+    expect(result.ok && result.page.nextCursor).toBe("c15");
+  });
+
+  it("오류는 그대로 돌려준다", async () => {
+    const result = await collectPages(async () => ({ ok: false as const, error: 401 }), 20, { pageSize: 100, maxPages: 15 });
+    expect(result).toEqual({ ok: false, error: 401 });
+  });
+
+  it("mergeById: 같은 ID는 새 값·새 위치로 한 행, 한 페이지 안 중복도 한 행", () => {
+    const a = { id: "a", name: "A" };
+    const b = { id: "b", name: "B" };
+    const c = { id: "c", name: "C" };
+    expect(mergeById([a, b], [{ id: "a", name: "A2" }, c])).toEqual([b, { id: "a", name: "A2" }, c]);
+    expect(mergeById([a], [b, b])).toEqual([a, b]);
   });
 });
