@@ -24,6 +24,7 @@ import {
   TEXT_MAX,
   formatAttributes,
   formatSpec,
+  groupOptionLabel,
   unitCompatible,
   unitsFor,
   validateProductCreate,
@@ -171,8 +172,9 @@ export function ProductCreateForm({ groups, categories, groupsTruncated }: { gro
       </p>
     ) : null;
 
+  // 카테고리 id로 묶는다(이름이 같은 카테고리가 있어도 섞이지 않게, codex S2-1). 표시명은 페이지에서 "이름 (code)"로 구분됨
   const byCategory = new Map<string, ProductGroup[]>();
-  for (const entry of groups) byCategory.set(entry.categoryName, [...(byCategory.get(entry.categoryName) ?? []), entry]);
+  for (const entry of groups) byCategory.set(entry.categoryId, [...(byCategory.get(entry.categoryId) ?? []), entry]);
 
   if (step === "confirm" && checked) {
     return (
@@ -226,11 +228,11 @@ export function ProductCreateForm({ groups, categories, groupsTruncated }: { gro
           <option value="" disabled>
             상품군을 고르세요
           </option>
-          {[...byCategory.entries()].map(([categoryName, entries]) => (
-            <optgroup key={categoryName} label={categoryName}>
+          {[...byCategory.entries()].map(([categoryId, entries]) => (
+            <optgroup key={categoryId} label={entries[0]?.categoryName}>
               {entries.map((entry) => (
                 <option key={entry.id} value={entry.id}>
-                  {entry.name}
+                  {groupOptionLabel(entry, groups)}
                 </option>
               ))}
             </optgroup>

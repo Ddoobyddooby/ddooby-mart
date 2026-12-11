@@ -7,6 +7,7 @@ import { ListUnavailable } from "@/components/admin/catalog/catalog-screen";
 import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin-page";
 import { ProductCreateForm } from "@/components/admin/products/product-create-form";
 import { listAll } from "@/lib/admin/catalog-server";
+import { withCategoryLabels } from "@/lib/admin/catalog";
 
 export const metadata: Metadata = { title: "상품 등록" };
 
@@ -21,10 +22,12 @@ export default async function NewProductPage() {
   const failure = fetchFailureScreen(failed, path);
   if (failure) return failure;
 
-  const categories = categoriesResult.ok ? categoriesResult.items : [];
+  // 이름이 같은 카테고리는 "이름 (code)"로 구분해 보여 준다(codex S2-1)
+  const labeled = withCategoryLabels(categoriesResult.ok ? categoriesResult.items : [], groupsResult.ok ? groupsResult.items : []);
+  const categories = labeled.categories;
   const activeCategoryIds = new Set(categories.filter((category) => category.active).map((category) => category.id));
   // 비활성 카테고리의 상품군에는 등록할 수 없다(계약 A: 부모가 실효 활성이어야 함)
-  const groups = groupsResult.ok ? groupsResult.items.filter((group) => activeCategoryIds.has(group.categoryId)) : [];
+  const groups = groupsResult.ok ? labeled.groups.filter((group) => activeCategoryIds.has(group.categoryId)) : [];
 
   return (
     <AdminShell signedIn section="products">

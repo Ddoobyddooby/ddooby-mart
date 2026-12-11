@@ -19,6 +19,7 @@ import {
   PRODUCT_TYPE_LABELS,
   TEXT_MAX,
   buildProductPatch,
+  deactivateBarcodeNote,
   formatAttributes,
   formatEffectiveBase,
   formatSpec,
@@ -170,6 +171,7 @@ function ActiveHeader({
               ? "소비자 화면과 가격 비교에서 빠지고 새 가격을 입력할 수 없어요. 바코드·가격 데이터는 남고, 다시 활성화하면 보여요."
               : "상품군·카테고리가 활성이면 소비자 화면에 다시 보여요."
           }
+          note={product.active ? deactivateBarcodeNote(product.barcodes.length) : undefined}
           confirmLabel={product.active ? "비활성화" : "재활성화"}
           pending={pending}
           error={error}

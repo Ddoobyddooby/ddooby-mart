@@ -9,7 +9,7 @@ import { FilterTabs } from "@/components/admin/catalog/filter-tabs";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { SCOPE_PARAM, activeQuery, isUuid, parseActiveFilter, type Category, type Region, type Resource } from "@/lib/admin/catalog";
+import { SCOPE_PARAM, activeQuery, isUuid, parseActiveFilter, withCategoryLabels, type Category, type Region, type Resource } from "@/lib/admin/catalog";
 import { listAll, listResource } from "@/lib/admin/catalog-server";
 import { adminLoginHref } from "@/lib/admin/redirect";
 import { requireAdmin } from "@/lib/admin/session";
@@ -82,7 +82,9 @@ export async function CatalogScreen({ resource, searchParams }: { resource: Reso
   }
 
   const { title, description } = TITLES[resource];
-  const parents = parentsResult?.ok ? parentsResult.items : [];
+  const rawParents = parentsResult?.ok ? parentsResult.items : [];
+  // 이름이 같은 카테고리는 "이름 (code)"로 구분해 보여 준다(codex S2-1)
+  const parents = resource === "product-groups" ? withCategoryLabels(rawParents as Category[]).categories : rawParents;
   const regions = resource === "stores" ? (parents as Region[]) : [];
   const categories = resource === "product-groups" ? (parents as Category[]) : [];
   const scopeLabels = SCOPE_LABELS[resource];

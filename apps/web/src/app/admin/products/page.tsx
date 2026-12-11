@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { activeQuery, isUuid, parseActiveFilter, type Category, type ProductGroup } from "@/lib/admin/catalog";
+import { activeQuery, isUuid, parseActiveFilter, withCategoryLabels, type Category, type ProductGroup } from "@/lib/admin/catalog";
 import { listAll } from "@/lib/admin/catalog-server";
 import { QUERY_MAX, parseQuery } from "@/lib/admin/products";
 import { listProducts } from "@/lib/admin/products-server";
@@ -48,8 +48,8 @@ export default async function ProductsPage({ searchParams }: PageProps<"/admin/p
   const failure = fetchFailureScreen(failed, path);
   if (failure) return failure;
 
-  const categories = categoriesResult.ok ? categoriesResult.items : [];
-  const groups = groupsResult.ok ? groupsResult.items : [];
+  // 이름이 같은 카테고리는 "이름 (code)"로 구분해 보여 준다(codex S2-1)
+  const { categories, groups } = withCategoryLabels(categoriesResult.ok ? categoriesResult.items : [], groupsResult.ok ? groupsResult.items : []);
   const keep = { category_id: categoryId, group_id: groupId, q };
 
   return (
@@ -130,11 +130,23 @@ function ProductFilters({
       </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <Label htmlFor="product-q">이름·브랜드</Label>
-        <Input id="product-q" name="q" type="search" defaultValue={q ?? ""} maxLength={QUERY_MAX} autoComplete="off" placeholder="예: 신라면" />
+        <Input
+          id="product-q"
+          name="q"
+          type="search"
+          defaultValue={q ?? ""}
+          maxLength={QUERY_MAX}
+          autoComplete="off"
+          placeholder="예: 신라면"
+          aria-describedby="product-q-hint"
+        />
       </div>
       <Button type="submit" variant="outline" className="h-11">
         찾기
       </Button>
+      <p id="product-q-hint" className="text-xs text-muted-foreground sm:col-span-4">
+        이름·브랜드의 일부를 넣으면 공백 유무와 상관없이 찾아요.
+      </p>
     </form>
   );
 }

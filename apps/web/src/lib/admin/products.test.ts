@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseErrorBody, type AdminApiResult } from "@/lib/admin/api";
+import { categoryLabels, withCategoryLabels, type Category, type ProductGroup } from "@/lib/admin/catalog";
 import {
   BARCODE_MESSAGES,
   PRODUCT_MESSAGES,
@@ -10,6 +11,8 @@ import {
   formatEffectiveBase,
   formatSpec,
   gtinCheckDigitValid,
+  deactivateBarcodeNote,
+  groupOptionLabel,
   mapAliasFailure,
   mapBarcodeFailure,
   mapProductFailure,
@@ -317,7 +320,10 @@ describe("별칭·마트별 상품·검색어", () => {
     expect(validateAlias(" 辛라면 ", "신라면")).toEqual({ ok: true, value: { alias: "辛라면" } });
     expect(validateAlias("  ", "신라면")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasRequired } });
     expect(validateAlias("ＳＨＩＮ  Ramyun", "shin ramyun")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasSameAsName } });
-    expect(nameKey("Ｓｈｉｎ\u3000Ramyun")).toBe("shin ramyun");
+    expect(nameKey("Ｓｈｉｎ\u3000Ramyun")).toBe("shinramyun");
+    // 공백 유무 무시(T07 리뷰 수정, API 이름 키와 같음)
+    expect(nameKey("진라면 순한맛")).toBe(nameKey("진라면순한맛"));
+    expect(validateAlias("shinramyun", "Shin Ramyun")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasSameAsName } });
   });
 
   it("마트별 상품 생성: 표기명 선택(빈 값 null)", () => {
@@ -372,9 +378,71 @@ describe("API 오류 → 화면", () => {
     expect(bad.fieldErrors.code).toBe(BARCODE_MESSAGES.conflict);
   });
 
+  it("바코드 409 conflict_retry: 다시 시도 안내, 링크 없음", () => {
+    const retry = mapBarcodeFailure(failed(409, [{ loc: ["body", "code"], type: "conflict_retry", message: "" }]), P);
+    expect(retry.conflictProductId).toBeUndefined();
+    expect(retry.fieldErrors.code).toBe(BARCODE_MESSAGES.conflictRetry);
+    // product_id가 함께 와도 retry면 링크를 만들지 않는다
+    const withId = mapBarcodeFailure(failed(409, [{ loc: ["body", "code"], type: "conflict_retry", message: "", product_id: OTHER }]), P);
+    expect(withId.conflictProductId).toBeUndefined();
+  });
+
   it("별칭 409·422, 마트별 상품 409·422", () => {
     expect(mapAliasFailure(failed(409, [{ loc: ["body", "alias"], type: "d", message: "" }])).fieldErrors.alias).toContain("이미 등록된 별칭");
     expect(mapStoreProductFailure(failed(409, [{ loc: ["body", "product_id"], type: "d", message: "" }])).fieldErrors.product_id).toContain("이미 이 상품");
     expect(mapStoreProductFailure(failed(422, [{ loc: ["body", "store_id"], type: "d", message: "" }])).fieldErrors.store_id).toContain("활성 마트");
+  });
+});
+
+describe("이름이 같은 카테고리 구분(codex S2-1)", () => {
+  const C2 = "33333333-3333-4333-8333-444444444444";
+  const category = (id: string, code: string, name: string): Category => ({
+    id,
+    code,
+    name,
+    baseQuantity: "1",
+    baseUnit: "ea",
+    sortOrder: 0,
+    active: true,
+  });
+  const group = (id: string, categoryId: string, categoryCode: string, name: string): ProductGroup => ({
+    id,
+    categoryId,
+    categoryCode,
+    categoryName: "라면",
+    name,
+    active: true,
+  });
+
+  it("표시명이 겹치면(공백·대소문자·전각 무시) 이름 (code)", () => {
+    const labels = categoryLabels([category(C, "ramen", "라면"), category(C2, "ramen_b", "라 면"), category(G, "milk", "우유")]);
+    expect(labels.get(C)).toBe("라면 (ramen)");
+    expect(labels.get(C2)).toBe("라 면 (ramen_b)");
+    expect(labels.get(G)).toBe("우유");
+  });
+
+  it("같은 이름·같은 기준 단위 카테고리 둘의 같은 이름 상품군 → 선택지·확인 글자가 다르다", () => {
+    const { categories, groups } = withCategoryLabels(
+      [category(C, "ramen", "라면"), category(C2, "ramen_b", "라면")],
+      [group(G, C, "ramen", "봉지라면"), group(G2, C2, "ramen_b", "봉지 라면"), group(OTHER, C, "ramen", "컵라면")],
+    );
+    expect(categories.map((entry) => entry.name)).toEqual(["라면 (ramen)", "라면 (ramen_b)"]);
+    const labels = groups.map((entry) => groupOptionLabel(entry, groups));
+    expect(labels).toEqual(["봉지라면 · 라면 (ramen)", "봉지 라면 · 라면 (ramen_b)", "컵라면"]);
+    expect(new Set(labels).size).toBe(3);
+    // 확인 화면·상세의 "카테고리 · 상품군"도 표시명으로 구분된다
+    expect(groups.map((entry) => `${entry.categoryName} · ${entry.name}`)[0]).not.toBe(groups.map((entry) => `${entry.categoryName} · ${entry.name}`)[1]);
+  });
+
+  it("목록에 없는 카테고리도 상품군 정보로 겹침을 판단", () => {
+    const { groups } = withCategoryLabels([], [group(G, C, "ramen", "a"), group(G2, C2, "ramen_b", "b")]);
+    expect(groups.map((entry) => entry.categoryName)).toEqual(["라면 (ramen)", "라면 (ramen_b)"]);
+  });
+});
+
+describe("상품 비활성화 안내(claude S3-2)", () => {
+  it("바코드가 있으면 개수와 떼어 내기 안내", () => {
+    expect(deactivateBarcodeNote(0)).toBeUndefined();
+    expect(deactivateBarcodeNote(2)).toBe("바코드 2개는 그대로 남아요. 새 상품으로 옮기려면 먼저 떼어 내세요.");
   });
 });

@@ -15,11 +15,13 @@ import {
   isValidCursor,
   isValidQuantity,
   mapFailure,
+  compactKey,
   normalizeText,
   type BaseUnit,
   type FieldErrors,
   type FormFailure,
   type Page,
+  type ProductGroup,
   type Validated,
 } from "@/lib/admin/catalog";
 import { formatDecimal } from "@/lib/money";
@@ -295,6 +297,7 @@ export const BARCODE_MESSAGES = {
   restricted: "매장 내 바코드는 등록할 수 없어요. 저울 라벨·매장 자체 코드·쿠폰처럼 매장 안에서만 쓰는 바코드는 상품을 하나로 가리키지 못해요.",
   conflict: "이미 다른 상품에 연결된 바코드예요.",
   conflictSelf: "이미 이 상품에 연결된 바코드예요.",
+  conflictRetry: "다른 요청과 겹쳐 연결하지 못했어요. 잠시 후 다시 시도해 주세요.",
 } as const;
 
 /**
@@ -364,12 +367,8 @@ function optionalText(raw: string, field: string, max: number, tooLong: string, 
   return value;
 }
 
-/**
- * 이름 비교 키(T06 store_name_key와 같은 방식): NFKC → 공백 정리 → 소문자. 화면 미리 확인용, 최종 판정은 API.
- */
-export function nameKey(value: string): string {
-  return normalizeText(value.normalize("NFKC")).toLowerCase();
-}
+/** 상품·별칭 이름 비교 키: 공백 유무를 무시한다(T07 리뷰 수정, API와 같음). 화면 미리 확인용, 최종 판정은 API. */
+export const nameKey = compactKey;
 
 export type ProductCreateBody = {
   group_id: string;
@@ -572,7 +571,7 @@ export function parseQuery(value: unknown): string | undefined {
 type Failed = Extract<AdminApiResult, { ok: false }>;
 
 const PRODUCT_CONFLICT: FieldErrors = {
-  name: "같은 상품군에 이름·브랜드·규격·원산지·속성이 모두 같은 상품이 있어요(비활성 포함). 띄어쓰기·대소문자·전각/반각 차이는 같은 것으로 봐요.",
+  name: "같은 상품군에 이름·브랜드·규격·원산지·속성이 모두 같은 상품이 있어요(비활성 포함). 공백 유무·대소문자·전각/반각 차이는 같은 것으로 봐요.",
 };
 
 const PRODUCT_VALIDATION: FieldErrors = {
@@ -601,9 +600,13 @@ export type BarcodeFailure = FormFailure & { conflictProductId?: string };
 
 /** 바코드 추가 실패. 409면 이미 연결된 상품 ID(details product_id)를 같이 돌려 링크로 보여 준다. */
 export function mapBarcodeFailure(result: Failed, productId: string): BarcodeFailure {
-  const conflictProductId = result.status === 409 ? result.error?.details.find((detail) => detail.productId)?.productId : undefined;
+  // 409 conflict_retry(T07 리뷰 수정): 떼어 내기와 겹쳐 연결 상품을 찾지 못한 경우. product_id가 없고 다시 시도하면 된다
+  const retry = result.status === 409 && (result.error?.details.some((detail) => detail.type === "conflict_retry") ?? false);
+  const conflictProductId = result.status === 409 && !retry ? result.error?.details.find((detail) => detail.productId)?.productId : undefined;
   const failure = mapFailure(result, {
-    conflict: { code: conflictProductId === productId ? BARCODE_MESSAGES.conflictSelf : BARCODE_MESSAGES.conflict },
+    conflict: {
+      code: retry ? BARCODE_MESSAGES.conflictRetry : conflictProductId === productId ? BARCODE_MESSAGES.conflictSelf : BARCODE_MESSAGES.conflict,
+    },
     validation: { code: BARCODE_MESSAGES.format },
     validationByType: (field, type) =>
       field !== "code"
@@ -620,7 +623,7 @@ export function mapBarcodeFailure(result: Failed, productId: string): BarcodeFai
 
 export function mapAliasFailure(result: Failed): FormFailure {
   return mapFailure(result, {
-    conflict: { alias: "이미 등록된 별칭이에요. 띄어쓰기·대소문자만 다른 별칭도 같은 것으로 봐요." },
+    conflict: { alias: "이미 등록된 별칭이에요. 공백 유무·대소문자·전각/반각만 다른 별칭도 같은 것으로 봐요." },
     validation: { alias: `별칭을 확인해 주세요. 1~${LABEL_MAX}자이고, 상품 이름과 같으면 안 돼요.` },
     notFound: PRODUCT_NOT_FOUND,
   });
@@ -637,4 +640,22 @@ export function mapStoreProductFailure(result: Failed): FormFailure {
     },
     notFound: "마트별 상품을 찾을 수 없어요. 화면을 새로 고친 뒤 다시 시도해 주세요.",
   });
+}
+
+/**
+ * 상품군 선택지 글자. 다른 카테고리에 같은 이름(공백 유무·대소문자 무시)의 상품군이 있으면 카테고리 표시명을 붙인다.
+ * 닫힌 선택 상자·키보드 이동·스크린리더는 optgroup 라벨을 읽지 않을 수 있어 선택지 글자만으로 구분되게 한다(codex S2-1).
+ */
+export function groupOptionLabel(group: ProductGroup, groups: readonly ProductGroup[]): string {
+  const key = compactKey(group.name);
+  const clash = groups.some((other) => other.categoryId !== group.categoryId && compactKey(other.name) === key);
+  return clash ? `${group.name} · ${group.categoryName}` : group.name;
+}
+
+/**
+ * 바코드가 붙은 상품을 비활성화할 때 안내(claude S3-2). 비활성 상품의 바코드는 소비자 조회에서 404가 되고,
+ * 새 상품에 같은 바코드를 붙이려면 여기서 먼저 떼어 내야 한다.
+ */
+export function deactivateBarcodeNote(count: number): string | undefined {
+  return count > 0 ? `바코드 ${count}개는 그대로 남아요. 새 상품으로 옮기려면 먼저 떼어 내세요.` : undefined;
 }

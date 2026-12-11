@@ -457,4 +457,3 @@ function StoreProductRow({
     </li>
   );
 }
-

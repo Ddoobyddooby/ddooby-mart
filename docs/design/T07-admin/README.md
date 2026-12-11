@@ -140,3 +140,26 @@ API는 claude-2 `feat/T07-api-products` 9786e33(PR #16), 웹은 cbc14bc, 공유 
 - 목록: `products-more-390`, `products-filter-390`, `products-1280`
 - 상세: `product-detail-390`, `product-detail-1280`
 - 로그아웃: `logout-save-390`
+
+## 리뷰 수정 1차 (2026-12-12)
+
+1. 이름이 같은 카테고리 구분(codex S2-1)
+   - `withCategoryLabels`(lib/admin/catalog.ts)는 카테고리 표시명이 겹치면 `이름 (code)`로 바꾼다. 비교는 공백 유무·대소문자·전각을 무시한다
+   - 이 함수를 등록 폼, 상품 목록 필터, 상세(바꿀 수 없는 정보의 카테고리), 상품군 관리(목록·필터·등록 선택지)에 썼다
+   - 등록 폼은 상품군 선택지를 카테고리 id로 묶는다
+   - 다른 카테고리에 같은 이름의 상품군이 있으면 선택지 글자 자체에 카테고리를 붙인다(`라면 · 면류 (noodle_b)`). optgroup 라벨을 읽지 않는 닫힌 선택 상자·키보드·스크린리더에서도 구분되게 하기 위해서다
+   - 확인 화면에는 `면류 (noodle_b) · 라면`으로 나온다
+2. 상품을 비활성화할 때 바코드가 있으면 확인 UI에 "바코드 n개는 그대로 남아요. 새 상품으로 옮기려면 먼저 떼어 내세요"를 보여 준다(claude S3-2). 이 문구는 `aria-describedby`에 포함된다
+3. 바코드 409 `conflict_retry`(`product_id` 없음)에는 "다른 요청과 겹쳐 연결하지 못했어요. 잠시 후 다시 시도해 주세요"를 보여 주고 링크는 달지 않는다
+4. 검색어(q) 안내 "이름·브랜드의 일부를 넣으면 공백 유무와 상관없이 찾아요."를 필터 아래 한 줄로 넣고 `aria-describedby`로 연결했다(claude S3-3)
+   - API 이름 키 변경에 맞춰 웹의 미리 확인 키 `nameKey`도 바꿨다. 이제 상품·별칭은 공백을 모두 지우고 비교한다
+   - 409 문구도 "공백 유무·대소문자·전각/반각"으로 바꿨다
+5. store-products.tsx 끝의 빈 줄을 지웠다
+
+확인은 목 API로 했다(같은 이름의 `면류` 카테고리 둘에 같은 이름의 상품군 `라면`이 있고, 바코드 `8809876543213`은 `conflict_retry`를 돌려준다). 390·1280 모두 가로 넘침이 없다.
+
+캡처(`impl/`)
+- 카테고리 구분: `create-category-dup-390`, `create-confirm-category-dup-390`, `product-detail-category-dup-390`, `product-groups-category-dup-390`
+- 비활성화 안내: `product-deactivate-barcode-note-390`
+- 바코드: `barcode-conflict-retry-390`
+- 상품 목록: `products-filter-hint-390`, `products-1280`(갱신)

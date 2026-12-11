@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef } from "react";
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 export function ConfirmBox({
   title,
   description,
+  note,
   confirmLabel,
   pendingLabel = "처리 중…",
   pending,
@@ -21,6 +22,8 @@ export function ConfirmBox({
 }: {
   title: string;
   description?: string;
+  /** 눈에 띄게 보여 줄 추가 안내(설명과 함께 읽힘) */
+  note?: string;
   confirmLabel: string;
   pendingLabel?: string;
   pending: boolean;
@@ -40,7 +43,7 @@ export function ConfirmBox({
       tabIndex={-1}
       role="group"
       aria-labelledby={`${id}-title`}
-      aria-describedby={description ? `${id}-desc` : undefined}
+      aria-describedby={[description ? `${id}-desc` : "", note ? `${id}-note` : ""].filter(Boolean).join(" ") || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !pending) onCancel();
       }}
@@ -52,6 +55,12 @@ export function ConfirmBox({
       {description ? (
         <p id={`${id}-desc`} className="mt-1 text-sm text-muted-foreground">
           {description}
+        </p>
+      ) : null}
+      {note ? (
+        <p id={`${id}-note`} className="mt-2 flex items-start gap-1.5 text-sm font-semibold text-amber-900">
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{note}</span>
         </p>
       ) : null}
       {error ? (

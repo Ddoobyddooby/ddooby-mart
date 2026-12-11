@@ -8,7 +8,7 @@ import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin
 import { ProductDetailView } from "@/components/admin/products/product-detail";
 import type { StoreOption } from "@/components/admin/products/store-products";
 import { Button } from "@/components/ui/button";
-import { isUuid } from "@/lib/admin/catalog";
+import { isUuid, withCategoryLabels } from "@/lib/admin/catalog";
 import { listAll } from "@/lib/admin/catalog-server";
 import { getProduct, listStoreProducts } from "@/lib/admin/products-server";
 
@@ -38,13 +38,15 @@ export default async function ProductDetailPage({ params, searchParams }: PagePr
   }
   const product = productResult.value;
 
-  const [groupsResult, storeProductsResult, storesResult, regionsResult] = await Promise.all([
+  const [groupsResult, storeProductsResult, storesResult, regionsResult, categoriesResult] = await Promise.all([
     listAll("product-groups", { scopeId: product.categoryId }),
     listStoreProducts({ productId: product.id }),
     listAll("stores", { filter: "active" }),
     listAll("regions"),
+    // 카테고리 표시명 구분용(이름이 같은 카테고리, codex S2-1)
+    listAll("categories"),
   ]);
-  const failed = [groupsResult, storeProductsResult, storesResult, regionsResult].find((result) => !result.ok);
+  const failed = [groupsResult, storeProductsResult, storesResult, regionsResult, categoriesResult].find((result) => !result.ok);
   if (failed && !failed.ok) {
     const failure = fetchFailureScreen(failed.status, path);
     if (failure) return failure;
@@ -55,7 +57,8 @@ export default async function ProductDetailPage({ params, searchParams }: PagePr
       </AdminShell>
     );
   }
-  if (!groupsResult.ok || !storeProductsResult.ok || !storesResult.ok || !regionsResult.ok) return null;
+  if (!groupsResult.ok || !storeProductsResult.ok || !storesResult.ok || !regionsResult.ok || !categoriesResult.ok) return null;
+  const { groups } = withCategoryLabels(categoriesResult.items, groupsResult.items);
 
   // 마트 추가 선택지: 활성 마트 중 지역도 활성인 것(실효 활성). 목록 표시용 지역 이름은 비활성 지역 포함
   const regionNames: Record<string, string> = Object.fromEntries(regionsResult.items.map((region) => [region.code, region.name]));
@@ -71,7 +74,7 @@ export default async function ProductDetailPage({ params, searchParams }: PagePr
         <ProductDetailView
           key={product.id}
           initialProduct={product}
-          groups={groupsResult.items}
+          groups={groups}
           storeProducts={storeProductsResult.value}
           stores={stores}
           regionNames={regionNames}

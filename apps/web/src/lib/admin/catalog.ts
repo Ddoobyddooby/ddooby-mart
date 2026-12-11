@@ -117,6 +117,48 @@ export function normalizeText(value: string): string {
   return value.replace(WS_RUN, " ").replace(WS_EDGES, "");
 }
 
+/**
+ * 비교 키(T07 리뷰 수정): NFKC → 소문자 → 공백 모두 제거. 상품·상품군·별칭 이름 키와 같이 공백 유무를 무시한다.
+ * 화면 미리 확인·표시 구분용이며 최종 판정은 API.
+ */
+export function compactKey(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(WS_RUN, "");
+}
+
+type CategoryRef = { id: string; code: string; name: string };
+
+/**
+ * 카테고리 id → 표시명(codex S2-1). 표시명이 겹치는(compactKey 기준) 카테고리는 "이름 (code)"로 구분한다.
+ * DB는 code가 다르면 같은 이름을 허용한다.
+ */
+export function categoryLabels(refs: readonly CategoryRef[]): Map<string, string> {
+  const unique = new Map<string, CategoryRef>();
+  for (const ref of refs) if (!unique.has(ref.id)) unique.set(ref.id, ref);
+  const idsByKey = new Map<string, Set<string>>();
+  for (const ref of unique.values()) {
+    const key = compactKey(ref.name);
+    idsByKey.set(key, (idsByKey.get(key) ?? new Set()).add(ref.id));
+  }
+  return new Map(
+    [...unique.values()].map((ref) => [ref.id, (idsByKey.get(compactKey(ref.name))?.size ?? 0) > 1 ? `${ref.name} (${ref.code})` : ref.name]),
+  );
+}
+
+/**
+ * 화면에 넘기기 전에 카테고리 이름·상품군의 카테고리 이름을 표시명으로 바꾼다. 카테고리 목록과 상품군이 가리키는
+ * 카테고리를 함께 보고 겹침을 판단한다(목록에 없는 카테고리도 구분되게).
+ */
+export function withCategoryLabels(categories: Category[], groups: ProductGroup[] = []): { categories: Category[]; groups: ProductGroup[] } {
+  const labels = categoryLabels([
+    ...categories,
+    ...groups.map((group) => ({ id: group.categoryId, code: group.categoryCode, name: group.categoryName })),
+  ]);
+  return {
+    categories: categories.map((category) => ({ ...category, name: labels.get(category.id) ?? category.name })),
+    groups: groups.map((group) => ({ ...group, categoryName: labels.get(group.categoryId) ?? group.categoryName })),
+  };
+}
+
 /** 주소 정리(API와 같음): 앞뒤 공백만 제거, 안쪽 연속 공백은 그대로(리뷰 claude S3-4). */
 export function trimText(value: string): string {
   return value.replace(WS_EDGES, "");
@@ -396,7 +438,7 @@ const CONFLICT_MESSAGES: Record<Resource, FieldErrors> = {
   regions: { code: "이미 쓰고 있는 지역 코드예요.", name: "같은 이름의 지역이 있어요." },
   stores: { name: "이 지역에 같은 이름의 마트가 있어요(비활성 포함). 지점명으로 구분해 주세요." },
   categories: { code: "이미 쓰고 있는 카테고리 코드예요.", name: "같은 이름의 카테고리가 있어요." },
-  "product-groups": { name: "이 카테고리에 같은 이름의 상품군이 있어요(비활성 포함). 띄어쓰기·대소문자만 다른 이름도 같은 이름으로 봐요." },
+  "product-groups": { name: "이 카테고리에 같은 이름의 상품군이 있어요(비활성 포함). 공백 유무·대소문자·전각/반각만 다른 이름도 같은 이름으로 봐요." },
 };
 
 /** 422 필드별 문구. API 영어 message는 화면에 쓰지 않는다. */
