@@ -103,6 +103,8 @@ export async function setActiveAction<R extends Resource>(resource: R, id: strin
 }
 
 export type LoadMoreResult<R extends Resource> = { ok: true; page: Page<ItemOf<R>> } | { ok: false; message: string };
+/** complete=false: 상한까지 받았지만 목표에 못 미침(목록이 바뀌는 중). 받은 행과 커서로 '더 보기'를 이어 간다. */
+export type ReloadResult<R extends Resource> = { ok: true; page: Page<ItemOf<R>>; complete: boolean } | { ok: false; message: string };
 
 /** '더 보기': 다음 커서 페이지. 401은 로그인으로. */
 export async function loadMoreAction<R extends Resource>(
@@ -133,7 +135,7 @@ export async function reloadAction<R extends Resource>(
   filter: ActiveFilter,
   count: number,
   regionId?: string,
-): Promise<LoadMoreResult<R>> {
+): Promise<ReloadResult<R>> {
   const invalid = { ok: false as const, message: INVALID.formError ?? "" };
   if (!isResource(resource) || !Number.isInteger(count) || count < 0) return invalid;
   if (filter !== "all" && filter !== "active" && filter !== "inactive") return invalid;
@@ -153,5 +155,5 @@ export async function reloadAction<R extends Resource>(
     if (result.error === 401) redirect(adminLoginHref(`/admin/${resource}`));
     return { ok: false, message: "목록을 새로 고치지 못했어요. 화면을 새로 고쳐 주세요." };
   }
-  return { ok: true, page: result.page };
+  return { ok: true, page: result.page, complete: result.complete };
 }

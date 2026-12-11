@@ -48,6 +48,8 @@ type Props<R extends Resource> = {
  * 변경이 성공하면 (1) API가 돌려준 항목으로 바로 바꾸고 현재 필터에 안 맞으면 빼며 (2) 지금 펼친 개수만큼
  * 목록을 다시 받아 서버 필터·표시 순서를 반영한다(리뷰 codex S2-2). 포커스는 남은 대상으로 옮긴다.
  */
+const PARTIAL_RELOAD = "목록이 바뀌는 중이라 일부만 다시 불러왔어요. '더 보기'로 이어서 볼 수 있어요.";
+
 export function CatalogManager<R extends Resource>({ resource, initialPage, filter, regionId, regions = [] }: Props<R>) {
   const [items, setItems] = useState<ItemOf<R>[]>(initialPage.items);
   const [cursor, setCursor] = useState<string | null>(initialPage.nextCursor);
@@ -83,7 +85,10 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
       if (!result.ok) return setMoreError(result.message);
       const nextIds = result.page.items.map((entry) => entry.id);
       focusRequest.current = focusAfterReload(track?.prevIds ?? items.map((entry) => entry.id), nextIds, focusRequest.current);
-      if (track && movedOutOfRange(track.id, track.visible, nextIds)) {
+      if (!result.complete) {
+        // 상한에서 멈춤: 받은 행과 마지막 커서를 두고 '더 보기'로 빠진 행부터 이어 받게 알린다(리뷰 codex S2-R4)
+        setStatus((current) => `${track ? track.message : current} ${PARTIAL_RELOAD}`.trim());
+      } else if (track && movedOutOfRange(track.id, track.visible, nextIds)) {
         setStatus(`${track.message} 수정한 항목이 목록 뒤쪽으로 이동했어요.`);
       }
       setItems(result.page.items);

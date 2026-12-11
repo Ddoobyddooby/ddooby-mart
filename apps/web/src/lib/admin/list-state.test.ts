@@ -157,6 +157,7 @@ describe("재적재 ID 중복 제거(리뷰 codex S2-R4)", () => {
     expect(ids.indexOf("id-099")).toBe(99);
     // 요청: 100 → 20(중복 1 포함) → 1
     expect(api.calls.map((c) => c.limit)).toEqual([100, 20, 1]);
+    expect(result.complete).toBe(true);
     // 다음 '더 보기' 커서는 마지막 페이지의 것 → 이어 받으면 120~124
     expect(result.page.nextCursor).toBe(JSON.stringify(["Sample 119", "id-119"]));
     const more = await api.fetchPage(result.page.nextCursor ?? undefined, 20);
@@ -171,6 +172,7 @@ describe("재적재 ID 중복 제거(리뷰 codex S2-R4)", () => {
     const result = await collectPages(api.fetchPage, 120, { pageSize: 100, maxPages: 15 });
     expect(result.ok && result.page.items).toHaveLength(30);
     expect(result.ok && result.page.nextCursor).toBeNull();
+    expect(result.ok && result.complete).toBe(true);
   });
 
   it("같은 행만 되풀이하는 응답에도 maxPages에서 멈춘다", async () => {
@@ -183,6 +185,7 @@ describe("재적재 ID 중복 제거(리뷰 codex S2-R4)", () => {
     expect(n).toBe(15);
     expect(result.ok && result.page.items).toEqual([sample(1)]);
     expect(result.ok && result.page.nextCursor).toBe("c15");
+    expect(result.ok && result.complete).toBe(false);
   });
 
   it("오류는 그대로 돌려준다", async () => {
@@ -197,4 +200,50 @@ describe("재적재 ID 중복 제거(리뷰 codex S2-R4)", () => {
     expect(mergeById([a, b], [{ id: "a", name: "A2" }, c])).toEqual([b, { id: "a", name: "A2" }, c]);
     expect(mergeById([a], [b, b])).toEqual([a, b]);
   });
+
+  it("15쪽 상한 미완료(codex 사례): 1,010개 중 1,000개 목표, 이미 받은 6개 행이 하나씩 경계 뒤로 이동", async () => {
+    const pad = (i: number) => String(i).padStart(4, "0");
+    const rows: Row[] = Array.from({ length: 1010 }, (_, i) => ({ id: `id-${pad(i)}`, name: `Sample ${pad(i)}` }));
+    const api = fakeApi(rows);
+    let pages = 0;
+    const fetchPage = async (cursor: string | undefined, limit: number) => {
+      const result = await api.fetchPage(cursor, limit);
+      pages++;
+      if (pages === 1) {
+        // 첫 페이지 직후 이미 받은 0000~0005를 999번째(0998)와 1,000번째(0999) 사이로 한 번씩 옮긴다
+        for (let k = 0; k < 6; k++) {
+          const row = api.rows.find((r) => r.id === `id-${pad(k)}`);
+          if (row) row.name = `Sample 0998~${k}`;
+        }
+      }
+      return result;
+    };
+    const result = await collectPages(fetchPage, 1000, { pageSize: 100, maxPages: 15 });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(pages).toBe(15);
+    // 미완료로 표시: 목표 미달·마지막 페이지 아님
+    expect(result.complete).toBe(false);
+    const ids = result.page.items.map((r) => r.id);
+    expect(ids).toHaveLength(999);
+    expect(new Set(ids).size).toBe(999);
+    expect(ids).not.toContain("id-0999");
+    // 빠진 미수정 행(0999)은 반환 커서 바로 다음: '더 보기'로 회수
+    const more = await api.fetchPage(result.page.nextCursor ?? undefined, 20);
+    expect(more.ok).toBe(true);
+    if (!more.ok) return;
+    expect(more.page.items[0]?.id).toBe("id-0999");
+    const merged = mergeById(result.page.items, more.page.items);
+    const mergedIds = merged.map((r) => r.id);
+    expect(new Set(mergedIds).size).toBe(mergedIds.length);
+    // 펼쳐 두었던 1,000개(0000~0999)가 모두 한 행씩 돌아온다
+    for (let i = 0; i < 1000; i++) expect(mergedIds).toContain(`id-${pad(i)}`);
+    // 옮겨진 행은 최신 이름으로 한 행
+    expect(merged.filter((r) => r.id === "id-0003").map((r) => r.name)).toEqual(["Sample 0998~3"]);
+    // 포커스: 수정한 행(0010)이 받은 결과에 있으면 그대로
+    const prev = rows.slice(0, 1000).map((r) => r.id);
+    const request = { kind: "row" as const, id: "id-0010", action: "edit" as const };
+    expect(focusAfterReload(prev, ids, request)).toBe(request);
+  });
 });
+

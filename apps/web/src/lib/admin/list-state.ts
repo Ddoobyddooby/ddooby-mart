@@ -70,15 +70,20 @@ export function mergeById<T extends { id: string }>(items: T[], incoming: T[]): 
 
 export type PageFetchResult<T, E> = { ok: true; page: Page<T> } | { ok: false; error: E };
 
+export type CollectResult<T, E> = { ok: true; page: Page<T>; complete: boolean } | { ok: false; error: E };
+
 /**
  * 펼쳐 둔 개수(target)만큼 처음부터 다시 받는다. 고유 행 수가 target에 이르거나 마지막 페이지가 나오면 멈추고,
  * 같은 행이 되풀이되는 응답에도 끝나도록 maxPages를 넘지 않는다. 다음 '더 보기' 커서는 마지막으로 받은 페이지의 것.
+ *
+ * complete=false(리뷰 codex S2-R4 15쪽 상한): 목표 미달·마지막 페이지 아님 상태로 상한에 닿았다. 빠진 행은 반환 커서
+ * 바로 다음에 있으므로, 화면은 받은 행과 그 커서를 그대로 두고 '더 보기'로 이어 받게 한다(조용히 끝난 것처럼 다루지 않는다).
  */
 export async function collectPages<T extends { id: string }, E>(
   fetchPage: (cursor: string | undefined, limit: number) => Promise<PageFetchResult<T, E>>,
   target: number,
   options: { pageSize: number; maxPages: number },
-): Promise<PageFetchResult<T, E>> {
+): Promise<CollectResult<T, E>> {
   let items: T[] = [];
   let cursor: string | undefined;
   for (let pageNo = 1; ; pageNo++) {
@@ -86,7 +91,8 @@ export async function collectPages<T extends { id: string }, E>(
     if (!result.ok) return result;
     items = mergeById(items, result.page.items);
     const next = result.page.nextCursor;
-    if (!next || items.length >= target || pageNo >= options.maxPages) return { ok: true, page: { items, nextCursor: next } };
+    if (!next || items.length >= target) return { ok: true, page: { items, nextCursor: next }, complete: true };
+    if (pageNo >= options.maxPages) return { ok: true, page: { items, nextCursor: next }, complete: false };
     cursor = next;
   }
 }
