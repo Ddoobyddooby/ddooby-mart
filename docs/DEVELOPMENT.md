@@ -23,6 +23,7 @@ pnpm db:start          # Docker 실행 중이어야 함. 처음엔 이미지 내
 ```
 
 `pnpm db:start` 출력의 키를 [.env.example](../.env.example)에 맞춰 `apps/web/.env.local`, `apps/api/.env`로 복사한다.
+`apps/api/.env`의 `DATABASE_URL`은 API 로그인 역할을 먼저 만들어야 쓸 수 있다(3절 "DB 스키마·역할"). 만들기 전에는 `/health/ready`가 503이다.
 
 ## 3. 루트 명령 — 확인 결과
 
@@ -49,7 +50,7 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T04 이후 DB 변수 없이 159 통과 · 396 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T04 이후 DB 변수 없이 159 통과 · 456 건너뜀 |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버 `:8000`. 탭별 포트는 `pnpm api:dev --port 8002` | `/health/live` 200 확인 |
 
@@ -95,7 +96,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 pnpm api:check
 ```
-→ 555 통과(DB 테스트 395 포함), 두 번 연속 실행해도 같은 결과, 실행 뒤 `app` 표 행 수 0·테스트 역할 0개.
+→ 615 통과(DB 테스트 455 포함, 리뷰 1차 수정 후), 두 번 연속 실행해도 같은 결과, 실행 뒤 `app` 표 행 수 0·테스트 역할 0개.
 
 - API 실행 역할 검증은 **실제 로그인**으로 한다. 테스트 세션이 시작될 때 `postgres`로 임의 이름(`ddooby_api_test_*`)·임의 비밀번호의 로그인 역할을 만들어 `app_api`를 주고, 끝나면 지운다
 - 데이터는 테스트마다 트랜잭션 롤백. 동시성 테스트(X1~X4)만 커밋하고 끝에 자기 행을 지운다. 시드에 기대지 않는다

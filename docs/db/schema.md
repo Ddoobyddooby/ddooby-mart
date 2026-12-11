@@ -57,12 +57,16 @@ erDiagram
 | `products` | `group_id`, `product_type`, `name`, `brand`, `manufacturer`, `origin`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `attributes`, `active` | `product_type` STANDARD·FRESH. STANDARD는 수량 필수, FRESH는 생략 가능. 수량·단위 짝, 기준 단위 재정의 짝, `attributes`는 JSON 객체 |
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
 | `product_aliases` | `product_id`, `alias` | `(product_id, alias)` UNIQUE. 정규화·검색 인덱스는 T07 |
-| `store_products` | `store_id`, `product_id`, `store_label`, `active` | `(store_id, product_id)` UNIQUE, `(id, store_id)` UNIQUE(복합 FK 대상) |
-| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리) |
-| `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE |
+| `store_products` | `store_id`, `product_id`, `store_label`, `active` | `(store_id, product_id)` UNIQUE, `(id, store_id)` UNIQUE(복합 FK 대상). **`store_id`·`product_id` 불변**(트리거 `store_products_immutable_columns`, 실행 역할은 `store_label`·`active`만 UPDATE). 다른 상품이면 새 매핑을 만들고 기존 매핑을 비활성화한다 |
+| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래 |
+| `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE. **`store_id`·`source_id`·`valid_from`·`valid_until` 항상 불변**(트리거 `promotions_immutable_columns`, 실행 역할은 `title`·`description`·`active`만 UPDATE). 기간·출처를 고치려면 새 행사를 만들고 기존 행사를 비활성화한다 |
 | `price_records` | 4절 | 4절 |
 
-단위 코드: `g`, `kg`, `mL`, `L`, `ea`(개), `bunch`(단), `net`(망), `pack`(팩). kg→g, L→mL 환산, 단·망·팩은 실제 내용량을 확인했을 때만 환산한다(환산은 T09).
+행사 불변 범위 판단(리뷰 1차): "가격이 연결된 뒤에만 불변"은 연결 여부를 확인하는 트리거와 연결 직전·직후 경합 처리가 더 필요하다. "항상 불변"은 열 권한 + 단순 트리거로 끝나고, 가격이 붙기 전 오타도 새 행사 등록으로 고칠 수 있어 잃는 것이 작다. 그래서 항상 불변을 택했다.
+
+**출처와 마트**(리뷰 1차 S1): RECEIPT·PRICE_TAG·FLYER는 마트 필수(`price_sources_store_required`). 마트가 지정된 출처는 **같은 마트의 가격·행사에만** 붙는다(`price_records_source_store_match`, `promotions_source_store_match`, SQLSTATE 23000). MANUAL·BULK_IMPORT는 마트를 비우면 어느 마트에나 붙는 공유 출처이고, 지정하면 그 마트 전용이다. 출처는 실행 역할이 수정할 수 없고 행사의 마트·출처도 불변이라 INSERT 때만 검사한다.
+
+단위 코드: `g`, `kg`, `mL`, `L`, `ea`(개·봉 등 낱개), `bunch`(단), `net`(망), `pack`(팩). kg→g, L→mL 환산, 단·망·팩은 실제 내용량을 확인했을 때만 환산한다(환산은 T09).
 
 ## 4. 가격 기록 `price_records`
 
@@ -73,29 +77,43 @@ erDiagram
 | `source_id` | 필수(BR-013). 직접 입력도 MANUAL 출처 행을 만든다 |
 | `price_type` | REGULAR·PROMOTION·MEMBER·CARD·BULK·MULTIBUY·CLEARANCE |
 | `sale_price` | 실결제액. MULTIBUY는 `buy_count`개를 살 때 내는 금액이고 `buy_count + free_count`개를 받는다(1+1 = buy 1, free 1) |
+| (MULTIBUY 정상가) | `regular_price`는 `sale_price`와 **같은 수량(산 수량 `buy_count`개)**을 정상가로 살 때 금액이다. 예: 1+1 1,000원, 1개 정상가 1,000원 → `sale_price=1000`, `regular_price=1000`. 받는 총량으로 나눈 단위가격·할인 효과는 T09가 계산한다 |
 | `regular_price` | 같은 수량을 정상가로 살 때 금액. 모르면 NULL |
-| `quantity`, `quantity_unit`, `pack_count` | 이 가격이 적용되는 수량 |
+| `quantity`, `quantity_unit`, `pack_count` | 구매 단위 1개의 내용량(예: 120 g × 5입이면 `quantity=120`, `pack_count=5`). 받는 총량 = `quantity × pack_count × (buy_count + free_count)`, MULTIBUY가 아니면 × 1 |
 | `buy_count`, `free_count` | MULTIBUY일 때만, 둘 다 필수·양수. 다른 타입이면 둘 다 NULL |
 | `conditions` | 회원·카드 등 조건. JSON 객체만 |
 | `observed_at` | 관측 시각(필수) |
 | `valid_from`, `valid_until` | 유효 기간. 하나 또는 둘 다 NULL 허용(기간 불명) |
-| `published_at` | 공개 시각. 수정 불가(아래). 공개 흐름이 바뀌면 T17이 새 migration으로 정한다 |
+| `published_at` | 공개 시각. **NOT NULL DEFAULT now()**, 서버 시각만(claude-main 결정, 리뷰 1차). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 새 migration으로 완화한다 |
 | `idempotency_key` | 필수, UNIQUE. `^[A-Za-z0-9._:-]{8,128}$`, **대소문자 구분**, 공백 불가 |
-| `supersedes_id` | 정정 대상. UNIQUE(한 기록은 한 번만 정정), 자기 자신 금지, 복합 FK `(supersedes_id, store_product_id)`로 **같은 마트별 상품만** |
-| `created_by` | 입력한 관리자(FK admin_users) |
-| `revoked_at`, `revoked_by`, `revoke_reason` | 철회. 셋 다 NULL이거나 셋 다 값(사유 1~500자) |
+| `supersedes_id` | 정정 대상. UNIQUE(한 기록은 한 번만 정정), 자기 자신 금지, 복합 FK `(supersedes_id, store_product_id)`로 **같은 마트별 상품만**. 대상은 이 행보다 **먼저 존재**해야 한다(같은 문장의 앞 행 포함). 없으면 23503 `price_records_supersedes_fkey` |
+| `superseded_at` | 이 기록을 정정한 새 기록이 생긴 시각. 정정 INSERT의 AFTER 트리거가 원본에 설정한다. 직접 설정 불가 |
+| `created_by` | 입력한 관리자(FK admin_users). 값의 정당성(JWT의 관리자인지)은 API 책임(T05·T08) |
+| `created_at` | 서버 시각만. 다른 값(과거·미래·NULL)을 보내면 거부 |
+| `revoked_at`, `revoked_by`, `revoke_reason` | 철회. 셋 다 NULL이거나 셋 다 값(사유 1~500자). `revoked_at`은 서버 시각 `now()`만 |
 
 불변 이력 규칙(트리거 `app.price_records_guard_*`, 소유자 역할에도 적용):
 
 | 규칙 | 제약 이름 (SQLSTATE 23000) |
 |---|---|
-| 철회 열 말고는 어떤 열도 수정할 수 없다(`supersedes_id` 포함, 그래서 순환이 생길 수 없다) | `price_records_immutable` |
+| 철회 열·`superseded_at` 말고는 어떤 열도 수정할 수 없다(`supersedes_id` 포함) | `price_records_immutable` |
+| `superseded_at`은 정정 행이 있을 때 NULL → now() 한 번만 | `price_records_superseded_requires_correction` |
+| `created_at`·`published_at`·`revoked_at`은 서버 트랜잭션 시각 `now()`만 | `price_records_created_at_server_time`, `…_published_at_server_time`, `…_revoked_at_server_time` |
 | 철회는 최종 상태다. 되돌리기·다시 철회 불가 | `price_records_revoked_is_final` |
 | 철회된 가격은 정정할 수 없다. 다시 올리려면 새 가격 기록을 만든다(2026-12-11 사용자 결정) | `price_records_supersedes_not_revoked` |
 | 이미 정정된 원본은 철회할 수 없다. 최신 정정본을 철회한다 | `price_records_revoke_not_superseded` |
-| 새 기록은 철회 상태로 시작할 수 없다 | `price_records_insert_not_revoked` |
+| 새 기록은 철회·정정된 상태로 시작할 수 없다 | `price_records_insert_not_revoked`, `price_records_insert_not_superseded` |
 
-정정 INSERT는 원본 행을 `FOR UPDATE`로 잠근다. 그래서 철회와 정정이 동시에 와도 하나만 성공한다(테스트 X4).
+순환이 없는 이유: 정정 대상은 정정 행보다 먼저 있어야 하고 `supersedes_id`는 바꿀 수 없다. 그래서 정정 그래프는 삽입 순서를 따른다. 한 INSERT 문장에서 두 행이 서로를 가리키면 앞 행의 대상이 아직 없어 거부된다(리뷰 1차 S1).
+
+철회·정정 경합(리뷰 1차 S2): 정정 INSERT는 원본을 `FOR UPDATE`로 잠그고, 끝나면 원본의 `superseded_at`을 **갱신**한다. 철회도 원본 행을 갱신하므로 두 작업은 언제나 같은 행의 쓰기 충돌이다.
+
+| 격리 수준 | 진 쪽의 결과 |
+|---|---|
+| READ COMMITTED(기본) | 잠금을 기다린 뒤 최신 행을 보고 `price_records_revoke_not_superseded` 또는 `price_records_supersedes_not_revoked`(23000) |
+| REPEATABLE READ · SERIALIZABLE | 스냅샷 이후 다른 트랜잭션이 갱신한 행을 쓰려 해서 `40001`(serialization failure) |
+
+어느 수준이든 한쪽만 커밋된다(테스트 `test_x4_*`, 세 수준 × 두 순서 × 잠금 대기/먼저 읽은 스냅샷). T08은 40001을 재시도 가능한 충돌(409)로 다룬다. `FOR UPDATE`를 빼면 READ COMMITTED에서 진 쪽의 오류가 `price_records_revoked_is_final`로 바뀌어 `test_x4_blocked_second_transaction_loses[read_committed-revoke]`가 실패한다(2026-12-11 확인).
 
 ## 5. 바코드
 
@@ -109,17 +127,21 @@ erDiagram
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
 |---|---|---|
 | 스키마 `app` | 없음 | USAGE |
-| `regions`, `stores`, `categories`, `product_groups`, `products`, `store_products`, `promotions` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| `regions`, `stores`, `categories`, `product_groups`, `products` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| `store_products` | 없음 | SELECT, INSERT, UPDATE(`store_label`, `active`) |
+| `promotions` | 없음 | SELECT, INSERT, UPDATE(`title`, `description`, `active`) |
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
 | `price_sources` | 없음 | SELECT, INSERT |
-| `price_records` | 없음 | SELECT, INSERT, UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`만) |
+| `price_records` | 없음 | SELECT, INSERT, UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 트리거 규칙상 직접 설정은 거부된다) |
 | `admin_users` | 없음 | SELECT (쓰기 경로는 T05에서 정한다) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
 | `auth`·`storage` 스키마 | (Supabase 기본) | 없음 |
 
 - 표 소유자는 migration 역할(로컬·운영 모두 `postgres`). 소유자는 RLS를 적용받지 않으므로 API가 `postgres`로 접속하면 안 된다
-- `ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA app`에서 anon·authenticated·service_role 권한을 거둬 두었다. 다만 새 표에 `app_api` 권한은 자동으로 붙지 않는다. **새 표를 만드는 migration은 GRANT와 RLS·정책을 직접 넣는다**(테스트 `test_rls_enabled_on_every_domain_table`·`test_domain_tables_match_catalog`가 빠뜨림을 잡는다)
+- 기본 권한: 새 표·시퀀스는 PostgreSQL 기본값으로 소유자 외 권한이 없고, `app`에는 Supabase 스키마 단위 기본 권한이 없다. 함수는 기본값이 **PUBLIC EXECUTE**라서, 스키마 단위로는 거둘 수 없어 `ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`(**전역**)으로 거둔다. 이후 `postgres`가 만드는 함수는 어느 스키마든 PUBLIC EXECUTE 없이 생긴다. `public` 등 Supabase 스키마는 스키마 단위 기본 권한으로 anon·authenticated·service_role에 EXECUTE를 따로 주므로 그 역할들의 호출에는 영향이 없다(리뷰 1차 S2·S3-1에서 이전 설명이 틀렸던 것을 고침)
+- 후속 migration도 새 함수마다 `revoke all on function … from public`을 명시한다(운영 기본 권한이 다를 경우 대비). 테스트 `test_future_app_functions_get_no_public_execute`가 롤백 트랜잭션에서 새 함수를 만들어 anon·authenticated·service_role의 유효 EXECUTE가 없는지 본다
+- 새 표에 `app_api` 권한은 자동으로 붙지 않는다. **새 표를 만드는 migration은 GRANT와 RLS·정책을 직접 넣는다**(테스트 `test_rls_enabled_on_every_domain_table`·`test_domain_tables_match_catalog`가 빠뜨림을 잡는다)
 - 로그인 역할과 비밀번호는 migration·Git에 넣지 않는다. 로컬 만드는 법은 [DEVELOPMENT 3절](../DEVELOPMENT.md)
 - `app_api`는 migration이 만든다. 역할은 클러스터 전역 객체라 `db:reset` 뒤에도 남는다(2026-12-11 확인: reset 전후 OID 같음). migration은 있으면 속성만 확인하고, 위험 속성(LOGIN·SUPERUSER·BYPASSRLS 등)이 있으면 실패한다
 
@@ -131,9 +153,14 @@ erDiagram
 | 금액 상한 `MAX_PRICE_WON`(`app/db/schema.py`)을 가격 입력 검증에 적용. API `Won`은 40자리까지 받으므로 상한을 넘는 값은 DB가 아니라 API에서 422로 막는다 | T08 |
 | 소수 금액: `integer` 열은 `1290.5`를 **오류 없이 1291로 반올림**한다(테스트로 기록). 소수 거부는 `Won` 타입이 한다 | T08 |
 | "13일까지" → `14일 00:00+09:00` 변환 | T08 |
+| 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08 |
+| 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08 |
+| 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07 |
+| 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07 |
 | 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07 |
 | 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다) | T06·T08 |
 | 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
+| 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |
 
 ## 8. 미확인
 
