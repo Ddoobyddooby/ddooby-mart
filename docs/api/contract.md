@@ -96,7 +96,7 @@
 - 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다.
 - 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
 
-## 4. 목록 pagination (초안)
+## 4. 목록 pagination
 
 커서 방식. 가격 이력처럼 계속 쌓이는 목록에서 중복·누락을 줄이려는 선택이다.
 
@@ -105,7 +105,7 @@
 | 파라미터 | 규칙 |
 |---|---|
 | `limit` | 1~100, 기본 20. 범위 밖은 422 |
-| `cursor` | 이전 응답의 `next_cursor`. 최대 512자. 서버가 만든 불투명 값이라 클라이언트가 해석·조립하지 않는다. 해석 실패는 400 |
+| `cursor` | 이전 응답의 `next_cursor`. 최대 1024자(T06 리뷰 2차, 512자에서 올림). 서버가 만든 불투명 값이라 클라이언트가 해석·조립하지 않는다. 길이 초과·해석 실패는 400 |
 
 응답:
 
@@ -115,8 +115,18 @@
 
 - `next_cursor`가 `null`이면 마지막 페이지다.
 - `total`은 기본으로 주지 않는다(큰 테이블에서 count 비용). 관리자 목록에 필요하면 그 태스크에서 정한다.
-- 정렬 기준과 커서 인코딩(정렬 키 + id)은 엔드포인트별 구현(T06~)에서 정한다.
-- 구현: `app/core/pagination.py`의 `page_params`, `CursorPage[T]`. 아직 쓰는 엔드포인트는 없다(테스트 전용 경로로만 검증).
+- 정렬은 엔드포인트마다 서버가 고정한다(정렬 키 + `id`로 동점 없음). 클라이언트는 받은 순서대로 표시한다.
+- 커서 = base64url(JSON `{"k": <목록 종류>, "v": [발급 시점의 정렬 키…, id]}`), 패딩 없음(T06 리뷰 2차, `app/core/cursor.py`). 표준 keyset이다: 마지막 행의 정렬 키를 발급 시점 값으로 담고 `(정렬 키, id) > (커서 값)`으로 이어 조회한다. 커서가 가리킨 행이 그 뒤 이름이 바뀌거나 없어져도 경계는 그대로다(그 행이 없어도 400이 아니다).
+- 목록 종류와 정렬 키: `stores`·`admin-stores`·`admin-regions` = `[이름, id]`, `admin-categories` = `[sort_order, 이름, id]`.
+- **길이 상한 1024자 근거**: 커서 문자열 = base64url(UTF-8 JSON), 약 4/3배.
+  - 이름은 API 규칙상 정리 후 100자이고 제어 문자(Cc)가 없다. JSON(`ensure_ascii=False`)에서 한 글자는 최대 4바이트(4바이트 문자)이고, 이스케이프가 필요한 `"`·`\`는 2바이트다. 따라서 이름 부분은 최대 400바이트다.
+  - 나머지는 `{"k":"admin-categories","v":[9999,"`…`","<uuid 36자>"]}`로 약 77바이트다. 합 약 477바이트이고, base64url로 바꾸면 **약 636자**다(실측: 4바이트 문자 100자 636자, `"`·`\` 100자 370자, 한글 100자 503자).
+  - 이름 원문 길이는 DB 정규형 제약(`*_name_canonical`, 원문 1~100자, T06 리뷰 4차)이 보장하므로 DB 직접 입력에도 성립한다. DB가 받는 가장 넓은 문자는 제어 문자(`\u0001` 이스케이프 6바이트)이고 100자여도 903자로 상한 안이다(`test_cursor_bound_holds_for_every_db_storable_character`가 전 문자로 확인).
+  - 그래도 발급 커서가 상한을 넘으면 다음 쪽이 400이 될 커서를 내주지 않고 500 `INTERNAL_ERROR`와 로그 `cursor_over_limit kind=… length=…`를 남긴다(이름은 로그에 넣지 않는다).
+- 서명하지 않는다: 값을 바꿔도 시작 위치만 달라지고 필터·권한(활성만 등)은 서버가 매번 적용한다. 커서로 DB 행을 조회하지 않으므로 id 존재 여부도 드러나지 않는다.
+- 400 `BAD_REQUEST`: 1024자 초과, base64·JSON이 아님, 키가 `k`·`v` 외에 있음, 다른 목록의 커서, 값 개수·타입 불일치, 문자열의 NUL·짝 없는 서로게이트(U+D800~DFFF)·300자 초과, `sort_order`가 정수 0~9999 밖(bool·실수·문자열 포함), id가 UUID가 아님.
+- **목록이 바뀌는 중의 순회**: 페이지 사이에 행이 추가·수정·비활성화되면 행이 중복되거나, 바뀐 행이 빠질 수 있다. 정렬 키가 바뀐 행은 새 위치에서 다시 나오거나(뒤로 이동) 이번 순회에서 빠진다(앞으로 이동). 바뀌지 않은 행은 빠지지 않는다. 그 사이 앞쪽에 추가된 행은 이번 순회에서 보이지 않는다.
+- 구현: `app/core/pagination.py`(`page_params`, `CursorPage[T]`), `app/core/listing.py`(`limit + 1`로 다음 페이지 판단).
 
 ## 5. 관리자 인증 (T05, 2026-12-11)
 
@@ -155,6 +165,64 @@
 
 - `display_name`은 `string | null`(DB가 NULL이면 null, 2026-12-11 claude-main 결정). 웹은 null이면 "관리자"로 표시
 - 로그: 거부 분류(`auth_rejected reason=…`, `admin_forbidden`)와 요청 ID만. 토큰·claim 값·사용자 ID는 남기지 않는다
+
+## 5.1 지역·마트·카테고리 (T06, 2026-12-11 claude-main 최종 계약)
+
+**공개 API** — 인증 없음, 활성만. 캐시 정책은 기본값(T29에서 정리)
+
+| 요청 | 응답 항목 | 정렬·pagination |
+|---|---|---|
+| `GET /api/v1/regions` | `{id, code, name}` | 이름·id. 전체 반환(`next_cursor` 항상 null) |
+| `GET /api/v1/stores?region=<code>&limit&cursor` | `{id, region_code, name, address}` | 이름·id. 커서 |
+| `GET /api/v1/stores/{id}` | 위 항목 하나 | 비활성 마트, 비활성 지역의 마트, 없는 id → 404 |
+| `GET /api/v1/categories` | `{id, code, name, base_quantity, base_unit, sort_order}` | `sort_order`·이름·id. 전체 반환 |
+
+- 비활성 지역의 마트는 마트가 활성이어도 공개 목록·상세에서 빠진다. 없는 `region` 코드는 빈 목록
+
+**관리자 API** — `admin_api` 묶음(5절 관리자 경로 규칙), 비활성 포함, no-store
+
+| 요청 | 본문 | 비고 |
+|---|---|---|
+| `GET /admin/regions?active&limit&cursor` | — | 이름·id |
+| `POST /admin/regions` | `{code, name}` | 201 |
+| `PATCH /admin/regions/{id}` | `{name?, active?}` | `code`는 변경 불가 |
+| `GET /admin/stores?active&region_id&limit&cursor` | — | 이름·id |
+| `POST /admin/stores` | `{region_id, name, address?}` | 201. 없는·비활성 지역이면 422 `["body","region_id"]` |
+| `PATCH /admin/stores/{id}` | `{name?, address?, active?}` | `region_id` 변경 불가. `address: null`이면 지운다 |
+| `GET /admin/categories?active&limit&cursor` | — | `sort_order`·이름·id |
+| `POST /admin/categories` | `{code, name, base_quantity, base_unit, sort_order?}` | 201. `sort_order` 기본 0 |
+| `PATCH /admin/categories/{id}` | `{name?, base_quantity?, sort_order?, active?}` | `code`·`base_unit` 변경 불가 |
+
+- 응답 항목: 공개 필드 + `active`, `created_at`, `updated_at`. 관리자 마트는 `{id, region_id, region_code, name, address, active, created_at, updated_at}`
+- 삭제 없음. 비활성화·재활성화는 `PATCH {"active": false|true}`. 수정 200, 없는 id 404
+- PATCH: 보내지 않은 필드는 그대로. 본문 `{}`는 현재 값 200. 모르는 필드(`code`·`region_id`·`base_unit` 포함)와 null 불가 필드의 null은 422, 위치는 `["body","<필드>"]`. null을 받는 필드는 마트 `address`뿐(지우기)
+- **응답은 커밋 뒤에 보낸다.** 201·200을 받았으면 저장이 끝난 것이다. 이후 쓰기 API(T07·T08)도 같은 DB 의존성(`app/db/connection.py`의 `DB`)을 쓴다
+- 503 `DATABASE_UNAVAILABLE`일 때 저장 여부는 두 경우로 나뉜다(T06 리뷰 2차 S3-R1)
+  - DB가 문장이나 커밋을 거부한 경우(시간 초과·제약 위반으로 커밋이 실패): 저장되지 않는다
+  - 커밋 명령을 보낸 뒤 DB 응답을 받지 못한 경우(연결 끊김·네트워크): DB에서는 커밋됐을 수 있고, API는 이를 구별할 수 없다. 클라이언트는 다시 보내기 전에 목록·상세를 조회해 저장 여부를 확인한다(같은 코드·이름은 중복이면 409로 막힌다)
+- `active`는 JSON boolean만(`"false"` 문자열은 422). 쿼리 `?active=`는 `true`·`false`
+
+**입력 규칙**
+
+| 필드 | 규칙 |
+|---|---|
+| `code` | `^[a-z0-9][a-z0-9-]{0,63}$`, 생성 후 불변 |
+| `name` | 저장 전 공백(탭·개행 포함, Python `\s`)을 1칸으로 접고 앞뒤 제거, 정리 후 1~100자. 남은 제어 문자(Cc, NUL 포함)·서식 문자(Cf: U+200B·U+FEFF·U+202E·U+00AD·U+2060 등)·짝 없는 서로게이트는 422 |
+| `address` | 앞뒤 공백만 제거(안쪽 연속 공백 유지) 후 1~300자. 안쪽 탭·개행을 포함한 Cc·Cf·서로게이트는 422. 빈 문자열 422(지우려면 null), POST에서 생략하면 null |
+| `base_quantity` | 문자열 `^[0-9]{1,9}(\.[0-9]{1,3})?$`, 0 아님. 응답은 뒤쪽 0을 뺀 표기("100.500" → "100.5") |
+| `base_unit` | `g`·`mL`·`ea`, 생성 후 불변 |
+| `sort_order` | 정수 0~9999(문자열·bool 422) |
+
+**오류** — 제약 이름 → HTTP 매핑은 `app/db/integrity.py` 한 곳(T07·T08이 항목을 더한다). 등록되지 않은 제약 위반은 500으로 둔다
+
+| 상황 | status · code | `details[].loc` |
+|---|---|---|
+| 지역·카테고리 코드 중복 | 409 `CONFLICT` | `["body","code"]` |
+| 같은 지역 마트 이름 중복(비활성 포함, 대소문자·공백·NFC 차이 무시) | 409 `CONFLICT` | `["body","name"]` |
+| 형식·범위·불변 필드 | 422 `VALIDATION_ERROR` | `["body","<필드>"]` |
+| 없는·비활성 `region_id`로 마트 생성 | 422 `VALIDATION_ERROR` | `["body","region_id"]` |
+| 없는 id | 404 `NOT_FOUND` | — |
+| 깨진 커서 | 400 `BAD_REQUEST` | — |
 
 ## 6. 상태 확인
 

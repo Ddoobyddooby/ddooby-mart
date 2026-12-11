@@ -50,9 +50,9 @@ erDiagram
 | 표 | 주요 열 | 주요 제약 |
 |---|---|---|
 | `admin_users` | `user_id`, `display_name`, `active` | `user_id` UNIQUE, FK `auth.users(id)` RESTRICT. JWT 검증·비활성 거부는 T05 |
-| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$` |
-| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 이름 중복 여부는 정하지 않았다(T06) |
-| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부) |
+| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$`. `code` 불변(`regions_immutable_columns`), 이름 정규형(`regions_name_canonical`) (T06) |
+| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 같은 지역 안 이름 중복 금지(비활성 포함, `stores_region_name_key` = `(region_id, app.store_name_key(name))` 고유 인덱스). `region_id` 불변(`stores_immutable_columns`). 이름·주소 정규형(`stores_name_canonical`, `stores_address_canonical`) (T06) |
+| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부). `code`·`base_unit` 불변(`categories_immutable_columns`), `sort_order` 0~9999(`categories_sort_order_range`), 이름 정규형(`categories_name_canonical`) (T06) |
 | `product_groups` | `category_id`, `name`, `active` | `(category_id, name)` UNIQUE |
 | `products` | `group_id`, `product_type`, `name`, `brand`, `manufacturer`, `origin`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `attributes`, `active` | `product_type` STANDARD·FRESH. STANDARD는 수량 필수, FRESH는 생략 가능. 수량·단위 짝, 기준 단위 재정의 짝, `attributes`는 JSON 객체 |
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
@@ -133,7 +133,11 @@ erDiagram
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
 |---|---|---|
 | 스키마 `app` | 없음 | USAGE |
-| `regions`, `stores`, `categories`, `product_groups`, `products` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| `regions` | 없음 | SELECT, INSERT, UPDATE(`name`, `active`) (T06) |
+| `stores` | 없음 | SELECT, INSERT, UPDATE(`name`, `address`, `active`) (T06) |
+| `categories` | 없음 | SELECT, INSERT, UPDATE(`name`, `base_quantity`, `sort_order`, `active`) (T06) |
+| `product_groups`, `products` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| 함수 `app.store_name_key(text)` | 없음 | EXECUTE(마트 이름 고유 인덱스 식이라 INSERT·UPDATE하는 역할에 필요) (T06) |
 | `store_products` | 없음 | SELECT, INSERT, UPDATE(`store_label`, `active`) |
 | `promotions` | 없음 | SELECT, INSERT, UPDATE(`title`, `description`, `active`) |
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
@@ -151,6 +155,44 @@ erDiagram
 - 로그인 역할과 비밀번호는 migration·Git에 넣지 않는다. 로컬 만드는 법은 [DEVELOPMENT 3절](../DEVELOPMENT.md)
 - `app_api`는 migration이 만든다. 역할은 클러스터 전역 객체라 `db:reset` 뒤에도 남는다(2026-12-11 확인: reset 전후 OID 같음). migration은 있으면 속성만 확인하고, 위험 속성(LOGIN·SUPERUSER·BYPASSRLS 등)이 있으면 실패한다
 
+### 마트 이름 중복 판정 (T06)
+
+`app.store_name_key(name)` = 유니코드 NFKC → 연속 공백(탭·개행 포함) 1칸 → 앞뒤 공백 제거 → `lower()`, collation `pg_c_utf8` 고정(T06 리뷰 1차, claude-main 결정). 같은 한글이 조합형·완성형으로 들어와도, 전각 영숫자(ＯＯ마트)·특수 공백(U+3000·NBSP)이 섞여도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 접은 뒤 앞뒤를 지우므로 앞뒤 탭·개행도 키에 남지 않는다(API를 거치지 않는 이관·직접 입력도 같은 규칙). 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
+
+**이름·주소 정규형 (T06 리뷰 4차, codex S2-R3)**
+
+- DB도 API 정리 결과와 같은 값만 받는다. 이름(`regions`·`stores`·`categories`의 `*_name_canonical`)은 원문 1~100자, 공백은 U+0020 한 칸만, 앞뒤·연속 공백 없음. 주소(`stores_address_canonical`)는 null이거나 원문 1~300자, 앞뒤 공백 문자 없음
+- 공백 집합은 API(Python `re` `\s` = `str.isspace()`)와 정확히 같다: U+0009~000D, U+001C~001F, U+0020, U+0085, U+00A0, U+1680, U+2000~200A, U+2028·2029, U+202F, U+205F, U+3000. 테스트가 전 집합을 확인한다
+- 이유: T04 `*_name_length`는 `btrim` 뒤 길이만 봐서, 앞뒤 공백을 붙인 원문(315자·814자)이 저장되고 그 원문을 정렬 키로 담는 목록 커서가 상한(1024자)을 넘을 수 있었다. 원문 길이를 제한해 커서 길이를 데이터로 묶는다. T04 제약은 그대로 둔다(새 제약이 더 엄격)
+- 제어·서식 문자(Cc·Cf) 거부는 API·웹 몫이다. DB가 받는 가장 넓은 문자(제어 문자, JSON 6바이트)로도 커서는 903자다
+- **기존 행 정규화(T06 리뷰 5차)**: 같은 migration이 제약을 걸기 전에 기존 이름을 API 규칙대로 고친다(공백 문자 연속 → 한 칸, 앞뒤 제거). 주소는 앞뒤 공백 문자를 지우고, 남는 것이 없으면 null로 만든다. 값이 바뀌는 행만 UPDATE한다. 이름 키는 이미 공백을 접어 계산하므로 새 충돌은 생기지 않는다. 예외는 U+001C~001F로, Python에서는 공백이지만 PG 정규식 `\s`·NFKC에서는 공백이 아니다. 이 문자 때문에 같은 지역 안에서 이름이 같아지면 migration 전체가 실패한다(합치지 않는다). 테스트 `tests/db/test_t06_migration_upgrade.py`(임시 데이터베이스에서 T04 → 비정규 데이터 → T06)
+- **운영 이관 전 확인 쿼리**(T04 데이터가 있는 DB에 T06을 적용하기 전에 실행한다. 결과가 0행이어야 한다)
+
+```sql
+-- 1) 정규화한 뒤에도 비거나 100자를 넘는 이름
+select 'regions' t, id, name from app.regions where char_length(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')) not between 1 and 100
+union all select 'stores', id, name from app.stores where char_length(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')) not between 1 and 100
+union all select 'categories', id, name from app.categories where char_length(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' ')) not between 1 and 100;
+-- 2) 정규화한 뒤 300자를 넘는 주소
+select id, address from app.stores
+where char_length(regexp_replace(address, '^[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+|[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+$', '', 'g')) > 300;
+-- 3) 정규화한 뒤 같은 지역에서 키가 겹치는 마트(T06 키 함수와 같은 식)
+select region_id, k, count(*) from (
+  select region_id, lower(btrim(regexp_replace(normalize(btrim(regexp_replace(name, '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]+', ' ', 'g'), ' '), nfkc) collate pg_c_utf8, '\s+', ' ', 'g'), ' ')) k
+  from app.stores) x
+group by region_id, k having count(*) > 1;
+```
+
+**collation 선택과 운영 점검**
+
+- 키 함수의 대소문자·공백 판정은 DB 기본 collation(로컬은 ICU `en_US.UTF-8`)이 아니라 PG17 내장 provider의 `pg_c_utf8`로 고정한다. ICU·libc 버전이나 운영 DB 로케일과 무관하게 PostgreSQL에 포함된 유니코드 표로 판정하므로, 환경마다 키가 달라지지 않는다. 언어별 특례(터키어 `İ` 등)는 없다. 대상 데이터(한글·영문 지점명)에는 필요 없다
+- 운영 확인: `select collname, collprovider, collversion from pg_collation where collname = 'pg_c_utf8';` → provider `b`(builtin)가 있어야 한다(PG17 이상). 참고로 DB 기본 collation은 `select datcollate, datlocprovider, datcollversion from pg_database where datname = current_database();`
+- 유니코드 표(NFKC·대소문자)는 PostgreSQL 메이저 업그레이드 때 바뀔 수 있다. 업그레이드 뒤, 또는 collation 버전 불일치 경고가 나오면 `REINDEX INDEX CONCURRENTLY app.stores_region_name_key;`를 실행한다. 새 키로 중복이 생겨 실패하면 해당 마트를 관리자가 정리(이름 변경·비활성은 이름을 계속 차지하므로 이름 변경)한 뒤 다시 실행한다
+
+### seed (`supabase/seed.sql`, 로컬 `db:reset` 전용, T06)
+
+지역 `dasan-jigeum`(다산동 지금지구) 1개, 카테고리 8개(정육 100 g, 채소 100 g, 과일 100 g, 쌀 1000 g, 계란 1 ea, 라면 1 ea, 우유 100 mL, 음료 100 mL). 마트는 없다(실데이터 T30). 테스트는 seed에 기대지 않는다(고유 코드로 자기 행을 만든다). 운영 DB에는 넣지 않는다(`supabase db push`에 `--include-seed`를 쓰지 않는다).
+
 ## 7. API(T06~T09)가 이어받는 것
 
 | 항목 | 담당 |
@@ -167,7 +209,10 @@ erDiagram
 | 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07 |
 | 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07 |
 | 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07 |
-| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다) | T06·T08 |
+| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08 |
+| **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08·T09 |
+| 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T07·T09 |
+| 비활성 카테고리는 공개 목록에서 빠진다. 그 카테고리 상품을 어떻게 보일지 | T07 |
 | 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
 | `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09·F-11(T21~) |
 | 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |

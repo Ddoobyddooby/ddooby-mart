@@ -307,3 +307,16 @@ def test_admin_lookup_runs_once_per_request(env: Env) -> None:
     env.admins.rows[user] = "운영자"
     assert env.get(sign(env.key, claims(sub=str(user)))).status_code == 200
     assert env.admins.calls == [user]  # 라우터 의존성 + 엔드포인트 인자 → 한 번만 조회
+
+
+def test_every_admin_route_forbids_non_admin(env: Env) -> None:
+    # 유효한 토큰이지만 관리자가 아니면 모든 관리자 경로가 403이고, 본문 처리·DB 쓰기 전에 끝난다.
+    app = cast(FastAPI, env.client.app)
+    token = sign(env.key)
+    for path, method in admin_operations(app):
+        concrete = re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)
+        response = env.client.request(
+            method, concrete, headers={"Authorization": f"Bearer {token}"}, json={}
+        )
+        assert response.status_code == 403, (method, path, response.text)
+        assert response.json()["error"]["code"] == "FORBIDDEN"
