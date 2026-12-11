@@ -1,0 +1,181 @@
+# DB 스키마 (T04)
+
+> 상태: 2026-12-11 T04 · 작성 claude-2 · 근거 [PLAN 3.1·3.3절](../PLAN.md), [SPEC 6·8절](../../SPEC.md), T04 사전 테스트 전략(`.claude-out/T04-test-plan.md`)
+> migration: [`supabase/migrations/20261211090000_t04_domain_schema.sql`](../../supabase/migrations/20261211090000_t04_domain_schema.sql) · 상수: `apps/api/app/db/schema.py` · 테스트: `apps/api/tests/db/`
+
+## 1. 원칙
+
+| 항목 | 규칙 | 근거 |
+|---|---|---|
+| 스키마 위치 | 도메인 표는 전용 스키마 **`app`**. Data API(`config.jsonc` `api.schemas`)에 넣지 않는다. `public`은 쓰지 않는다 | Supabase가 `public`에 새로 만드는 표마다 anon·authenticated에 전체 권한(TRUNCATE 포함)을 주는 기본 권한이 걸려 있다. 테스트 전략 R1, claude-main 결정 1 |
+| 접근 | `anon`·`authenticated`·`service_role`·`PUBLIC`에 `app` 스키마 USAGE부터 없다. 표·열·함수 권한도 없다 | PLAN 2절 "도메인 데이터는 FastAPI 경유" |
+| 실행 역할 | API는 묶음 역할 **`app_api`**(NOLOGIN)를 받은 로그인 역할로 접속한다. NOBYPASSRLS, 비소유자, CREATE 없음 | PLAN 3.3절, claude-main 결정 2 |
+| RLS | 모든 표에서 켠다. 정책은 `app_api` 전용 `app_api_all` 하나. 주 방어선은 스키마 권한이고 RLS는 추가 방어선이다. 행 단위 규칙(관리자별 제한 등)은 없다 | 테스트 전략 5절 1 |
+| 제약 이름 | 모든 PK·FK·UNIQUE·CHECK에 명시적 이름. 트리거 오류도 `CONSTRAINT` 이름을 붙인다. API(T08)는 **SQLSTATE + 제약 이름**으로 HTTP 오류에 매핑한다 | R16 |
+| 삭제 | 모든 FK `ON DELETE RESTRICT`(CASCADE·SET NULL 없음). 지역·마트·카테고리·상품군·상품·마트별 상품·행사는 삭제 대신 `active=false` | R11 |
+| 시각 | 전부 `timestamptz`. 기간은 **시작 포함·종료 제외** `[valid_from, valid_until)`. "13일까지"는 `valid_until = 14일 00:00+09:00`(변환은 T08) | SPEC 6절, R10 |
+| 금액 | KRW `integer`. **0 < 금액 ≤ 99,999,999**. 정상가가 있으면 정상가 ≥ 판매가. 정상가를 모르면 NULL | 2026-12-11 사용자 결정 |
+| 수량 | `numeric(12,3)`. `> 0` **그리고 `<> 'NaN'`**(PostgreSQL에서 `'NaN' > 0`은 참이다) | claude-main 결정 3, R7 |
+| migration | 전진 전용. down migration 없음. 잘못은 새 migration으로 고친다 | 테스트 전략 3.2절 |
+
+## 2. ERD (T04 범위)
+
+```mermaid
+erDiagram
+  REGIONS ||--o{ STORES : contains
+  CATEGORIES ||--o{ PRODUCT_GROUPS : classifies
+  PRODUCT_GROUPS ||--o{ PRODUCTS : contains
+  PRODUCTS ||--o{ PRODUCT_BARCODES : identifies
+  PRODUCTS ||--o{ PRODUCT_ALIASES : has
+  PRODUCTS ||--o{ STORE_PRODUCTS : maps
+  STORES ||--o{ STORE_PRODUCTS : sells
+  STORES ||--o{ PROMOTIONS : offers
+  STORES o|--o{ PRICE_SOURCES : "observed at"
+  PRICE_SOURCES ||--o{ PROMOTIONS : documents
+  PRICE_SOURCES ||--o{ PRICE_RECORDS : documents
+  STORE_PRODUCTS ||--o{ PRICE_RECORDS : "tracks (store_product_id, store_id)"
+  PROMOTIONS o|--o{ PRICE_RECORDS : "applies (promotion_id, store_id)"
+  PRICE_RECORDS o|--o| PRICE_RECORDS : "supersedes (same store_product)"
+  AUTH_USERS ||--o| ADMIN_USERS : "maps"
+  ADMIN_USERS ||--o{ PRICE_SOURCES : created_by
+  ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
+```
+
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_items·review_logs(T11~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 **지금 만들지 않는다**. collection_items를 만드는 migration에서 FK와 함께 추가한다(데이터가 있으면 `NOT VALID` → `VALIDATE CONSTRAINT`).
+
+## 3. 표
+
+모든 표: `id uuid` PK(`gen_random_uuid()`), `created_at timestamptz not null default now()`. 수정 가능한 표는 `updated_at`(트리거 `app.touch_updated_at`이 갱신).
+
+| 표 | 주요 열 | 주요 제약 |
+|---|---|---|
+| `admin_users` | `user_id`, `display_name`, `active` | `user_id` UNIQUE, FK `auth.users(id)` RESTRICT. JWT 검증·비활성 거부는 T05 |
+| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$` |
+| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 이름 중복 여부는 정하지 않았다(T06) |
+| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부) |
+| `product_groups` | `category_id`, `name`, `active` | `(category_id, name)` UNIQUE |
+| `products` | `group_id`, `product_type`, `name`, `brand`, `manufacturer`, `origin`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `attributes`, `active` | `product_type` STANDARD·FRESH. STANDARD는 수량 필수, FRESH는 생략 가능. 수량·단위 짝, 기준 단위 재정의 짝, `attributes`는 JSON 객체 |
+| `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
+| `product_aliases` | `product_id`, `alias` | `(product_id, alias)` UNIQUE. 정규화·검색 인덱스는 T07 |
+| `store_products` | `store_id`, `product_id`, `store_label`, `active` | `(store_id, product_id)` UNIQUE, `(id, store_id)` UNIQUE(복합 FK 대상). **`store_id`·`product_id` 불변**(트리거 `store_products_immutable_columns`, 실행 역할은 `store_label`·`active`만 UPDATE). 다른 상품이면 새 매핑을 만들고 기존 매핑을 비활성화한다 |
+| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래 |
+| `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE. **`store_id`·`source_id`·`valid_from`·`valid_until` 항상 불변**(트리거 `promotions_immutable_columns`, 실행 역할은 `title`·`description`·`active`만 UPDATE). 기간·출처를 고치려면 새 행사를 만들고 기존 행사를 비활성화한다 |
+| `price_records` | 4절 | 4절 |
+
+행사 불변 범위 판단(리뷰 1차): "가격이 연결된 뒤에만 불변"은 연결 여부를 확인하는 트리거와 연결 직전·직후 경합 처리가 더 필요하다. "항상 불변"은 열 권한 + 단순 트리거로 끝나고, 가격이 붙기 전 오타도 새 행사 등록으로 고칠 수 있어 잃는 것이 작다. 그래서 항상 불변을 택했다.
+
+**출처와 마트**(리뷰 1차 S1, 재리뷰 1 S1): RECEIPT·PRICE_TAG·FLYER는 마트 필수(`price_sources_store_required`). 마트가 지정된 출처는 **같은 마트의 가격·행사에만** 붙는다(`price_records_source_store_match`, `promotions_source_store_match`, SQLSTATE 23000). MANUAL·BULK_IMPORT는 마트를 비우면 어느 마트에나 붙는 공유 출처이고, 지정하면 그 마트 전용이다. 출처의 `store_id`·`source_type`은 소유자도 바꿀 수 없다(`price_sources_immutable_columns`), 실행 역할은 출처 UPDATE 권한이 없다.
+
+가격·행사 INSERT 트리거가 출처를 **찾지 못하면** 공유 출처로 넘기지 않고 23503 `price_records_source_id_fkey`/`promotions_source_id_fkey`로 끝낸다. 이전에는 아직 커밋 안 된 다른 마트 출처가 트리거에는 안 보이고(공유로 통과), 다른 잠금을 기다리는 사이 커밋되어 뒤의 FK 검사만 통과하는 경합이 있었다. 방식 선택: 복합 FK는 "출처 마트가 NULL이거나 가격 마트와 같다"를 표현할 수 없고, 출처 행 잠금(`FOR KEY SHARE`)은 실행 역할에 출처 UPDATE 권한을 줘야 해서 택하지 않았다. 대신 (1) 안 보이면 거부, (2) 보인 출처의 마트·유형은 불변, (3) 삭제는 FK RESTRICT로 판정이 바뀔 수 없게 했다. 테스트 `test_*_with_concurrently_committed_foreign_source_rejected`(출처 커밋을 다른 잠금 대기 중에 끼워 넣는 결정적 재현).
+
+단위 코드: `g`, `kg`, `mL`, `L`, `ea`(개·봉 등 낱개), `bunch`(단), `net`(망), `pack`(팩). kg→g, L→mL 환산, 단·망·팩은 실제 내용량을 확인했을 때만 환산한다(환산은 T09).
+
+## 4. 가격 기록 `price_records`
+
+| 열 | 의미 |
+|---|---|
+| `store_id`, `store_product_id` | `store_id`를 중복 보관하고 복합 FK `(store_product_id, store_id) → store_products(id, store_id)` |
+| `promotion_id` | NULL 가능. 복합 FK `(promotion_id, store_id) → promotions(id, store_id)`로 **다른 마트 행사를 붙일 수 없다**. `price_type = 'PROMOTION'`이면 필수 |
+| `source_id` | 필수(BR-013). 직접 입력도 MANUAL 출처 행을 만든다 |
+| `price_type` | REGULAR·PROMOTION·MEMBER·CARD·BULK·MULTIBUY·CLEARANCE |
+| `sale_price` | 실결제액. MULTIBUY는 `buy_count`개를 살 때 내는 금액이고 `buy_count + free_count`개를 받는다(1+1 = buy 1, free 1) |
+| (MULTIBUY 정상가) | `regular_price`는 `sale_price`와 **같은 수량(산 수량 `buy_count`개)**을 정상가로 살 때 금액이다. 예: 1+1 1,000원, 1개 정상가 1,000원 → `sale_price=1000`, `regular_price=1000`. 받는 총량으로 나눈 단위가격·할인 효과는 T09가 계산한다 |
+| `regular_price` | 같은 수량을 정상가로 살 때 금액. 모르면 NULL |
+| `quantity`, `quantity_unit`, `pack_count` | 구매 단위 1개의 내용량(예: 120 g × 5입이면 `quantity=120`, `pack_count=5`). 받는 총량 = `quantity × pack_count × (buy_count + free_count)`, MULTIBUY가 아니면 × 1 |
+| `buy_count`, `free_count` | MULTIBUY일 때만, 둘 다 필수·양수. 다른 타입이면 둘 다 NULL |
+| `conditions` | 회원·카드 등 조건. JSON 객체만 |
+| `observed_at` | 관측 시각(필수) |
+| `valid_from`, `valid_until` | 유효 기간. 하나 또는 둘 다 NULL 허용(기간 불명) |
+| `published_at` | 공개 시각. NOT NULL. **서버가 정한다**(아래 "시각의 의미"). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 새 migration으로 완화한다 |
+| `idempotency_key` | 필수, UNIQUE. `^[A-Za-z0-9._:-]{8,128}$`, **대소문자 구분**, 공백 불가 |
+| `supersedes_id` | 정정 대상. UNIQUE(한 기록은 한 번만 정정), 자기 자신 금지, 복합 FK `(supersedes_id, store_product_id)`로 **같은 마트별 상품만**. 대상은 이 행보다 **먼저 존재**해야 한다(같은 문장의 앞 행 포함). 없으면 23503 `price_records_supersedes_fkey` |
+| `superseded_at` | 이 기록을 정정한 새 기록의 `published_at`과 같은 값. 정정 INSERT의 AFTER 트리거가 원본에 설정한다. 직접 설정·변경 불가 |
+| `created_by` | 입력한 관리자(FK admin_users). 값의 정당성(JWT의 관리자인지)은 API 책임(T05·T08) |
+| `created_at` | `published_at`과 같은 사건 시각(서버가 정함) |
+| `revoked_at`, `revoked_by`, `revoke_reason` | 철회. 셋 다 NULL이거나 셋 다 값(사유 1~500자). 철회 요청은 `revoked_at`에 아무 값이나 넣고, 서버가 원본 잠금 뒤 시각으로 덮어쓴다 |
+
+불변 이력 규칙(트리거 `app.price_records_guard_*`, 소유자 역할에도 적용):
+
+| 규칙 | 제약 이름 (SQLSTATE 23000) |
+|---|---|
+| 철회 열·`superseded_at` 말고는 어떤 열도 수정할 수 없다(`supersedes_id` 포함) | `price_records_immutable` |
+| `superseded_at`은 정정 행이 있을 때 NULL → 정정본 `published_at` 한 번만 | `price_records_superseded_requires_correction` |
+| 철회·정정 표시 시각은 공개 시각 이후 | `price_records_revoked_after_published`, `price_records_superseded_after_published`(CHECK) |
+| 철회는 최종 상태다. 되돌리기·다시 철회 불가 | `price_records_revoked_is_final` |
+| 철회된 가격은 정정할 수 없다. 다시 올리려면 새 가격 기록을 만든다(2026-12-11 사용자 결정) | `price_records_supersedes_not_revoked` |
+| 이미 정정된 원본은 철회할 수 없다. 최신 정정본을 철회한다 | `price_records_revoke_not_superseded` |
+| 새 기록은 철회·정정된 상태로 시작할 수 없다 | `price_records_insert_not_revoked`, `price_records_insert_not_superseded` |
+
+순환이 없는 이유: 정정 대상은 정정 행보다 먼저 있어야 하고 `supersedes_id`는 바꿀 수 없다. 그래서 정정 그래프는 삽입 순서를 따른다. 한 INSERT 문장에서 두 행이 서로를 가리키면 앞 행의 대상이 아직 없어 거부된다(리뷰 1차 S1).
+
+**시각의 의미**(재리뷰 1 S2): `created_at`·`published_at`·`superseded_at`·`revoked_at`은 클라이언트가 정하지 않는다. 실행 역할은 이 열들의 INSERT 권한이 없고(42501), 소유자가 값을 넣어도 트리거가 덮어쓴다. 값은 **정정 대상·철회 대상 행 잠금을 얻은 뒤의 `clock_timestamp()`**다. 트랜잭션 시작 시각(`now()`)을 쓰면, 먼저 시작한 READ COMMITTED 트랜잭션이 뒤에 커밋된 원본을 정정·철회할 때 정정본·철회 시각이 원본 공개 시각보다 앞섰다. 지금은 원본이 잠금 전에 커밋돼 있어야 하므로 `원본.published_at ≤ 정정본.published_at = 원본.superseded_at`, `published_at ≤ revoked_at`이 성립한다(테스트 `test_correction_and_revocation_never_precede_original`).
+- 이 시각은 **커밋 시각이 아니다.** 시각이 더 이른 행이 더 늦게 커밋될 수 있다. 그래서 `published_at > 마지막 동기화 시각` 같은 증분 동기화 커서로 쓰면 늦게 커밋된 행을 영구히 놓친다. 표시·감사용으로만 쓴다(T09·F-11 넘김)
+- 한 트랜잭션 안 여러 행은 서로 다른 시각을 갖는다(행마다 `clock_timestamp()`)
+
+철회·정정 경합(리뷰 1차 S2): 정정 INSERT는 원본을 `FOR UPDATE`로 잠그고, 끝나면 원본의 `superseded_at`을 **갱신**한다. 철회도 원본 행을 갱신하므로 두 작업은 언제나 같은 행의 쓰기 충돌이다.
+
+| 격리 수준 | 진 쪽의 결과 |
+|---|---|
+| READ COMMITTED(기본) | 잠금을 기다린 뒤 최신 행을 보고 `price_records_revoke_not_superseded` 또는 `price_records_supersedes_not_revoked`(23000) |
+| REPEATABLE READ · SERIALIZABLE | 스냅샷 이후 다른 트랜잭션이 갱신한 행을 쓰려 해서 `40001`(serialization failure) |
+
+어느 수준이든 한쪽만 커밋된다(테스트 `test_x4_*`, 세 수준 × 두 순서 × 잠금 대기/먼저 읽은 스냅샷). T08은 40001을 재시도 가능한 충돌(409)로 다룬다. `FOR UPDATE`를 빼면 READ COMMITTED에서 진 쪽의 오류가 `price_records_revoked_is_final`로 바뀌어 `test_x4_blocked_second_transaction_loses[read_committed-revoke]`가 실패한다(2026-12-11 확인).
+
+## 5. 바코드
+
+- `raw_code`: 입력·스캔한 원본 숫자열. ASCII 숫자 **8·12·13·14자리**만(`product_barcodes_raw_code_format`). 앞자리 0을 보존하려고 `text`. 하이픈·공백 제거 같은 입력 정리는 API(T07) 책임
+- `gtin`: `app.normalize_gtin(raw_code)`로 만드는 생성 열. **GTIN-14로 왼쪽 0 채움**. UNIQUE(`product_barcodes_gtin_key`). 그래서 UPC-A `012345678905`와 EAN-13 `0012345678905`는 같은 `00012345678905`가 되어 두 번 들어가지 않는다
+- 체크 숫자: `app.gtin_check_digit_valid(gtin)` CHECK(`product_barcodes_gtin_check_digit`)로 **DB에서 거부**한다. API도 같은 규칙으로 먼저 422를 낼 수 있다(T07)
+- 한 상품에 바코드 여러 개 허용
+
+## 6. 역할과 권한
+
+| 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
+|---|---|---|
+| 스키마 `app` | 없음 | USAGE |
+| `regions`, `stores`, `categories`, `product_groups`, `products` | 없음 | SELECT, INSERT, UPDATE (DELETE 없음 → 비활성화) |
+| `store_products` | 없음 | SELECT, INSERT, UPDATE(`store_label`, `active`) |
+| `promotions` | 없음 | SELECT, INSERT, UPDATE(`title`, `description`, `active`) |
+| `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
+| `price_sources` | 없음 | SELECT, INSERT (UPDATE 없음. 마트·유형은 소유자에게도 불변) |
+| `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
+| `admin_users` | 없음 | SELECT (쓰기 경로는 T05에서 정한다) |
+| 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
+| TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
+| `auth`·`storage` 스키마 | (Supabase 기본) | 없음 |
+
+- 표 소유자는 migration 역할(로컬·운영 모두 `postgres`). 소유자는 RLS를 적용받지 않으므로 API가 `postgres`로 접속하면 안 된다
+- 기본 권한: 새 표·시퀀스는 PostgreSQL 기본값으로 소유자 외 권한이 없고, `app`에는 Supabase 스키마 단위 기본 권한이 없다. 함수는 기본값이 **PUBLIC EXECUTE**라서, 스키마 단위로는 거둘 수 없어 `ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`(**전역**)으로 거둔다. 이후 `postgres`가 만드는 함수는 어느 스키마든 PUBLIC EXECUTE 없이 생긴다. `public` 등 Supabase 스키마는 스키마 단위 기본 권한으로 anon·authenticated·service_role에 EXECUTE를 따로 주므로 그 역할들의 호출에는 영향이 없다(리뷰 1차 S2·S3-1에서 이전 설명이 틀렸던 것을 고침)
+- 후속 migration도 새 함수마다 `revoke all on function … from public`을 명시한다(운영 기본 권한이 다를 경우 대비). 테스트 `test_future_app_functions_get_no_public_execute`가 롤백 트랜잭션에서 새 함수를 만들어 anon·authenticated·service_role의 유효 EXECUTE가 없는지 본다
+- 새 표에 `app_api` 권한은 자동으로 붙지 않는다. **새 표를 만드는 migration은 GRANT와 RLS·정책을 직접 넣는다**(테스트 `test_rls_enabled_on_every_domain_table`·`test_domain_tables_match_catalog`가 빠뜨림을 잡는다)
+- 로그인 역할과 비밀번호는 migration·Git에 넣지 않는다. 로컬 만드는 법은 [DEVELOPMENT 3절](../DEVELOPMENT.md)
+- `app_api`는 migration이 만든다. 역할은 클러스터 전역 객체라 `db:reset` 뒤에도 남는다(2026-12-11 확인: reset 전후 OID 같음). migration은 있으면 속성만 확인하고, 위험 속성(LOGIN·SUPERUSER·BYPASSRLS 등)이 있으면 실패한다
+
+## 7. API(T06~T09)가 이어받는 것
+
+| 항목 | 담당 |
+|---|---|
+| 제약 이름 → HTTP 409/422 매핑. 예: `*_key` UNIQUE → 409, CHECK·FK·트리거(23000) → 422/409 | T08(가격), T06·T07(카탈로그) |
+| 금액 상한 `MAX_PRICE_WON`(`app/db/schema.py`)을 가격 입력 검증에 적용. API `Won`은 40자리까지 받으므로 상한을 넘는 값은 DB가 아니라 API에서 422로 막는다 | T08 |
+| 소수 금액: `integer` 열은 `1290.5`를 **오류 없이 1291로 반올림**한다(테스트로 기록). 소수 거부는 `Won` 타입이 한다 | T08 |
+| "13일까지" → `14일 00:00+09:00` 변환 | T08 |
+| 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08 |
+| 출처를 찾지 못한 23503(`*_source_id_fkey`)은 "출처 없음 또는 아직 커밋 안 됨"이다. 출처 등록과 가격 등록을 같은 트랜잭션에서 하면 생기지 않는다 | T08 |
+| 전역 함수 기본 권한 때문에 `postgres`가 만드는 함수(`public` 포함)에 PUBLIC EXECUTE가 없다. Supabase 내부 역할(`supabase_auth_admin`·`authenticator`·`supabase_storage_admin`)이 함수를 부르게 하려면(예: Auth hook) EXECUTE를 명시한다. anon·authenticated·service_role은 `public` 스키마 단위 기본 권한으로 영향 없음(재리뷰 1 R1) | T05 |
+| 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08 |
+| 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08 |
+| 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07 |
+| 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07 |
+| 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07 |
+| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다) | T06·T08 |
+| 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
+| `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09·F-11(T21~) |
+| 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |
+
+## 8. 미확인
+
+- 운영(cloud) Supabase의 실제 기본 권한·`postgres` 역할 속성. 로컬과 같다고 가정했다. Preview·운영 반영 때 `tests/db/test_privileges.py`를 그 DB에 다시 돌린다(T10)
+- 운영에서 API 로그인 역할을 만들고 비밀번호를 보관하는 절차(Render 환경변수 예정). 운영 반영은 사용자 승인 절차
+- Supabase CLI 3.6.0이 migration 파일을 한 트랜잭션으로 실행하는지. 그래서 운영 인덱스 추가에 `CREATE INDEX CONCURRENTLY`를 쓸 수 있는지(현재 표는 비어 있어 해당 없음)
+- 연결 풀러(Supavisor) 사용 시 로그인 역할 이름 형식
+- 상품 중복 기준(정규화 키 열)은 두지 않았다(T07이 정하면 열을 더한다)

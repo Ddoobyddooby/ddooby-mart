@@ -29,10 +29,15 @@
   - 확인 메모(2026-12-10, claude-2, 브랜치 `feat/T03-fastapi-health`): uv + Python 3.13 FastAPI 뼈대(`apps/api/app/{api,core,db,modules}`), `/health/live`·`/health/ready`(DB 읽기 전용 `SELECT 1`, 실패·미설정 503), `/openapi.json`·`/docs`, `/api/v1` 라우터 골격, 공통 오류 응답·request id·커서 pagination 초안, 금액 문자열 타입(`Won`·`DecimalStr`, 2026-12-10 사용자 확정 반영) → [API 계약 초안](api/contract.md). ruff·pyright(strict)·pytest 종료 0, 실제 로컬 DB로 ready 200 확인. 미확인: Windows 실행, timeout·idempotency·breaking change 정책(T10), 운영 `/docs` 노출 여부. QA 대기(codex-main API 계약 검토).
   - QA(2026-12-10, claude-main 기록): codex-main 독립 리뷰 S1·S2·S3 → 재리뷰 1·2 반영 보류 유지 → 사용자 예외 승인으로 readiness 단순화(d8d2714) → 재리뷰 3 **통과**. 남는 위험(사용자 수용): TCP는 살아 있고 PG만 무응답이면 확인 작업 1개가 남고 그동안 readiness 503 — 강제 정리 기한은 T10. PR #3.
 
-- [ ] **T04** claude-2 — ERD, FK, 가격 이력, unique, role 및 migration reset 검증
+- [x] **T04** claude-2 — ERD, FK, 가격 이력, unique, role 및 migration reset 검증
   - 선행: T03; 담당 경로 후보: `supabase/migrations, apps/api/app/db`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략 및 독립 리뷰: 무결성.
+  - 결정(2026-12-11 사용자): T04 동안 공유 로컬 DB 유지(DB 작업 탭은 claude-2 하나), T06~T08 전에 worktree별 테스트 DB 분리 재검토. 금액 상한 99,999,999원, 정상가 ≥ 판매가, 철회 후 정정 불가 → SPEC 6절.
+  - 사전 테스트 전략(2026-12-11): codex-main이 OpenAI 보안 필터로 응답 차단 → claude-review 대행 → [T04-test-plan](../.claude-out/T04-test-plan.md). 반영: 전용 스키마 `app`, 최소 권한 실행 역할, NaN 거부, 이력 복합 FK, GTIN-14 정규화.
+  - 확인 메모(2026-12-11, claude-2, 브랜치 `feat/T04-db-schema`): migration 1개(표 12개, `app_api` 역할, RLS·권한 회수, 불변 이력 트리거) → [스키마 문서](db/schema.md). `db:reset` 연속 2회 종료 0, 스키마 덤프 동일, `db diff` 변경 없음, reset 뒤 역할 유지. DB 포함 `api:check` 555 통과(claude-main 재실행 동일, 실행 뒤 app 행 0·테스트 역할 0·anon/authenticated/service_role 권한 0). 미확인: 운영 cloud 기본 권한, CLI의 migration 트랜잭션 실행 여부, 풀러 로그인 역할 형식, Windows. QA 대기: 듀얼 리뷰(codex-main + claude-review, WORKFLOW 8.8).
+  - QA(2026-12-11, claude-main 기록): 듀얼 리뷰(WORKFLOW 8.8, codex-main은 `/new` 새 대화로 진행). 1차 codex-main 반영 보류(S1 정정 순환·마트별 상품 재매핑·타 마트 출처, S2 RR 경합·함수 기본 권한) / claude-review S2 3·S3 6 → 수정 b44d8ad → 재리뷰 1: claude-review 통과, codex-main 보류 유지(S1 출처 조회 경합, S2 시간 역전) → 수정 4ac5847 → 재리뷰 2 **둘 다 통과**. 원문 [codex](../.codex-out/T04-review.md) · [claude-review](../.claude-out/T04-review.md). 최종 DB 포함 api:check 626 통과(claude-2·claude-main·codex-main 격리 DB).
+  - 넘김(상세 [스키마 문서](db/schema.md) 7절): T05 내부 역할(Auth hook 등) 함수 EXECUTE 명시 grant · T07 products 식별 열 불변, 매장 내 바코드 · T08 40001 재시도·시계 역행 CHECK 오류의 재시도 응답 매핑, 출처-가격 기간 불일치, 기간 불명 행사 확정 흐름, 출처 UUID 재사용 금지(운영 이관 포함) · T09 정정 체인 대표가, published_at을 증분 커서로 쓰지 않기(F-11) · T17 한 트랜잭션 내 행별 공개 시각, 공개 흐름 변경 시 published_at 규칙. 후속 BEFORE 트리거는 guard_* 뒤 실행 순서 주의.
 
 - [ ] **T05** claude-1/2 — 관리자 JWT·권한, 비관리자 거부 및 DB 역할 검증
   - 선행: T02,T03,T04; 담당 경로 후보: `web/admin/login, api/core/security`

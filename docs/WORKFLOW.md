@@ -93,7 +93,7 @@ claude-review는 리뷰 탭이며 지적 사항을 직접 고칠 수 있다. cla
 
 | 상황 | 방식 | 판정 |
 |---|---|---|
-| codex-main이 리뷰를 진행할 수 없음(사용량 한도, 탭 무응답, 세션 장애 등) | **대행**: claude-review 단독 독립 리뷰 | claude-review 판정이 codex-main 판정을 대신한다 |
+| codex-main이 리뷰를 진행할 수 없음(사용량 한도, 탭 무응답, 세션 장애, OpenAI 보안 필터의 응답 차단 등) | **대행**: claude-review 단독 독립 리뷰 | claude-review 판정이 codex-main 판정을 대신한다 |
 | 보안·인증·권한, 데이터 무결성·DB 변경, 가격 계산 같은 결정적 로직, 핵심 수용 기준 등 회귀 영향이 큼 | **듀얼**: codex-main과 claude-review가 각자 리뷰 | 둘 다 `통과`여야 통과. 하나라도 반영 보류면 보류 |
 
 - 요청서는 8.2절 형식에 `대행` 또는 `듀얼`과 그 사유를 더한다. 결과는 `.claude-out/<태스크ID>-review.md`에 둔다. 형식·심각도·재리뷰 횟수는 8.3·8.6절과 같다
@@ -102,5 +102,6 @@ claude-review는 리뷰 탭이며 지적 사항을 직접 고칠 수 있다. cla
 - 수정 후 판정: claude-review가 고친 코드는 스스로 최종 통과시키지 않는다. S2·S3 수정은 claude-main이 diff를 확인하고, S0·S1 수정은 codex-main이 재검증한다. codex-main이 없으면 사용자 승인을 받는다
 - 병합: 결과 파일·수정 커밋·검증 결과를 claude-main에 전달하며 병합을 요청한다. claude-main이 반영 보류 여부를 확인한 뒤 병합한다
 - 듀얼 독립성: 두 리뷰어는 자기 결과를 쓰기 전에 상대 결과를 읽지 않는다. 판정이 엇갈리면 claude-main이 양쪽 근거를 나란히 정리해 사용자에게 보고하고, 위험 수용은 사용자가 결정한다
+- 보안 필터 대비(2026-12-11 사용자 결정): codex-main은 태스크·리뷰마다 새 대화(`/new`)로 시작해 이전 보안 리뷰 맥락이 쌓이지 않게 한다. 인증·권한·개인정보처럼 보안 비중이 큰 리뷰(T05·T12 등)는 처음부터 claude-review에 맡기고, 그 밖의 리뷰는 codex-main에 먼저 보내 막히면 대행으로 넘긴다
 - 대행 사후 처리: codex-main 복귀 후 claude-main이 사후 리뷰 필요 여부를 판단해 TASKS 확인 메모에 남긴다
 - claude-review는 중대한 문제를 claude-main에 즉시 공유한다. 구현 탭에 수정을 맡길 때는 claude-main을 거친다
