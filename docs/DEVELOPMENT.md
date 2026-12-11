@@ -31,7 +31,7 @@ pnpm db:start          # Docker 실행 중이어야 함. 처음엔 이미지 내
 | `pnpm install` | 의존성 설치(Supabase CLI 포함) | 종료 0 |
 | `pnpm db:start` | 로컬 Supabase 실행 | 종료 0 |
 | `pnpm db:status` | 로컬 주소·키 확인 | 종료 0 |
-| `pnpm db:reset` | **로컬 DB만** 초기화 후 migration·seed 재적용 (`--local` 고정) | 종료 0 (migration 0개) |
+| `pnpm db:reset` | **로컬 DB만** 초기화 후 migration·seed 재적용 (`--local` 고정) | 종료 0 (migration 0개). 2026-12-11 T04: migration 1개, 2회 연속 종료 0 |
 | `pnpm db:stop` | 로컬 Supabase 중지 | 종료 0 |
 | `pnpm lint` / `typecheck` / `test` / `build` | 모든 workspace의 같은 이름 스크립트 실행 | 종료 0 — **검사 대상 workspace 없음, 실제 검사는 미확인** |
 | `pnpm lint` / `typecheck` / `test` / `build` (T02 이후) | apps/web: ESLint(eslint-config-next) · `next typegen && tsc --noEmit` · Vitest · `next build` | 2026-12-10 T02 종료 0 — apps/web 실제 검사 |
@@ -49,14 +49,57 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래) |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T04 이후 DB 변수 없이 159 통과 · 396 건너뜀 |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버 `:8000`. 탭별 포트는 `pnpm api:dev --port 8002` | `/health/live` 200 확인 |
 
 - 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
   `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
-- `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`.
+- `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`. T04부터는 아래 API 로그인 역할로 접속한다.
 - 루트 `pnpm lint`/`test`(pnpm -r)는 아직 apps/api를 포함하지 않는다. 합칠지는 T10(CI)에서 정한다.
+
+### DB 스키마·역할 (T04, 2026-12-11 macOS arm64 확인)
+
+스키마 설명은 [docs/db/schema.md](db/schema.md). 도메인 표는 `app` 스키마에 있고 Data API에는 노출되지 않는다.
+
+**역할**
+
+| 역할 | 용도 | 만드는 곳 |
+|---|---|---|
+| `postgres` | migration 역할(표 소유자). 테스트의 `TEST_DATABASE_URL` | Supabase 기본 |
+| `app_api` (NOLOGIN) | API 실행 권한 묶음 | migration |
+| `ddooby_api` (LOGIN, 로컬 예시 이름) | API가 실제로 접속하는 역할. `app_api`를 받는다 | 각자 로컬에서 직접. **비밀번호는 Git·셸 기록에 남기지 않는다** |
+
+로컬 API 로그인 역할 만들기(한 번만. 역할은 `db:reset` 뒤에도 남는다):
+
+```bash
+docker exec -it supabase_db_ddooby-mart psql -U postgres -d postgres
+```
+```sql
+create role ddooby_api login inherit;
+grant app_api to ddooby_api;
+\password ddooby_api
+```
+
+`\password`는 입력을 화면·기록에 남기지 않는다. 그다음 `apps/api/.env`의 `DATABASE_URL`을 `postgresql://ddooby_api:<정한 비밀번호>@127.0.0.1:54322/postgres`로 둔다. API가 `postgres`로 접속하면 RLS·최소 권한이 무의미해지므로(`postgres`는 BYPASSRLS·표 소유자) 쓰지 않는다.
+
+**DB 테스트** (`apps/api/tests/db/`, 2026-12-11 결과)
+
+| 변수 | 값 | 없으면 |
+|---|---|---|
+| `TEST_DATABASE_URL` | migration 역할 접속 문자열. 로컬 `postgresql://postgres:postgres@127.0.0.1:54322/postgres` | DB 테스트 전체 건너뜀. **있으면 반드시 실행하고, 닿지 못하면 실패** |
+| `TEST_SUPABASE_URL` · `TEST_SUPABASE_PUBLISHABLE_KEY` | `http://127.0.0.1:54321` · `pnpm db:status`의 `PUBLISHABLE_KEY`(로컬 공개 키) | Data API HTTP 확인(3건)만 건너뜀 |
+
+```bash
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
+pnpm api:check
+```
+→ 555 통과(DB 테스트 395 포함), 두 번 연속 실행해도 같은 결과, 실행 뒤 `app` 표 행 수 0·테스트 역할 0개.
+
+- API 실행 역할 검증은 **실제 로그인**으로 한다. 테스트 세션이 시작될 때 `postgres`로 임의 이름(`ddooby_api_test_*`)·임의 비밀번호의 로그인 역할을 만들어 `app_api`를 주고, 끝나면 지운다
+- 데이터는 테스트마다 트랜잭션 롤백. 동시성 테스트(X1~X4)만 커밋하고 끝에 자기 행을 지운다. 시드에 기대지 않는다
+- 테스트는 `db:reset`을 부르지 않는다. 테스트 중에는 `auth.users`에 임시 사용자 1명을 만들었다 지운다
 
 ### 아직 없는 명령 (담당 태스크에서 추가)
 
@@ -85,9 +128,12 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 - **결정(2026-12-10, 사용자)**: 로컬 Supabase **하나를 worktree들이 공유**한다 (고정 포트, 한 번에 하나만 실행).
   DB 작업이 겹치기 시작하는 T04에서 다시 판단한다. 대안: Supabase CLI 3.6의 실험 기능(worktree마다 별도 스택).
   공유하는 동안 `pnpm db:reset`은 다른 worktree의 로컬 데이터도 지우므로, 실행 전 claude-main에 알린다.
+- **결정(2026-12-11, 사용자)**: T04 동안에도 공유 로컬 DB를 유지한다. DB를 만지는 탭이 claude-2 하나라 `db:reset`을 반복해도 된다. worktree별 DB 분리는 T06~T08에서 DB 탭이 늘 때 다시 판단한다
+  (후보: 같은 클러스터의 테스트 전용 데이터베이스. 단 `admin_users → auth.users` FK 때문에 auth 스키마가 없는 DB에는 그대로 적용되지 않는다).
 
 ## 6. 미확인
 
 - Windows에서의 설치·실행 (Docker Desktop, corepack, uv)
 - 앱이 생긴 뒤의 lint/typecheck/test/build 실제 검사: apps/web은 T02에서 확인, apps/api는 T03
 - 원격(Preview/Production) Supabase · Vercel · Render 연결
+- 운영(cloud) Supabase의 기본 권한·`postgres` 속성이 로컬과 같은지, 운영 API 로그인 역할 생성·비밀번호 보관 절차(T04 미확인, [schema 8절](db/schema.md))
