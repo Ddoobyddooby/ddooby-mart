@@ -50,7 +50,7 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T06 이후 DB 변수 없이 235 통과 · 588 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T06 이후 DB 변수 없이 235 통과 · 603 건너뜀 |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버. 포트를 안 주면 uvicorn 기본 `:8000`, 탭별 포트는 `pnpm api:dev --port 8002`(스크립트에 `--port`가 없어 인자가 하나만 들어간다, T05 리뷰 S3-6) | `/health/live` 200 확인 |
 
@@ -160,7 +160,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 ```
-→ 823 통과(2026-12-11 T06 리뷰 수정 1차 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 235 통과 · 588 건너뜀.
+→ 838 통과(2026-12-11 T06 리뷰 수정 2차 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 235 통과 · 603 건너뜀.
 
 ### 배포 점검 목록 — 운영 Auth (T05 리뷰 S2-2·S3-5·S3-7)
 

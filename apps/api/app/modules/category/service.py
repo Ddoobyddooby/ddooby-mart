@@ -1,6 +1,6 @@
 import uuid
 
-from app.core.cursor import decode_cursor, invalid_cursor
+from app.core.cursor import decode_cursor
 from app.core.listing import page
 from app.db.connection import Conn, Row
 from app.db.integrity import integrity_errors
@@ -20,11 +20,14 @@ def list_admin(
 ) -> tuple[list[Row], str | None]:
     after = None
     if cursor:
-        after = repository.sort_key(conn, decode_cursor(cursor, ADMIN_CURSOR))
-        if after is None:
-            raise invalid_cursor()
+        order, name, category_id = decode_cursor(
+            cursor, ADMIN_CURSOR, ["sort_order", "str", "uuid"]
+        )
+        assert isinstance(order, int) and isinstance(name, str)
+        assert isinstance(category_id, uuid.UUID)
+        after = (order, name, category_id)
     rows = repository.list_admin(conn, active, after, limit + 1)
-    return page(rows, limit, ADMIN_CURSOR)
+    return page(rows, limit, ADMIN_CURSOR, lambda r: [r["sort_order"], r["name"], r["id"]])
 
 
 def create(conn: Conn, body: CategoryCreate) -> Row:

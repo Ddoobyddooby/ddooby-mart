@@ -13,11 +13,6 @@ def list_public(conn: Conn) -> list[Row]:
     ).fetchall()
 
 
-def sort_key(conn: Conn, region_id: uuid.UUID) -> tuple[str, uuid.UUID] | None:
-    row = conn.execute("select name, id from app.regions where id = %s", (region_id,)).fetchone()
-    return (row["name"], row["id"]) if row else None
-
-
 def list_admin(
     conn: Conn, active: bool | None, after: tuple[str, uuid.UUID] | None, limit: int
 ) -> list[Row]:

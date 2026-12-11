@@ -5,6 +5,7 @@
 - 공개 목록은 다른 탭·seed 데이터와 섞여 있으므로 "내 행이 있다/없다"로만 확인한다
 """
 
+import base64
 import json
 import secrets
 import threading
@@ -483,25 +484,49 @@ def test_category_cursor_walks_in_order(api: Api) -> None:
     ]
 
 
+def raw_cursor(payload: object) -> str:
+    """서버 인코딩을 거치지 않은 커서(조작·이전 형식 재현용)."""
+    data = json.dumps(payload, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+SOME_ID = str(uuid.uuid4())
+
+
 @pytest.mark.parametrize(
     "cursor",
     [
         "not-a-cursor!",
         "e30",  # {}
-        encode_cursor("admin-stores", uuid.uuid4()),  # 다른 목록의 커서
-        "eyJrIjoic3RvcmVzIn0",  # {"k":"stores"} id 없음
-        "eyJrIjoic3RvcmVzIiwiaWQiOiJub3QtdXVpZCJ9",  # {"k":"stores","id":"not-uuid"}
-        "eyJrIjoic3RvcmVzIiwidiI6WyJ4IiwiMSJdfQ",  # 이전 형식 {"k":"stores","v":["x","1"]}
+        "abc" + chr(0) + "def",
+        "A" * 1025,  # 길이 상한 초과
+        raw_cursor([1, 2]),
+        raw_cursor({"k": "stores"}),
+        raw_cursor({"k": "admin-stores", "v": ["x", SOME_ID]}),  # 다른 목록
+        raw_cursor({"k": "stores", "v": ["x"]}),  # 개수
+        raw_cursor({"k": "stores", "v": [1, SOME_ID]}),  # 타입
+        raw_cursor({"k": "stores", "v": ["x", "not-uuid"]}),
+        raw_cursor({"k": "stores", "v": ["a" + chr(0) + "b", SOME_ID]}),  # NUL
+        raw_cursor({"k": "stores", "v": ["x" * 301, SOME_ID]}),  # 문자열 길이
+        raw_cursor({"k": "stores", "id": SOME_ID}),  # 이전(1차 수정) 형식
+        raw_cursor({"k": "stores", "v": ["x", SOME_ID], "extra": 1}),
     ],
 )
 def test_broken_cursor_is_400(api: Api, cursor: str) -> None:
     r = api.client.get(f"{PUBLIC}/stores", params={"cursor": cursor})
-    assert error_of(r)[:2] == (400, "BAD_REQUEST")
+    assert error_of(r)[:2] == (400, "BAD_REQUEST"), r.text
+
+
+@pytest.mark.parametrize("order", [-1, 10000, 2**40, 2**70, True, 1.5, "1"])
+def test_category_cursor_sort_order_out_of_range_is_400(api: Api, order: object) -> None:
+    cursor = raw_cursor({"k": "admin-categories", "v": [order, "x", SOME_ID]})
+    r = api.client.get(f"{ADMIN}/categories", params={"cursor": cursor})
+    assert error_of(r)[:2] == (400, "BAD_REQUEST"), r.text
 
 
 @pytest.mark.parametrize("url", [f"{ADMIN}/regions", f"{ADMIN}/categories"])
 def test_admin_list_rejects_cursor_of_other_list(api: Api, url: str) -> None:
-    other = encode_cursor("stores", uuid.uuid4())
+    other = encode_cursor("stores", ["x", uuid.uuid4()])
     assert error_of(api.client.get(url, params={"cursor": other}))[:2] == (400, "BAD_REQUEST")
 
 
@@ -594,7 +619,7 @@ def test_cursor_from_longest_names_walks_every_list(api: Api, filler: str) -> No
         for _ in range(500):
             params: dict[str, str | int] = {"limit": 1}
             if cursor:
-                assert len(cursor) <= 512
+                assert len(cursor) <= 1024
                 params["cursor"] = cursor
             r = api.client.get(url, params=params)
             assert r.status_code == 200, r.text
@@ -613,34 +638,76 @@ def test_cursor_from_longest_names_walks_every_list(api: Api, filler: str) -> No
     assert mine == names
 
 
-@pytest.mark.parametrize(
-    "url",
-    [f"{PUBLIC}/stores", f"{ADMIN}/stores", f"{ADMIN}/regions", f"{ADMIN}/categories"],
-)
-def test_cursor_to_missing_row_is_400(api: Api, url: str) -> None:
-    kind = {
-        f"{PUBLIC}/stores": "stores",
-        f"{ADMIN}/stores": "admin-stores",
-        f"{ADMIN}/regions": "admin-regions",
-        f"{ADMIN}/categories": "admin-categories",
-    }[url]
-    region = api.region()  # 다른 목록의 실제 id
-    for target in (str(uuid.uuid4()), region["id"] if "regions" not in url else str(uuid.uuid4())):
-        r = api.client.get(url, params={"cursor": encode_cursor(kind, uuid.UUID(target))})
-        assert error_of(r)[:2] == (400, "BAD_REQUEST"), (url, r.text)
+CURSOR_KIND = {
+    f"{PUBLIC}/stores": "stores",
+    f"{ADMIN}/stores": "admin-stores",
+    f"{ADMIN}/regions": "admin-regions",
+    f"{ADMIN}/categories": "admin-categories",
+}
 
 
-@pytest.mark.parametrize(
-    "cursor",
-    [
-        "abc\x00def",
-        "eyJrIjoic3RvcmVzIiwiaWQiOiJcdTAwMDAifQ",  # {"k":"stores","id":"\u0000"}
-        "eyJrIjoic3RvcmVzIiwiaWQiOjEyMzQ1Njc4OTAxMjM0NTY3ODkwfQ",  # id가 큰 정수
-    ],
-)
-def test_cursor_with_nul_or_wrong_type_is_400(api: Api, cursor: str) -> None:
-    r = api.client.get(f"{PUBLIC}/stores", params={"cursor": cursor})
-    assert error_of(r)[:2] == (400, "BAD_REQUEST")
+@pytest.mark.parametrize("url", list(CURSOR_KIND))
+def test_cursor_row_need_not_exist(api: Api, url: str) -> None:
+    # 커서는 발급 시점의 정렬 키로 이어 간다. 가리킨 행이 없어도(삭제·다른 표 id) 400이 아니다
+    region = api.region()
+    keys: list[object] = ["", uuid.uuid4()]
+    if url.endswith("categories"):
+        keys = [0, "", uuid.uuid4()]
+    params: dict[str, str] = {"cursor": encode_cursor(CURSOR_KIND[url], keys)}
+    if url.endswith("stores"):
+        api.store(region["id"], "남은 마트")
+        params["region" if url.startswith(PUBLIC) else "region_id"] = (
+            region["code"] if url.startswith(PUBLIC) else region["id"]
+        )
+    r = api.client.get(url, params=params)
+    assert r.status_code == 200, r.text
+    if url.endswith("stores"):
+        assert [s["name"] for s in r.json()["items"]] == ["남은 마트"]
+
+
+@pytest.mark.parametrize("scope", ["public", "admin"])
+@pytest.mark.parametrize(("renamed", "expected_rest"), [("Zulu", ["Bravo", "Charlie"])])
+def test_renaming_cursor_row_does_not_skip_unchanged_rows(
+    api: Api, scope: str, renamed: str, expected_rest: list[str]
+) -> None:
+    region = api.region()
+    ids = {
+        name: api.store(region["id"], name).json()["id"] for name in ("Alpha", "Bravo", "Charlie")
+    }
+    if scope == "public":
+        url, params = f"{PUBLIC}/stores", {"region": region["code"]}
+    else:
+        url, params = f"{ADMIN}/stores", {"region_id": region["id"]}
+    first = api.client.get(url, params={**params, "limit": 1}).json()
+    assert [s["name"] for s in first["items"]] == ["Alpha"]
+    assert api.patch("stores", ids["Alpha"], {"name": renamed}).status_code == 200
+    rest: list[str] = []
+    cursor = first["next_cursor"]
+    while cursor:
+        page = api.client.get(url, params={**params, "limit": 1, "cursor": cursor}).json()
+        rest += [s["name"] for s in page["items"]]
+        cursor = page["next_cursor"]
+    # 바뀌지 않은 행은 빠지지 않는다. 바뀐 행은 새 위치에서 다시 나올 수 있다(계약 4절)
+    assert [n for n in rest if n != renamed] == expected_rest
+
+
+def test_renaming_cursor_row_earlier_does_not_repeat_unchanged_rows(api: Api) -> None:
+    region = api.region()
+    ids = {
+        name: api.store(region["id"], name).json()["id"] for name in ("Bravo", "Charlie", "Delta")
+    }
+    first = api.client.get(
+        f"{ADMIN}/regions", params={"limit": 1}
+    )  # 다른 목록과 무관함 확인용 호출
+    assert first.status_code == 200
+    params = {"region_id": region["id"]}
+    page1 = api.client.get(f"{ADMIN}/stores", params={**params, "limit": 2}).json()
+    assert [s["name"] for s in page1["items"]] == ["Bravo", "Charlie"]
+    assert api.patch("stores", ids["Charlie"], {"name": "Aaa"}).status_code == 200
+    page2 = api.client.get(
+        f"{ADMIN}/stores", params={**params, "limit": 2, "cursor": page1["next_cursor"]}
+    ).json()
+    assert [s["name"] for s in page2["items"]] == ["Delta"]
 
 
 # ── 이름·주소의 NUL·제어·서식 문자 ──

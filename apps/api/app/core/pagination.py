@@ -27,7 +27,10 @@ def page_params(
         int, Query(ge=1, le=MAX_LIMIT, description=f"한 번에 받을 개수 (1~{MAX_LIMIT})")
     ] = DEFAULT_LIMIT,
     cursor: Annotated[
-        str | None, Query(max_length=512, description="이전 응답의 next_cursor")
+        str | None,
+        Query(
+            description="이전 응답의 next_cursor. 1024자 초과·해석 실패는 400(app/core/cursor.py)"
+        ),
     ] = None,
 ) -> PageParams:
     return PageParams(limit=limit, cursor=cursor)
