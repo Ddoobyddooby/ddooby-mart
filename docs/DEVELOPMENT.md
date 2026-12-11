@@ -72,7 +72,8 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | 통합 web / api | 3000 / 8000 | 없음 |
 | claude-1 web / api | 3001 / 8001 | 없음 |
 | claude-2 web / api | 3002 / 8002 | 없음 |
-| QA web / api | 3003 / 8003 | 없음 |
+| codex-main(QA) web / api | 3003 / 8003 | 없음 |
+| claude-review web / api | 3004 / 8004 | 미확인 |
 | Supabase API · DB · Studio · Mailpit · Analytics | 54321 · 54322 · 54323 · 54324 · 54327 | 없음 |
 
 ## 5. 격리 원칙
