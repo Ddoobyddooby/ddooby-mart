@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildResponseHeaders,
+  buildUpstreamHeaders,
+  buildUpstreamUrl,
+  isAdminPath,
+  isSameOriginRequest,
+  proxyErrorResponse,
+} from "./api-proxy";
+
+const BASE = new URL("http://127.0.0.1:8000");
+
+describe("buildUpstreamUrl", () => {
+  it("경로와 쿼리를 API 주소로 옮긴다", () => {
+    expect(buildUpstreamUrl(BASE, "/api/v1/admin/me", "")?.toString()).toBe("http://127.0.0.1:8000/api/v1/admin/me");
+    expect(buildUpstreamUrl(BASE, "/api/v1/products", "?q=%EA%B3%84%EB%9E%80&limit=10")?.toString()).toBe(
+      "http://127.0.0.1:8000/api/v1/products?q=%EA%B3%84%EB%9E%80&limit=10",
+    );
+  });
+
+  it("API_BASE_URL에 경로가 있어도 /api/v1은 호스트 기준", () => {
+    expect(buildUpstreamUrl(new URL("http://api.internal:9000/ignored/"), "/api/v1/regions", "")?.toString()).toBe(
+      "http://api.internal:9000/api/v1/regions",
+    );
+  });
+
+  it.each([
+    "/api/v1",
+    "/api/v1/",
+    "/api/v2/x",
+    "/health/ready",
+    "/api/v1/../../health/ready",
+    "/api/v1/./admin",
+    "/api/v1/%2e%2e/health",
+    "/api/v1/admin%2Fme",
+    "/api/v1/admin%5cme",
+    "/api/v1//evil.example/x",
+    "/api/v1/admin/me%00",
+    "/api/v1/a b",
+  ])("거부: %s", (pathname) => {
+    expect(buildUpstreamUrl(BASE, pathname, "")).toBeNull();
+  });
+});
+
+describe("isAdminPath", () => {
+  it.each([
+    ["/api/v1/admin", true],
+    ["/api/v1/admin/me", true],
+    ["/api/v1/administrator", false],
+    ["/api/v1/products", false],
+  ])("%s → %s", (pathname, expected) => {
+    expect(isAdminPath(pathname)).toBe(expected);
+  });
+});
+
+describe("buildUpstreamHeaders", () => {
+  const incoming = new Headers({
+    host: "localhost:3001",
+    cookie: "sb-127-auth-token=secret",
+    authorization: "Bearer attacker-supplied",
+    "content-type": "application/json",
+    accept: "application/json",
+    "accept-language": "ko-KR",
+    origin: "http://localhost:3001",
+    referer: "http://localhost:3001/admin",
+    "x-forwarded-for": "1.2.3.4",
+    "x-request-id": "abc-123",
+  });
+
+  it("허용 목록 헤더와 세션 토큰만 넘긴다", () => {
+    const headers = buildUpstreamHeaders(incoming, "session.jwt.token");
+    expect(Object.fromEntries(headers)).toEqual({
+      accept: "application/json",
+      "accept-language": "ko-KR",
+      "content-type": "application/json",
+      "x-request-id": "abc-123",
+      authorization: "Bearer session.jwt.token",
+    });
+  });
+
+  it("세션이 없으면 Authorization 없음(브라우저가 보낸 값도 버림)", () => {
+    const headers = buildUpstreamHeaders(incoming, null);
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.has("cookie")).toBe(false);
+    expect(headers.has("host")).toBe(false);
+  });
+
+  it("형식이 다른 X-Request-ID는 버린다", () => {
+    const headers = buildUpstreamHeaders(new Headers({ "x-request-id": "bad idé" }), null);
+    expect(headers.has("x-request-id")).toBe(false);
+  });
+});
+
+describe("buildResponseHeaders", () => {
+  const upstream = new Headers({
+    "content-type": "application/json",
+    "cache-control": "public, max-age=60",
+    etag: '"v1"',
+    "set-cookie": "a=b",
+    server: "uvicorn",
+    "x-request-id": "r1",
+    "www-authenticate": "Bearer",
+    "access-control-allow-origin": "*",
+  });
+
+  it("관리자 경로는 no-store, 검증자 제거", () => {
+    expect(Object.fromEntries(buildResponseHeaders(upstream, { admin: true }))).toEqual({
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-request-id": "r1",
+      "www-authenticate": "Bearer",
+    });
+  });
+
+  it("공개 경로는 API의 캐시 헤더 유지, set-cookie·server 등은 버림", () => {
+    const headers = buildResponseHeaders(upstream, { admin: false });
+    expect(headers.get("cache-control")).toBe("public, max-age=60");
+    expect(headers.get("etag")).toBe('"v1"');
+    expect(headers.has("set-cookie")).toBe(false);
+    expect(headers.has("server")).toBe(false);
+    expect(headers.has("access-control-allow-origin")).toBe(false);
+  });
+});
+
+describe("isSameOriginRequest", () => {
+  it.each([
+    [{ host: "localhost:3001", origin: "http://localhost:3001" }, true],
+    [{ host: "LOCALHOST:3001", origin: "http://localhost:3001" }, true],
+    [{ host: "internal:3001", "x-forwarded-host": "mart.example", origin: "https://mart.example" }, true],
+    [{ host: "localhost:3001", "sec-fetch-site": "same-origin" }, true],
+    [{ host: "localhost:3001", origin: "https://evil.example" }, false],
+    [{ host: "localhost:3001", origin: "http://localhost:3002" }, false],
+    [{ host: "localhost:3001", origin: "null" }, false],
+    [{ host: "localhost:3001", origin: "not a url" }, false],
+    [{ host: "localhost:3001", origin: "file://localhost:3001" }, false],
+    [{ host: "localhost:3001" }, false],
+    [{ host: "localhost:3001", "sec-fetch-site": "cross-site" }, false],
+    [{ host: "localhost:3001", "sec-fetch-site": "same-site" }, false],
+    [{ origin: "http://localhost:3001" }, false],
+  ])("%j → %s", (headers, expected) => {
+    expect(isSameOriginRequest(new Headers(headers))).toBe(expected);
+  });
+});
+
+describe("proxyErrorResponse", () => {
+  it("공통 오류 형식·no-store·X-Request-ID", async () => {
+    const response = proxyErrorResponse(403, "FORBIDDEN", "허용하지 않는 요청입니다.", { requestId: "r9" });
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("x-request-id")).toBe("r9");
+    await expect(response.json()).resolves.toEqual({
+      error: { code: "FORBIDDEN", message: "허용하지 않는 요청입니다.", details: [], request_id: "r9" },
+    });
+  });
+});
