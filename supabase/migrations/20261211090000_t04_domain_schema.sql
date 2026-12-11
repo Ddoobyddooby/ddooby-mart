@@ -39,6 +39,13 @@ comment on schema app is 'ddooby-mart 도메인 데이터. Data API에 노출하
 revoke all on schema app from public;
 grant usage on schema app to app_api;
 
+-- 함수는 PostgreSQL 기본값으로 PUBLIC에 EXECUTE가 붙는다. 이 기본값은 스키마 단위 ALTER DEFAULT
+-- PRIVILEGES로는 거둘 수 없어서(스키마 단위는 전역 기본값에 더하기만 한다) postgres의 전역 기본 권한에서
+-- 거둔다. 이후 postgres가 만드는 함수는 어느 스키마든 PUBLIC EXECUTE 없이 생긴다. public 등 Supabase
+-- 스키마는 스키마 단위 기본 권한으로 anon·authenticated·service_role에 EXECUTE를 따로 주므로 영향이 없다.
+-- 표·시퀀스는 전역 기본값이 원래 소유자 전용이고 app에는 스키마 단위 기본 권한이 없어 따로 둘 것이 없다.
+alter default privileges for role postgres revoke execute on functions from public;
+
 -- ───────────────────────────── 함수 ─────────────────────────────
 -- 바코드 원본(8·12·13·14자리 ASCII 숫자)을 GTIN-14로 왼쪽 0 채움. 형식이 다르면 NULL.
 create function app.normalize_gtin(raw_code text)
@@ -282,6 +289,9 @@ create table app.price_sources (
   constraint price_sources_source_type_allowed
     check (source_type in ('MANUAL', 'BULK_IMPORT', 'FLYER', 'RECEIPT', 'PRICE_TAG')),
   constraint price_sources_label_length check (char_length(btrim(label)) between 1 and 200),
+  -- 영수증·가격표·전단지는 특정 마트의 문서다. MANUAL·BULK_IMPORT는 마트를 비우면 공유 출처.
+  constraint price_sources_store_required
+    check (source_type not in ('RECEIPT', 'PRICE_TAG', 'FLYER') or store_id is not null),
   constraint price_sources_store_id_fkey foreign key (store_id)
     references app.stores (id) on delete restrict,
   constraint price_sources_created_by_fkey foreign key (created_by)
@@ -291,6 +301,8 @@ create index price_sources_store_id_idx on app.price_sources (store_id) where st
 create index price_sources_created_by_idx on app.price_sources (created_by);
 comment on table app.price_sources is
   '가격·행사 출처(BR-013). 직접 입력도 MANUAL 출처 행을 만든다. 수집 문서 연결은 T11 이후 열 추가';
+comment on column app.price_sources.store_id is
+  '출처가 속한 마트. 지정하면 같은 마트의 가격·행사에만 붙는다. NULL은 MANUAL·BULK_IMPORT 공유 출처만';
 
 create table app.promotions (
   id uuid not null default gen_random_uuid(),
@@ -340,9 +352,10 @@ create table app.price_records (
   observed_at timestamptz not null,
   valid_from timestamptz,
   valid_until timestamptz,
-  published_at timestamptz,
+  published_at timestamptz not null default now(),
   idempotency_key text not null,
   supersedes_id uuid,
+  superseded_at timestamptz,
   created_by uuid not null,
   created_at timestamptz not null default now(),
   revoked_at timestamptz,
@@ -414,9 +427,18 @@ comment on column app.price_records.idempotency_key is
   '재시도 중복 방지 키(BR-009·018). 대소문자 구분, 공백 불가, 8~128자 [A-Za-z0-9._:-]';
 comment on column app.price_records.supersedes_id is
   '정정 대상(같은 마트별 상품). 한 기록은 한 번만 정정되고, 철회된 기록은 정정할 수 없다';
-comment on column app.price_records.revoked_at is '철회 시각. 한 번 설정하면 최종 상태(되돌리기·재정정 불가)';
+comment on column app.price_records.revoked_at is
+  '철회 시각(서버 now()만). 한 번 설정하면 최종 상태(되돌리기·재정정 불가)';
+comment on column app.price_records.superseded_at is
+  '이 기록을 정정한 새 기록이 생긴 시각. 정정 INSERT가 트리거로 설정한다. 철회와 정정이 같은 행을 갱신하게 해서 '
+  '격리 수준과 무관하게 둘 중 하나만 커밋되게 한다';
+comment on column app.price_records.published_at is
+  '공개 시각(서버 now()만). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 migration으로 완화';
+comment on column app.price_records.created_at is '생성 시각(서버 now()만, 소급 불가)';
 
 -- 불변성·정정·철회 규칙. 권한(app_api에 DELETE·불변 열 UPDATE 없음)과 별개로 모든 역할에 적용한다.
+-- 수정 가능한 것은 두 가지 전이뿐이다: 철회(revoked_* NULL → 값, 시각은 now()), 정정 표시(superseded_at
+-- NULL → now(), 정정 행이 있을 때만, 정정 INSERT의 AFTER 트리거가 한다).
 create function app.price_records_guard_update()
 returns trigger
 language plpgsql
@@ -429,25 +451,43 @@ begin
             constraint = 'price_records_revoked_is_final';
   end if;
 
-  if (to_jsonb(new) - array['revoked_at', 'revoked_by', 'revoke_reason'])
-     is distinct from (to_jsonb(old) - array['revoked_at', 'revoked_by', 'revoke_reason']) then
+  if (to_jsonb(new) - array['revoked_at', 'revoked_by', 'revoke_reason', 'superseded_at'])
+     is distinct from
+     (to_jsonb(old) - array['revoked_at', 'revoked_by', 'revoke_reason', 'superseded_at']) then
     raise exception 'price record % is immutable except revocation', old.id
       using errcode = 'integrity_constraint_violation',
             constraint = 'price_records_immutable';
   end if;
 
-  if new.revoked_at is not null
-     and exists (select 1 from app.price_records p where p.supersedes_id = old.id) then
-    raise exception 'price record % is already corrected; revoke the correction instead', old.id
-      using errcode = 'integrity_constraint_violation',
-            constraint = 'price_records_revoke_not_superseded';
+  if new.superseded_at is distinct from old.superseded_at then
+    if old.superseded_at is not null
+       or not exists (select 1 from app.price_records p where p.supersedes_id = old.id) then
+      raise exception 'price record % has no correction to mark', old.id
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'price_records_superseded_requires_correction';
+    end if;
+    new.superseded_at := pg_catalog.now();
+  end if;
+
+  if new.revoked_at is not null then
+    -- 정정은 원본의 superseded_at을 갱신한다. READ COMMITTED에서는 잠금 대기 뒤 최신 행(old)을 보고,
+    -- REPEATABLE READ·SERIALIZABLE에서는 동시 갱신이라 40001로 실패한다.
+    if old.superseded_at is not null or new.superseded_at is not null then
+      raise exception 'price record % is already corrected; revoke the correction instead', old.id
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'price_records_revoke_not_superseded';
+    end if;
+    if new.revoked_at <> pg_catalog.now() then
+      raise exception 'revoked_at must be the server time now()'
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'price_records_revoked_at_server_time';
+    end if;
   end if;
 
   return new;
 end
 $$;
 
--- 정정 대상 행을 잠가 철회와 정정이 동시에 와도 한쪽만 성공하게 한다.
 create function app.price_records_guard_insert()
 returns trigger
 language plpgsql
@@ -455,6 +495,7 @@ set search_path = ''
 as $$
 declare
   target_revoked_at timestamptz;
+  source_store uuid;
 begin
   if new.revoked_at is not null or new.revoked_by is not null or new.revoke_reason is not null then
     raise exception 'a new price record cannot start revoked'
@@ -462,13 +503,44 @@ begin
             constraint = 'price_records_insert_not_revoked';
   end if;
 
-  if new.supersedes_id is not null then
+  if new.superseded_at is not null then
+    raise exception 'a new price record cannot start superseded'
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'price_records_insert_not_superseded';
+  end if;
+
+  -- 시각은 서버 트랜잭션 시각만. 생략하면 기본값 now()라 통과한다(BR-008 감사 이력).
+  if new.created_at is distinct from pg_catalog.now() then
+    raise exception 'created_at must be the server time now()'
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'price_records_created_at_server_time';
+  end if;
+  if new.published_at is distinct from pg_catalog.now() then
+    raise exception 'published_at must be the server time now()'
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'price_records_published_at_server_time';
+  end if;
+
+  select s.store_id into source_store from app.price_sources s where s.id = new.source_id;
+  if source_store is not null and source_store <> new.store_id then
+    raise exception 'source % belongs to another store', new.source_id
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'price_records_source_store_match';
+  end if;
+
+  -- 정정 대상은 이 행보다 먼저 있어야 한다(같은 문장의 앞 행 포함). 그래서 정정 그래프는 삽입 순서를 따르고
+  -- 순환할 수 없다. 대상 행을 잠가 철회와의 경합을 직렬화한다.
+  if new.supersedes_id is not null and new.supersedes_id <> new.id then
     select p.revoked_at into target_revoked_at
       from app.price_records p
       where p.id = new.supersedes_id
       for update;
-    -- 대상이 없으면 FK(price_records_supersedes_fkey)가 거부한다.
-    if found and target_revoked_at is not null then
+    if not found then
+      raise exception 'corrected price record % must exist before its correction', new.supersedes_id
+        using errcode = 'foreign_key_violation',
+              constraint = 'price_records_supersedes_fkey';
+    end if;
+    if target_revoked_at is not null then
       raise exception 'price record % is revoked and cannot be corrected', new.supersedes_id
         using errcode = 'integrity_constraint_violation',
               constraint = 'price_records_supersedes_not_revoked';
@@ -479,6 +551,18 @@ begin
 end
 $$;
 
+-- 정정 행이 들어간 뒤 원본에 정정 시각을 남긴다(호출자 권한. app_api는 superseded_at 열 UPDATE를 받는다).
+create function app.price_records_mark_superseded()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  update app.price_records set superseded_at = pg_catalog.now() where id = new.supersedes_id;
+  return null;
+end
+$$;
+
 create trigger price_records_guard_update
   before update on app.price_records
   for each row execute function app.price_records_guard_update();
@@ -486,6 +570,65 @@ create trigger price_records_guard_update
 create trigger price_records_guard_insert
   before insert on app.price_records
   for each row execute function app.price_records_guard_insert();
+
+create trigger price_records_mark_superseded
+  after insert on app.price_records
+  for each row when (new.supersedes_id is not null)
+  execute function app.price_records_mark_superseded();
+
+-- 가격이 가리키는 대상의 식별 열은 바꿀 수 없다(바꾸면 기존 가격 이력의 의미가 달라진다).
+-- 인자: 제약 이름, 불변 열 이름들.
+create function app.reject_column_changes()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  i int;
+begin
+  for i in 1 .. tg_nargs - 1 loop
+    if (to_jsonb(new) -> tg_argv[i]) is distinct from (to_jsonb(old) -> tg_argv[i]) then
+      raise exception '%.% cannot be changed', tg_table_name, tg_argv[i]
+        using errcode = 'integrity_constraint_violation',
+              constraint = tg_argv[0];
+    end if;
+  end loop;
+  return new;
+end
+$$;
+
+create trigger store_products_immutable_columns
+  before update on app.store_products
+  for each row execute function app.reject_column_changes(
+    'store_products_immutable_columns', 'store_id', 'product_id');
+
+create trigger promotions_immutable_columns
+  before update on app.promotions
+  for each row execute function app.reject_column_changes(
+    'promotions_immutable_columns', 'store_id', 'source_id', 'valid_from', 'valid_until');
+
+-- 행사 출처도 같은 마트 것이어야 한다. 마트·출처는 위 트리거로 불변이라 INSERT만 보면 된다.
+create function app.promotions_guard_insert()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  source_store uuid;
+begin
+  select s.store_id into source_store from app.price_sources s where s.id = new.source_id;
+  if source_store is not null and source_store <> new.store_id then
+    raise exception 'source % belongs to another store', new.source_id
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'promotions_source_store_match';
+  end if;
+  return new;
+end
+$$;
+
+create trigger promotions_guard_insert
+  before insert on app.promotions
+  for each row execute function app.promotions_guard_insert();
 
 -- ───────────────────────────── updated_at ─────────────────────────────
 create trigger admin_users_touch_updated_at before update on app.admin_users
@@ -506,7 +649,8 @@ create trigger promotions_touch_updated_at before update on app.promotions
   for each row execute function app.touch_updated_at();
 
 -- ───────────────────────────── 권한 ─────────────────────────────
--- 함수 기본 EXECUTE(PUBLIC)를 거두고 app_api에만 준다. 스키마 USAGE가 없어 anon은 어차피 닿지 못한다.
+-- 위 전역 기본 권한으로 이미 PUBLIC EXECUTE 없이 생겼지만, 운영 DB의 기본 권한이 다를 경우를 대비해 명시한다.
+-- 후속 migration도 새 함수마다 같은 줄을 둔다. 트리거 함수는 EXECUTE 없이도 트리거로 실행된다.
 revoke all on all functions in schema app from public;
 grant execute on function app.normalize_gtin(text), app.gtin_check_digit_valid(text) to app_api;
 
@@ -516,22 +660,18 @@ revoke all on all tables in schema app from public, anon, authenticated, service
 
 grant select on app.admin_users to app_api;  -- 관리자 매핑 쓰기 경로는 T05에서 정한다
 grant select, insert, update on
-  app.regions, app.stores, app.categories, app.product_groups, app.products,
-  app.store_products, app.promotions
+  app.regions, app.stores, app.categories, app.product_groups, app.products
   to app_api;
+-- 매핑·행사는 표시용 열만 수정한다. 다른 상품·기간·출처면 새 행을 만들고 기존 행을 비활성화한다.
+grant select, insert on app.store_products, app.promotions to app_api;
+grant update (store_label, active) on app.store_products to app_api;
+grant update (title, description, active) on app.promotions to app_api;
 grant select, insert, update, delete on app.product_barcodes, app.product_aliases to app_api;
 grant select, insert on app.price_sources to app_api;
 grant select, insert on app.price_records to app_api;
-grant update (revoked_at, revoked_by, revoke_reason) on app.price_records to app_api;
+grant update (revoked_at, revoked_by, revoke_reason, superseded_at) on app.price_records to app_api;
 
--- 이후 migration이 app 스키마에 만드는 객체에도 anon·authenticated 기본 권한이 붙지 않게 명시한다.
--- (현재 postgres 역할의 전역 기본 권한은 없다. Supabase 기본 권한은 public 등 스키마 단위로만 걸려 있다.)
-alter default privileges for role postgres in schema app
-  revoke all on tables from anon, authenticated, service_role;
-alter default privileges for role postgres in schema app
-  revoke all on sequences from anon, authenticated, service_role;
-alter default privileges for role postgres in schema app
-  revoke all on functions from anon, authenticated, service_role;
+-- 새 표·시퀀스는 기본적으로 소유자 외 권한이 없다. app_api 권한·RLS·정책은 새 표를 만드는 migration이 직접 넣는다.
 
 -- ───────────────────────────── RLS ─────────────────────────────
 -- 주 방어선은 스키마 권한이다. RLS는 추가 방어선으로 켜고 정책은 app_api 전용으로만 둔다.

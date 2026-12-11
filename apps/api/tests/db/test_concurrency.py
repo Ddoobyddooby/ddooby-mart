@@ -6,6 +6,7 @@
 """
 
 import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 
@@ -48,6 +49,7 @@ def committed_world(
 
 def cleanup(conn: Conn, world: World) -> None:
     stores = [world.store_a, world.store_b]
+    conn.rollback()  # 실패한 단언이 남긴 중단 트랜잭션을 정리한다
     with conn.transaction():
         # 정정 체인은 RESTRICT라 끝(정정되지 않은 행)부터 지운다.
         while True:
@@ -188,6 +190,7 @@ def test_x4_revoke_and_correct_race_leaves_one_outcome(
             (original,),
         ).fetchone()
         mconn.commit()
+        assert row != (True, True)
         if revoke_outcome is None:
             assert err.diag.constraint_name == "price_records_supersedes_not_revoked"
             assert row == (True, False)
@@ -196,5 +199,144 @@ def test_x4_revoke_and_correct_race_leaves_one_outcome(
             assert err.diag.constraint_name == "price_records_revoke_not_superseded"
             assert row == (False, True)
             winners.add("correct")
-    # 어느 쪽이 이기든 결과는 둘 중 하나뿐이다. 이긴 쪽 분포는 기록용.
-    assert winners <= {"revoke", "correct"}
+    assert winners  # 20회 중 최소 한쪽은 이겼다(분포는 무작위)
+
+
+# ── X4 결정적 순서 (claude S3-2, codex S2) ──
+# 순서를 고정하고 pg_stat_activity로 뒤 트랜잭션이 실제로 잠금을 기다리는지 확인한 뒤
+# 앞 트랜잭션을 커밋한다. 세 격리 수준 모두 한쪽만 커밋된다.
+# READ COMMITTED는 제약 이름, REPEATABLE READ·SERIALIZABLE은 40001로 진 쪽이 실패한다.
+
+LEVELS = {
+    "read_committed": psycopg.IsolationLevel.READ_COMMITTED,
+    "repeatable_read": psycopg.IsolationLevel.REPEATABLE_READ,
+    "serializable": psycopg.IsolationLevel.SERIALIZABLE,
+}
+SERIALIZATION = "40001"
+
+
+def wait_until_blocked(observer: Conn, pid: int) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        row = observer.execute(
+            "select wait_event_type from pg_stat_activity where pid = %s", (pid,)
+        ).fetchone()
+        observer.commit()
+        if row is not None and row[0] == "Lock":
+            return
+        time.sleep(0.01)
+    raise AssertionError("두 번째 트랜잭션이 잠금을 기다리지 않았다")
+
+
+def run_in_thread(conn: Conn, action: Action) -> tuple[threading.Thread, list[Outcome]]:
+    result: list[Outcome] = [None]
+
+    def target() -> None:
+        try:
+            with conn.transaction():
+                action(conn)
+        except psycopg.Error as err:
+            result[0] = err
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    return thread, result
+
+
+def final_state(mconn: Conn, original: uuid.UUID) -> tuple[object, ...]:
+    row = mconn.execute(
+        "select revoked_at is not null, superseded_at is not null,"
+        " exists (select 1 from app.price_records c where c.supersedes_id = p.id)"
+        " from app.price_records p where p.id = %s",
+        (original,),
+    ).fetchone()
+    mconn.commit()
+    assert row is not None
+    return tuple(row)
+
+
+@pytest.fixture(params=list(LEVELS))
+def level_pair(request: pytest.FixtureRequest, api_connect: Connect) -> Iterator[tuple[Conn, Conn]]:
+    first, second = api_connect(), api_connect()
+    for conn in (first, second):
+        conn.isolation_level = LEVELS[request.param]
+    try:
+        yield first, second
+    finally:
+        first.close()
+        second.close()
+
+
+def expect_loser(err: Outcome, isolation: psycopg.IsolationLevel | None, constraint: str) -> None:
+    assert err is not None
+    if isolation == psycopg.IsolationLevel.READ_COMMITTED:
+        assert (err.sqlstate, err.diag.constraint_name) == (INTEGRITY, constraint), str(err)
+    else:
+        assert err.sqlstate == SERIALIZATION, str(err)
+
+
+@pytest.mark.parametrize("first", ["correct", "revoke"])
+def test_x4_blocked_second_transaction_loses(
+    committed_world: tuple[World, Conn], level_pair: tuple[Conn, Conn], first: str
+) -> None:
+    world, mconn = committed_world
+    holder, waiter = level_pair
+    with mconn.transaction():
+        original = insert_price(mconn, world)
+
+    def do_revoke(conn: Conn) -> object:
+        revoke(conn, world, original)
+        return None
+
+    def do_correct(conn: Conn) -> object:
+        return insert_price(conn, world, supersedes_id=original)
+
+    hold, wait = (do_correct, do_revoke) if first == "correct" else (do_revoke, do_correct)
+    pid = waiter.info.backend_pid
+    with holder.transaction():
+        hold(holder)
+        thread, result = run_in_thread(waiter, wait)
+        wait_until_blocked(mconn, pid)
+    thread.join(timeout=10)
+    assert not thread.is_alive()
+
+    if first == "correct":
+        expect_loser(result[0], waiter.isolation_level, "price_records_revoke_not_superseded")
+        assert final_state(mconn, original) == (False, True, True)
+    else:
+        expect_loser(result[0], waiter.isolation_level, "price_records_supersedes_not_revoked")
+        assert final_state(mconn, original) == (True, False, False)
+
+
+@pytest.mark.parametrize("first", ["correct", "revoke"])
+def test_x4_stale_snapshot_cannot_override(
+    committed_world: tuple[World, Conn], level_pair: tuple[Conn, Conn], first: str
+) -> None:
+    # codex S2 재현: 늦게 쓰는 쪽이 먼저 원본을 읽어 스냅샷을 잡고, 다른 쪽이 커밋한 뒤 쓴다.
+    world, mconn = committed_world
+    early, late = level_pair
+    with mconn.transaction():
+        original = insert_price(mconn, world)
+
+    outcome: Outcome = None
+    try:
+        with late.transaction():
+            late.execute("select revoked_at from app.price_records where id = %s", (original,))
+            with early.transaction():
+                if first == "correct":
+                    insert_price(early, world, supersedes_id=original)
+                else:
+                    revoke(early, world, original)
+            if first == "correct":
+                revoke(late, world, original)
+            else:
+                insert_price(late, world, supersedes_id=original)
+    except psycopg.Error as err:
+        outcome = err
+
+    if first == "correct":
+        expect_loser(outcome, late.isolation_level, "price_records_revoke_not_superseded")
+        assert final_state(mconn, original) == (False, True, True)
+    else:
+        expect_loser(outcome, late.isolation_level, "price_records_supersedes_not_revoked")
+        assert final_state(mconn, original) == (True, False, False)

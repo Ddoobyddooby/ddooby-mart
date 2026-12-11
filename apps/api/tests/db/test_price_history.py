@@ -1,6 +1,7 @@
 """정정·철회와 불변 이력 (R4, R5, BR-008). 철회는 최종 상태: 철회된 가격은 정정·재철회·복구 불가."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import LiteralString
 
 import pytest
@@ -16,7 +17,9 @@ from tests.db.helpers import (
     World,
     accepted,
     build_world,
+    insert_many,
     insert_price,
+    price_values,
     revoke,
     scalar,
     violates,
@@ -167,3 +170,95 @@ def test_api_role_lacks_rewrite_privileges(
 def test_api_role_cannot_truncate_history(adb: Conn) -> None:
     with violates(adb, PRIVILEGE):
         adb.execute("truncate app.price_records")
+
+
+# ── 리뷰 1차: 한 문장 정정 순환, 정정 표시, 서버 시각 ──
+
+
+def test_single_statement_mutual_corrections_rejected(db: Conn, world: World) -> None:
+    # 두 행이 서로를 정정 대상으로 가리키면 순환이 되고 최신 행이 0개가 된다(codex S1).
+    original = insert_price(db, world)
+    first, second = uuid.uuid4(), uuid.uuid4()
+    rows = [
+        price_values(world, id=first, supersedes_id=second),
+        price_values(world, id=second, supersedes_id=first),
+    ]
+    with violates(db, FK, "price_records_supersedes_fkey"):
+        insert_many(db, "price_records", rows)
+    # 이미 있는 원본을 정정하는 정상 경로는 그대로 된다.
+    with accepted(db):
+        insert_price(db, world, supersedes_id=original)
+
+
+def test_single_statement_chain_on_existing_original_accepted(db: Conn, world: World) -> None:
+    # 대상이 그 행보다 먼저 존재하면(같은 문장의 앞 행 포함) 순서가 생겨 순환할 수 없다.
+    original = insert_price(db, world)
+    first, second = uuid.uuid4(), uuid.uuid4()
+    rows = [
+        price_values(world, id=first, supersedes_id=original),
+        price_values(world, id=second, supersedes_id=first),
+    ]
+    with accepted(db):
+        insert_many(db, "price_records", rows)
+
+
+def test_correction_marks_original_superseded(db: Conn, world: World) -> None:
+    original = insert_price(db, world)
+    assert (
+        scalar(db, "select superseded_at from app.price_records where id = %s", (original,)) is None
+    )
+    insert_price(db, world, supersedes_id=original)
+    marked = scalar(
+        db, "select superseded_at = now() from app.price_records where id = %s", (original,)
+    )
+    assert marked is True
+
+
+def test_superseded_mark_requires_a_correction(mdb: Conn, mworld: World) -> None:
+    price = insert_price(mdb, mworld)
+    with violates(mdb, INTEGRITY, "price_records_superseded_requires_correction"):
+        mdb.execute("update app.price_records set superseded_at = now() where id = %s", (price,))
+
+
+def test_new_price_cannot_start_superseded(db: Conn, world: World) -> None:
+    with violates(db, INTEGRITY, "price_records_insert_not_superseded"):
+        insert_price(db, world, superseded_at=datetime.now(UTC))
+
+
+@pytest.mark.parametrize("column", ["created_at", "published_at"])
+def test_insert_times_are_server_time(db: Conn, world: World, column: str) -> None:
+    # 소급·미래 시각을 거부한다. 생략하면 서버 now()로 채워진다(claude S2-3).
+    for value in [datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC), None]:
+        with violates(db, INTEGRITY, f"price_records_{column}_server_time"):
+            insert_price(db, world, **{column: value})
+    price = insert_price(db, world)
+    assert (
+        scalar(
+            db,
+            "select created_at = now() and published_at = now()"
+            " from app.price_records where id = %s",
+            (price,),
+        )
+        is True
+    )
+
+
+def test_revoked_at_is_server_time(db: Conn, world: World) -> None:
+    price = insert_price(db, world)
+    with violates(db, INTEGRITY, "price_records_revoked_at_server_time"):
+        db.execute(
+            "update app.price_records set revoked_at = '1999-01-01Z', revoked_by = %s,"
+            " revoke_reason = '소급' where id = %s",
+            (world.admin, price),
+        )
+    with accepted(db):
+        revoke(db, world, price)
+
+
+def test_published_at_is_required(mdb: Conn) -> None:
+    nullable = scalar(
+        mdb,
+        "select is_nullable from information_schema.columns where table_schema = 'app'"
+        " and table_name = 'price_records' and column_name = 'published_at'",
+    )
+    assert nullable == "NO"

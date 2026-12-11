@@ -272,3 +272,37 @@ def test_psycopg_reports_privilege_errors_as_insufficient_privilege(adb: Conn) -
     # SQLSTATE 단언이 우연히 통과하지 않는지: 클래스까지 맞는지 확인한다.
     with pytest.raises(psycopg.errors.InsufficientPrivilege), adb.transaction():
         adb.execute("delete from app.regions")
+
+
+@pytest.mark.parametrize("security", ["invoker", "definer"])
+def test_future_app_functions_get_no_public_execute(mdb: Conn, security: LiteralString) -> None:
+    # 후속 migration이 app에 함수를 만들 때를 흉내 낸다(롤백). 전역 기본 권한이 PUBLIC EXECUTE를
+    # 거둬야 anon·authenticated·service_role의 유효 권한이 없다(codex S2, claude S3-1).
+    mdb.execute(
+        sql.SQL(
+            "create function app.t04_probe() returns int language sql security {} as 'select 1'"
+        ).format(sql.SQL(security))
+    )
+    for role in ("anon", "authenticated", "service_role"):
+        allowed = scalar(
+            mdb, "select has_function_privilege(%s, 'app.t04_probe()', 'EXECUTE')", (role,)
+        )
+        assert allowed is False, role
+    public = scalar(
+        mdb,
+        "select exists (select 1 from pg_proc p,"
+        " aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a"
+        " where p.oid = 'app.t04_probe()'::regprocedure and a.grantee = 0)",
+    )
+    assert public is False
+
+
+def test_global_default_privileges_revoke_public_function_execute(mdb: Conn) -> None:
+    row = mdb.execute(
+        "select defaclacl::text from pg_default_acl where defaclrole = 'postgres'::regrole"
+        " and defaclnamespace = 0 and defaclobjtype = 'f'"
+    ).fetchone()
+    assert row is not None
+    acl = str(row[0])
+    assert "postgres=X/postgres" in acl
+    assert "=X/" not in acl.replace("postgres=X/", "")

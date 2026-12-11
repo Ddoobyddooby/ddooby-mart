@@ -172,3 +172,27 @@ def revoke(conn: Conn, w: World, price_id: uuid.UUID, reason: str = "오입력")
         " where id = %s",
         (w.admin, reason, price_id),
     )
+
+
+def insert_many(conn: Conn, table: str, rows: list[dict[str, object]]) -> None:
+    """여러 행을 INSERT 한 문장으로 넣는다(행마다 같은 열)."""
+    columns = list(rows[0])
+    row_sql = sql.SQL("({})").format(sql.SQL(", ").join(sql.Placeholder() * len(columns)))
+    query = sql.SQL("insert into app.{} ({}) values {}").format(
+        sql.Identifier(table),
+        sql.SQL(", ").join(sql.Identifier(c) for c in columns),
+        sql.SQL(", ").join([row_sql] * len(rows)),
+    )
+    conn.execute(query, [row[c] for row in rows for c in columns])
+
+
+def add_source(
+    conn: Conn, w: World, source_type: str = "RECEIPT", store: uuid.UUID | None = None
+) -> uuid.UUID:
+    values: dict[str, object] = {
+        "source_type": source_type,
+        "label": f"{source_type} 출처",
+        "store_id": store,
+        "created_by": w.admin,
+    }
+    return insert(conn, "price_sources", values)

@@ -148,3 +148,9 @@ def world(db: psycopg.Connection[tuple[object, ...]], committed_admin: uuid.UUID
 def mworld(mdb: psycopg.Connection[tuple[object, ...]], committed_admin: uuid.UUID) -> World:
     """migration 역할 전용 테스트의 기준 행."""
     return build_world(mdb, committed_admin)
+
+
+@pytest.fixture
+def aworld(adb: psycopg.Connection[tuple[object, ...]], committed_admin: uuid.UUID) -> World:
+    """API 실행 역할 전용 테스트의 기준 행."""
+    return build_world(adb, committed_admin)
