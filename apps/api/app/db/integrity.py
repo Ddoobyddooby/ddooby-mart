@@ -48,6 +48,12 @@ RULES: dict[str, ConstraintRule] = {
     "stores_region_id_fkey": _invalid("region_id", "존재하지 않는 지역입니다."),
     "categories_code_format": _invalid("code", "코드 형식이 올바르지 않습니다."),
     "categories_name_length": _invalid("name", "이름은 1~100자입니다."),
+    # T06 리뷰 4차: 정리된 형태(앞뒤·연속·공백 문자)만 저장.
+    # API가 먼저 정리하므로 DB 직접 입력에서만 난다
+    "regions_name_canonical": _invalid("name", "이름은 공백을 정리한 1~100자여야 합니다."),
+    "stores_name_canonical": _invalid("name", "이름은 공백을 정리한 1~100자여야 합니다."),
+    "categories_name_canonical": _invalid("name", "이름은 공백을 정리한 1~100자여야 합니다."),
+    "stores_address_canonical": _invalid("address", "주소는 앞뒤 공백 없이 1~300자여야 합니다."),
     "categories_base_quantity_positive": _invalid("base_quantity", "기준량은 0보다 커야 합니다."),
     "categories_base_unit_allowed": _invalid("base_unit", "허용되지 않는 단위입니다."),
     "categories_sort_order_range": _invalid("sort_order", "정렬 순서는 0~9999입니다."),

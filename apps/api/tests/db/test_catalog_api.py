@@ -22,7 +22,9 @@ from psycopg import sql
 from pydantic import SecretStr
 
 from app.core.config import Settings
-from app.core.cursor import encode_cursor
+from app.core.cursor import CURSOR_MAX, encode_cursor
+from app.core.errors import AppError
+from app.core.listing import page
 from app.main import create_app
 from app.modules.admin.dependencies import require_admin
 from app.modules.admin.repository import AdminUser
@@ -760,10 +762,19 @@ def test_lone_surrogate_in_json_is_422(api: Api) -> None:
 
 
 @pytest.mark.parametrize(
-    "variant",
-    ["\tQA Corner\n", "QA\u3000Corner", "\uff31\uff21 Corner", "QA\u00a0corner", " qa   corner "],
+    ("variant", "constraint"),
+    [
+        # 정규형인 변형: 고유 키(NFKC·lower)가 잡는다
+        ("\uff31\uff21 Corner", "stores_region_name_key"),
+        ("qa corner", "stores_region_name_key"),
+        # 공백이 정리되지 않은 변형: 정규형 제약이 먼저 막는다(T06 리뷰 4차)
+        ("\tQA Corner\n", "stores_name_canonical"),
+        ("QA\u3000Corner", "stores_name_canonical"),
+        ("QA\u00a0corner", "stores_name_canonical"),
+        (" qa   corner ", "stores_name_canonical"),
+    ],
 )
-def test_db_name_key_catches_variants_outside_api(mdb: Conn, variant: str) -> None:
+def test_db_name_key_catches_variants_outside_api(mdb: Conn, variant: str, constraint: str) -> None:
     # API 정리를 거치지 않는 경로(소유자·이관)에서도 같은 지역 같은 이름은 막힌다
     row = mdb.execute(
         "insert into app.regions (code, name) values (%s, 'x') returning id",
@@ -771,7 +782,8 @@ def test_db_name_key_catches_variants_outside_api(mdb: Conn, variant: str) -> No
     ).fetchone()
     assert row
     mdb.execute("insert into app.stores (region_id, name) values (%s, 'QA Corner')", (row[0],))
-    with violates(mdb, "23505", "stores_region_name_key"):
+    sqlstate = "23505" if constraint == "stores_region_name_key" else "23514"
+    with violates(mdb, sqlstate, constraint):
         mdb.execute("insert into app.stores (region_id, name) values (%s, %s)", (row[0], variant))
 
 
@@ -822,3 +834,140 @@ def test_integrity_rules_name_real_constraints(mdb: Conn) -> None:
     ).fetchall()
     names = {str(r[0]) for r in rows}
     assert set(RULES) <= names, set(RULES) - names
+
+
+# ══ 리뷰 수정 4차: DB도 API 정리 결과와 같은 정규형만 받는다 (codex S2-R3) ══
+
+PY_SPACES = [chr(c) for c in range(0x110000) if chr(c).isspace()]  # Python의 공백(re `\s`) 집합
+NOT_CANONICAL = [
+    " " * 215 + "a" * 100,  # btrim하면 100자지만 원문은 315자
+    "a" * 100 + " " * 714,
+    " a",
+    "a ",
+    "a  b",
+    *("a" + ch + "b" for ch in PY_SPACES if ch != " "),
+]
+
+
+def _insert_parent(mdb: Conn) -> object:
+    row = mdb.execute(
+        "insert into app.regions (code, name) values (%s, 'x') returning id",
+        (f"t06-canon-{secrets.token_hex(3)}",),
+    ).fetchone()
+    assert row
+    return row[0]
+
+
+@pytest.mark.parametrize("name", NOT_CANONICAL)
+def test_db_rejects_non_canonical_names(mdb: Conn, name: str) -> None:
+    region_id = _insert_parent(mdb)
+    with violates(mdb, "23514", "regions_name_canonical"):
+        mdb.execute(
+            "insert into app.regions (code, name) values (%s, %s)",
+            (f"t06-canon-{secrets.token_hex(3)}", name),
+        )
+    with violates(mdb, "23514", "stores_name_canonical"):
+        mdb.execute("insert into app.stores (region_id, name) values (%s, %s)", (region_id, name))
+    with violates(mdb, "23514", "categories_name_canonical"):
+        mdb.execute(
+            "insert into app.categories (code, name, base_quantity, base_unit)"
+            " values (%s, %s, 1, 'g')",
+            (f"t06-canon-{secrets.token_hex(3)}", name),
+        )
+    with violates(mdb, "23514", "regions_name_canonical"):
+        mdb.execute("update app.regions set name = %s where id = %s", (name, region_id))
+
+
+@pytest.mark.parametrize(
+    "address", [" a", "a ", "a" + chr(10), chr(0x3000) + "a", "a" + chr(0xA0), " " * 300 + "a"]
+)
+def test_db_rejects_non_canonical_address(mdb: Conn, address: str) -> None:
+    region_id = _insert_parent(mdb)
+    with violates(mdb, "23514", "stores_address_canonical"):
+        mdb.execute(
+            "insert into app.stores (region_id, name, address) values (%s, 'm', %s)",
+            (region_id, address),
+        )
+
+
+def test_db_accepts_what_the_api_produces(mdb: Conn) -> None:
+    # API 정리 결과(안쪽 공백 1칸, 주소 안쪽 연속 공백)와 API가 따로 거르는 제어 문자는 DB가 받는다
+    region_id = _insert_parent(mdb)
+    for name, address in (("a b", "가  나"), ("가" * 100, "a" * 300), ("a" + chr(1) + "b", None)):
+        mdb.execute(
+            "insert into app.stores (region_id, name, address) values (%s, %s, %s)",
+            (region_id, name, address),
+        )
+
+
+def test_cursor_bound_holds_for_every_db_storable_character() -> None:
+    # 이름 한 글자가 JSON(ensure_ascii=False)에서 차지하는 최대 바이트: 제어 문자 이스케이프 6바이트
+    widest = max(
+        len(json.dumps(chr(c), ensure_ascii=False).encode()) - 2
+        for c in range(1, 0x110000)
+        if not 0xD800 <= c <= 0xDFFF
+    )
+    assert widest == 6
+    worst = "".join(chr(1) for _ in range(100))
+    lengths = [
+        len(encode_cursor(kind, [*prefix, worst, uuid.uuid4()]))
+        for kind, prefix in (
+            ("stores", []),
+            ("admin-stores", []),
+            ("admin-regions", []),
+            ("admin-categories", [9999]),
+        )
+    ]
+    assert max(lengths) <= CURSOR_MAX, lengths
+
+
+def test_issuing_over_limit_cursor_is_logged_internal_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    row = {"id": uuid.uuid4(), "name": "x" * 2000}
+    with pytest.raises(AppError) as caught, caplog.at_level("ERROR"):
+        page([row, row], 1, "stores", lambda r: [r["name"], r["id"]])  # pyright: ignore[reportArgumentType]
+    assert caught.value.status_code == 500
+    assert any("cursor_over_limit" in rec.getMessage() for rec in caplog.records)
+    assert all("x" * 50 not in rec.getMessage() for rec in caplog.records)  # 데이터는 로그에 없다
+
+
+def test_cursor_walk_with_worst_db_storable_names(api: Api, migration_connect: Connect) -> None:
+    # API는 제어 문자를 거르지만 DB 직접 입력은 받는다. 그래도 커서는 상한 안이고 다시 받아들여진다
+    region = api.region()
+    names = ["".join(chr(1) for _ in range(99)) + str(i) for i in range(3)]
+    with migration_connect() as conn:
+        conn.execute("update app.regions set name = %s where id = %s", (names[0], region["id"]))
+        for i, name in enumerate(names):
+            conn.execute(
+                "insert into app.stores (region_id, name) values (%s, %s)", (region["id"], name)
+            )
+            row = conn.execute(
+                "insert into app.categories (code, name, base_quantity, base_unit, sort_order)"
+                " values (%s, %s, 1, 'g', 9999) returning id",
+                (api.code(f"w{i}"), name),
+            ).fetchone()
+            assert row
+            api.categories.append(str(row[0]))
+
+    def walk(url: str, params: dict[str, str]) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(500):
+            query: dict[str, str | int] = {**params, "limit": 1}
+            if cursor:
+                assert len(cursor) <= CURSOR_MAX
+                query["cursor"] = cursor
+            r = api.client.get(url, params=query)
+            assert r.status_code == 200, r.text
+            items += r.json()["items"]
+            cursor = r.json()["next_cursor"]
+            if cursor is None:
+                return items
+        raise AssertionError("끝나지 않음")
+
+    assert [s["name"] for s in walk(f"{PUBLIC}/stores", {"region": region["code"]})] == names
+    assert [s["name"] for s in walk(f"{ADMIN}/stores", {"region_id": region["id"]})] == names
+    assert region["id"] in {r["id"] for r in walk(f"{ADMIN}/regions", {})}
+    mine = [c["name"] for c in walk(f"{ADMIN}/categories", {}) if c["code"].startswith(api.code())]
+    assert mine == names

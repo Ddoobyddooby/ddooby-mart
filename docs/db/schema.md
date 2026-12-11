@@ -50,9 +50,9 @@ erDiagram
 | 표 | 주요 열 | 주요 제약 |
 |---|---|---|
 | `admin_users` | `user_id`, `display_name`, `active` | `user_id` UNIQUE, FK `auth.users(id)` RESTRICT. JWT 검증·비활성 거부는 T05 |
-| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$`. `code` 불변(`regions_immutable_columns`, T06) |
-| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 같은 지역 안 이름 중복 금지(비활성 포함, `stores_region_name_key` = `(region_id, app.store_name_key(name))` 고유 인덱스). `region_id` 불변(`stores_immutable_columns`) (T06) |
-| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부). `code`·`base_unit` 불변(`categories_immutable_columns`), `sort_order` 0~9999(`categories_sort_order_range`) (T06) |
+| `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$`. `code` 불변(`regions_immutable_columns`), 이름 정규형(`regions_name_canonical`) (T06) |
+| `stores` | `region_id`, `name`, `address`, `active` | FK regions. 같은 지역 안 이름 중복 금지(비활성 포함, `stores_region_name_key` = `(region_id, app.store_name_key(name))` 고유 인덱스). `region_id` 불변(`stores_immutable_columns`). 이름·주소 정규형(`stores_name_canonical`, `stores_address_canonical`) (T06) |
+| `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부). `code`·`base_unit` 불변(`categories_immutable_columns`), `sort_order` 0~9999(`categories_sort_order_range`), 이름 정규형(`categories_name_canonical`) (T06) |
 | `product_groups` | `category_id`, `name`, `active` | `(category_id, name)` UNIQUE |
 | `products` | `group_id`, `product_type`, `name`, `brand`, `manufacturer`, `origin`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `attributes`, `active` | `product_type` STANDARD·FRESH. STANDARD는 수량 필수, FRESH는 생략 가능. 수량·단위 짝, 기준 단위 재정의 짝, `attributes`는 JSON 객체 |
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
@@ -158,6 +158,13 @@ erDiagram
 ### 마트 이름 중복 판정 (T06)
 
 `app.store_name_key(name)` = 유니코드 NFKC → 연속 공백(탭·개행 포함) 1칸 → 앞뒤 공백 제거 → `lower()`, collation `pg_c_utf8` 고정(T06 리뷰 1차, claude-main 결정). 같은 한글이 조합형·완성형으로 들어와도, 전각 영숫자(ＯＯ마트)·특수 공백(U+3000·NBSP)이 섞여도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 접은 뒤 앞뒤를 지우므로 앞뒤 탭·개행도 키에 남지 않는다(API를 거치지 않는 이관·직접 입력도 같은 규칙). 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
+
+**이름·주소 정규형 (T06 리뷰 4차, codex S2-R3)**
+
+- DB도 API 정리 결과와 같은 값만 받는다. 이름(`regions`·`stores`·`categories`의 `*_name_canonical`)은 원문 1~100자, 공백은 U+0020 한 칸만, 앞뒤·연속 공백 없음. 주소(`stores_address_canonical`)는 null이거나 원문 1~300자, 앞뒤 공백 문자 없음
+- 공백 집합은 API(Python `re` `\s` = `str.isspace()`)와 정확히 같다: U+0009~000D, U+001C~001F, U+0020, U+0085, U+00A0, U+1680, U+2000~200A, U+2028·2029, U+202F, U+205F, U+3000. 테스트가 전 집합을 확인한다
+- 이유: T04 `*_name_length`는 `btrim` 뒤 길이만 봐서, 앞뒤 공백을 붙인 원문(315자·814자)이 저장되고 그 원문을 정렬 키로 담는 목록 커서가 상한(1024자)을 넘을 수 있었다. 원문 길이를 제한해 커서 길이를 데이터로 묶는다. T04 제약은 그대로 둔다(새 제약이 더 엄격)
+- 제어·서식 문자(Cc·Cf) 거부는 API·웹 몫이다. DB가 받는 가장 넓은 문자(제어 문자, JSON 6바이트)로도 커서는 903자다
 
 **collation 선택과 운영 점검**
 

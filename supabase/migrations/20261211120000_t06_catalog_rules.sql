@@ -37,6 +37,36 @@ grant execute on function app.store_name_key(text) to app_api;
 -- 비활성 마트도 포함한다. 같은 지점을 다시 쓰려면 새로 만들지 않고 재활성화한다.
 create unique index stores_region_name_key on app.stores (region_id, app.store_name_key(name));
 
+-- 이름·주소 정규형 (T06 리뷰 4차, codex S2-R3): DB도 API 정리 결과와 같은 값만 받는다.
+-- T04의 *_name_length(btrim 후 1~100자)만으로는 앞뒤 공백을 붙인 원문이 몇 자든 저장돼, 그 원문을 정렬 키로 담는
+-- 목록 커서가 상한(1024자)을 넘을 수 있었다. 여기서 원문 길이를 직접 제한해 커서 길이를 데이터로 묶는다.
+-- 공백 집합은 API(Python re `\s`, str.isspace())와 정확히 같다: U+0009~000D, U+001C~001F, U+0020, U+0085, U+00A0,
+-- U+1680, U+2000~200A, U+2028, U+2029, U+202F, U+205F, U+3000 (tests/db/test_catalog_api.py가 전 집합을 확인)
+-- - 이름: 1~100자, 공백은 U+0020 한 칸만(다른 공백 문자 없음), 앞뒤 공백 없음, 연속 공백 없음
+-- - 주소: null이거나 1~300자, 앞뒤에 공백 문자 없음(안쪽 연속 공백·개행 판단은 API 몫. API는 안쪽 Cc·Cf도 422)
+-- 제어·서식 문자(Cc·Cf) 거부는 API 몫이다(웹·API 같은 규칙). DB가 받는 가장 넓은 문자(제어 문자, JSON 6바이트)로도
+-- 커서는 903자다(docs/api/contract.md 4절).
+alter table app.regions
+  add constraint regions_name_canonical check (
+    char_length(name) between 1 and 100
+    and name !~ '[\u0009-\u000d\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]'
+    and name !~ '^ | $|  ');
+alter table app.stores
+  add constraint stores_name_canonical check (
+    char_length(name) between 1 and 100
+    and name !~ '[\u0009-\u000d\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]'
+    and name !~ '^ | $|  ');
+alter table app.categories
+  add constraint categories_name_canonical check (
+    char_length(name) between 1 and 100
+    and name !~ '[\u0009-\u000d\u001c-\u001f\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]'
+    and name !~ '^ | $|  ');
+alter table app.stores
+  add constraint stores_address_canonical check (
+    address is null
+    or (char_length(address) between 1 and 300
+        and address !~ '^[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]|[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]$'));
+
 -- 식별자 불변
 create trigger regions_immutable_columns
   before update on app.regions
