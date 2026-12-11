@@ -16,6 +16,7 @@ Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI �
 - [ADR](docs/adr/0001-nextjs-fastapi.md): 아키텍처 결정
 - [DEVELOPMENT](docs/DEVELOPMENT.md): 개발 환경과 확정 명령
 - [research](docs/research/): 레퍼런스 분석 (동네마트 · Vivino)
+- [문서 템플릿](https://github.com/Ddoobyddooby/ddooby-project-templates) (private): 이 저장소 지침을 일반화한 새 프로젝트용 템플릿
 
 ## 개발 시작
 도구·설치·실행 명령은 [DEVELOPMENT](docs/DEVELOPMENT.md) (T01, 2026-12-10 macOS 확인). 요약: `corepack enable pnpm` → `pnpm install` → `pnpm db:start`. 환경변수는 [.env.example](.env.example)만 Git에 두고 비밀 키는 넣지 않는다. 테스트 DB는 운영과 격리한다.
