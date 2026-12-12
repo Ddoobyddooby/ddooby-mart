@@ -71,7 +71,7 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `app_api` (NOLOGIN) | API 실행 권한 묶음 | migration |
 | `ddooby_api` (LOGIN, 로컬 예시 이름) | API가 실제로 접속하는 역할. `app_api`를 받는다 | 각자 로컬에서 직접. **비밀번호는 Git·셸 기록에 남기지 않는다** |
 
-로컬 API 로그인 역할 만들기(한 번만. 역할은 `db:reset` 뒤에도 남는다):
+로컬 API 로그인 역할 만들기. **`db:reset`은 이 역할과 Auth 사용자(관리자)를 지운다** — reset 뒤에는 역할을 다시 만들고(아래 비대화형 방법이 편하다) `pnpm admin:create`로 관리자도 다시 만든다(2026-12-12 정정, 이전 문구 "reset 뒤에도 남는다"는 틀림):
 
 ```bash
 docker exec -it supabase_db_ddooby-mart psql -U postgres -d postgres
