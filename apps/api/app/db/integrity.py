@@ -147,6 +147,118 @@ RULES: dict[str, ConstraintRule] = {
 }
 
 
+# ── T08 가격 ──
+RULES.update(
+    {
+        # 출처
+        "price_sources_source_type_allowed": _invalid(
+            "source_type", "허용되지 않는 출처 유형입니다."
+        ),
+        "price_sources_label_length": _invalid("label", "라벨은 1~200자입니다."),
+        "price_sources_label_canonical": _invalid(
+            "label", "라벨은 공백을 정리한 1~200자여야 합니다."
+        ),
+        "price_sources_store_required": _invalid(
+            "store_id", "전단지·영수증·가격표 출처는 마트가 필요합니다.", "missing"
+        ),
+        "price_sources_store_id_fkey": _invalid("store_id", "존재하지 않는 마트입니다."),
+        # 행사
+        "promotions_store_id_fkey": _invalid("store_id", "존재하지 않는 마트입니다."),
+        "promotions_source_id_fkey": _invalid("source_id", "존재하지 않는 출처입니다."),
+        "promotions_title_length": _invalid("title", "제목은 1~200자입니다."),
+        "promotions_title_canonical": _invalid("title", "제목은 공백을 정리한 1~200자여야 합니다."),
+        "promotions_description_canonical": _invalid(
+            "description", "설명은 공백을 정리한 1~1000자여야 합니다."
+        ),
+        "promotions_valid_range": _invalid(
+            "valid_until", "종료 시각은 시작 시각보다 늦어야 합니다.", "range"
+        ),
+        "promotions_immutable_columns": _invalid(
+            "store_id", "행사의 마트·출처·기간은 바꿀 수 없습니다.", "immutable"
+        ),
+        "promotions_replaces_id_key": ConstraintRule(
+            409, "body", "이미 기간을 확정한 행사입니다.", "already_confirmed"
+        ),
+        "promotions_confirm_key_key": ConstraintRule(
+            409,
+            "idempotency_key",
+            "같은 멱등 키로 다른 요청이 처리되었습니다.",
+            "idempotency_mismatch",
+        ),
+        "promotions_replaces_fkey": _invalid("body", "같은 마트의 행사만 대체할 수 있습니다."),
+        "promotions_replaces_not_self": _invalid("body", "행사가 자기 자신을 대체할 수 없습니다."),
+        "promotions_confirm_key_format": _invalid(
+            "idempotency_key", "멱등 키 형식이 올바르지 않습니다."
+        ),
+        "promotions_confirm_pair": _invalid(
+            "valid_from", "기간 확정 행사는 기간이 모두 필요합니다."
+        ),
+        # 가격
+        "price_records_duplicate_current": ConstraintRule(
+            409, "sale_price", "같은 날 같은 내용의 가격이 이미 있습니다.", "duplicate_price"
+        ),
+        "price_records_idempotency_key_key": ConstraintRule(
+            409,
+            "idempotency_key",
+            "같은 멱등 키로 다른 요청이 처리되었습니다.",
+            "idempotency_mismatch",
+        ),
+        "price_records_idempotency_key_format": _invalid(
+            "idempotency_key", "멱등 키 형식이 올바르지 않습니다."
+        ),
+        "price_records_store_product_fkey": _invalid(
+            "store_product_id", "존재하지 않는 마트별 상품입니다."
+        ),
+        "price_records_promotion_fkey": _invalid(
+            "promotion_id", "같은 마트의 행사만 연결할 수 있습니다.", "other_store"
+        ),
+        "price_records_source_id_fkey": _invalid("source_id", "존재하지 않는 출처입니다."),
+        "price_records_price_type_allowed": _invalid(
+            "price_type", "허용되지 않는 가격 유형입니다."
+        ),
+        "price_records_sale_price_positive": _invalid("sale_price", "금액은 0보다 커야 합니다."),
+        "price_records_sale_price_max": _invalid("sale_price", "금액이 상한을 넘습니다."),
+        "price_records_regular_price_max": _invalid("regular_price", "금액이 상한을 넘습니다."),
+        "price_records_regular_not_below_sale": _invalid(
+            "regular_price", "정상가는 판매가 이상이어야 합니다.", "below_sale"
+        ),
+        "price_records_quantity_positive": _invalid("quantity", "내용량은 0보다 커야 합니다."),
+        "price_records_quantity_range": _invalid("quantity", "내용량이 너무 큽니다."),
+        "price_records_quantity_unit_allowed": _invalid(
+            "quantity_unit", "허용되지 않는 단위입니다."
+        ),
+        "price_records_pack_count_positive": _invalid("pack_count", "입수는 1 이상입니다."),
+        "price_records_pack_count_range": _invalid("pack_count", "입수는 1~999입니다."),
+        "price_records_multibuy_counts": _invalid(
+            "buy_count", "구매 수·증정 수는 MULTIBUY에만, 둘 다 입력합니다."
+        ),
+        "price_records_buy_count_positive": _invalid("buy_count", "구매 수는 1 이상입니다."),
+        "price_records_free_count_positive": _invalid("free_count", "증정 수는 1 이상입니다."),
+        "price_records_buy_free_max": _invalid("buy_count", "구매 수·증정 수는 1~99입니다."),
+        "price_records_promotion_type_requires_promotion": _invalid(
+            "promotion_id", "행사가는 행사가 필요합니다.", "missing"
+        ),
+        "price_records_conditions_object": _invalid("conditions", "조건은 객체여야 합니다."),
+        "price_records_conditions_allowed": _invalid(
+            "conditions", "허용되지 않는 조건 키나 값입니다."
+        ),
+        "price_records_conditions_by_type": _invalid(
+            "conditions", "가격 유형에 맞지 않는 조건입니다."
+        ),
+        "price_records_valid_range": _invalid(
+            "valid_until", "종료 시각은 시작 시각보다 늦어야 합니다.", "range"
+        ),
+        "price_records_observed_at_min": _invalid(
+            "observed_at", "2020-01-01 이전 관측은 입력할 수 없습니다.", "range"
+        ),
+        "price_records_revoke_reason_length": _invalid("reason", "철회 사유는 1~500자입니다."),
+        "price_records_revoke_reason_canonical": _invalid(
+            "reason", "철회 사유는 공백을 정리한 1~500자여야 합니다."
+        ),
+    }
+)
+
+
 def error_for(exc: psycopg.Error) -> AppError | None:
     name = exc.diag.constraint_name
     rule = RULES.get(name) if name else None
@@ -166,3 +278,20 @@ def integrity_errors() -> Generator[None]:
         if mapped is None:
             raise
         raise mapped from None
+
+
+RETRY_MESSAGE = "다른 요청과 동시에 처리되어 저장하지 못했습니다. 잠시 후 다시 시도해 주세요."
+
+
+def retry_error() -> AppError:
+    detail = ErrorDetail(loc=["body"], message=RETRY_MESSAGE, type="retry")
+    return AppError(409, "CONFLICT", DEFAULT_MESSAGES[409], [detail])
+
+
+@contextmanager
+def transient_errors() -> Generator[None]:
+    """직렬화 실패(40001)·교착(40P01) → 409 type "retry"(자동 재시도 없음, T08 공통 계약 A)."""
+    try:
+        yield
+    except (psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected):
+        raise retry_error() from None

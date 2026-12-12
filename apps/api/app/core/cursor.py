@@ -19,6 +19,7 @@ import binascii
 import json
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Literal, cast
 
 from app.core.errors import AppError
@@ -27,7 +28,7 @@ from app.core.fields import SORT_ORDER_MAX
 CURSOR_MAX = 2048
 STR_MAX = 300  # 정렬 키 문자열 최대(상품 이름 200자, DB 정규형 제약으로 보장) + 여유
 
-KeyType = Literal["str", "sort_order", "uuid"]
+KeyType = Literal["str", "sort_order", "uuid", "timestamp", "timestamp_or_null"]
 
 _INVALID_MESSAGE = "잘못된 커서입니다."
 
@@ -36,8 +37,18 @@ def invalid_cursor() -> AppError:
     return AppError(400, "BAD_REQUEST", _INVALID_MESSAGE)
 
 
+def _encode(value: object) -> object:
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        # 시각 키(T08): 시간대가 있는 ISO 8601. 마이크로초까지 그대로 둔다
+        # (같은 시각의 순서는 id가 정한다)
+        return value.astimezone(UTC).isoformat()
+    return value
+
+
 def encode_cursor(kind: str, values: Sequence[object]) -> str:
-    payload = [str(v) if isinstance(v, uuid.UUID) else v for v in values]
+    payload = [_encode(v) for v in values]
     raw = json.dumps({"k": kind, "v": payload}, ensure_ascii=False, separators=(",", ":"))
     return base64.urlsafe_b64encode(raw.encode()).rstrip(b"=").decode()
 
@@ -57,6 +68,20 @@ def _check(value: object, expected: KeyType) -> object:
             return uuid.UUID(value)
         except ValueError:
             pass
+    elif expected == "timestamp_or_null" and value is None:
+        return None
+    elif (
+        expected in ("timestamp", "timestamp_or_null")
+        and isinstance(value, str)
+        and len(value) <= 40
+    ):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            pass
+        else:
+            if parsed.tzinfo is not None:
+                return parsed
     raise invalid_cursor()
 
 

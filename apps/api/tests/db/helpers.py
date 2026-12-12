@@ -1,5 +1,6 @@
 """DB 테스트 도우미: 기준 행 만들기와 제약 위반 단언."""
 
+import itertools
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -23,6 +24,7 @@ INTEGRITY = "23000"  # 트리거가 올리는 무결성 위반(제약 이름 포
 PRIVILEGE = "42501"
 OUT_OF_RANGE = "22003"
 
+_QUANTITY_SEQ = itertools.count(1)
 OBSERVED_AT = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
 
 
@@ -153,7 +155,9 @@ def price_values(w: World, **overrides: object) -> dict[str, object]:
         "source_id": w.source,
         "price_type": "REGULAR",
         "sale_price": 1290,
-        "quantity": Decimal(1),
+        # 기본 행마다 내용이 달라야 같은 관측일 중복 거부(T08 price_records_duplicate_current)에
+        # 걸리지 않는다. 내용량만 행마다 다르게 둔다(다른 값을 보는 테스트는 직접 넘긴다)
+        "quantity": Decimal(next(_QUANTITY_SEQ)),
         "quantity_unit": "ea",
         "observed_at": OBSERVED_AT,
         "idempotency_key": new_key(),

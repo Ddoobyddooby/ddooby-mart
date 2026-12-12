@@ -111,6 +111,11 @@ def test_each_price_type_accepted(db: Conn, world: World, price_type: str) -> No
         extra["promotion_id"] = world.promo_a
     if price_type == "MULTIBUY":
         extra.update(buy_count=1, free_count=1)
+    # T08 유형별 조건(price_records_conditions_by_type)
+    if price_type in ("MEMBER", "CARD"):
+        extra["conditions"] = Jsonb({"description": "회원 전용"})
+    if price_type == "BULK":
+        extra["conditions"] = Jsonb({"bundle_quantity": 2})
     with accepted(db):
         insert_price(db, world, price_type=price_type, **extra)
 

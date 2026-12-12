@@ -41,6 +41,26 @@ class ErrorDetail(BaseModel):
         exclude_if=lambda value: value is None,
         description="바코드 중복(409)에서만: 그 바코드가 이미 연결된 상품 id(관리자 전용, T07)",
     )
+    existing_price_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="중복 가격(409 duplicate_price)에서만: 같은 관측일의 기존 현재 가격 id(T08)",
+    )
+    latest_price_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="이미 정정된 원본(409 superseded)에서만: 정정 체인의 최신 기록 id(T08)",
+    )
+    new_promotion_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="이미 기간 확정된 행사(409 already_confirmed)에서만: 대체한 새 행사 id(T08)",
+    )
+    price_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="기간 확정 중 실효 비활성 가격(422 inactive)에서만: 해당 가격 id 전부(T08)",
+    )
 
 
 class ErrorBody(BaseModel):

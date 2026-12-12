@@ -12,11 +12,13 @@
 
 import re
 import unicodedata
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -156,3 +158,14 @@ ProductName = Annotated[
 ShortText = Annotated[str, AfterValidator(lambda v: clean_text(v, "값", SHORT_TEXT_MAX))]
 LabelText = Annotated[str, AfterValidator(lambda v: clean_text(v, "값", LABEL_MAX))]
 AttributeText = Annotated[str, AfterValidator(lambda v: clean_text(v, "속성 값", ATTRIBUTE_MAX))]
+
+
+# ── T08 시각 (공통 계약 A) ──
+# 입력: RFC 3339 오프셋 필수(오프셋 없는 시각은 422). 응답: UTC.
+# 날짜 → 시각(KST) 변환은 웹이 한다: 시작일 = 그날 00:00+09:00,
+# "13일까지" = 14일 00:00+09:00(종료 제외)
+TimestampIn = Annotated[
+    AwareDatetime,
+    Field(examples=["2026-12-13T00:00:00+09:00"]),
+]
+UtcTimestamp = Annotated[datetime, AfterValidator(lambda v: v.astimezone(UTC))]
