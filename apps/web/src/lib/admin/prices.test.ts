@@ -33,6 +33,7 @@ import {
   parsePriceSource,
   priceLabels,
   priceSummary,
+  PROMOTION_ACTIVE_RANGE,
   validateConfirmPeriod,
   validatePriceInput,
   validatePromotionCreate,
@@ -600,5 +601,13 @@ describe("정정 원본 시각의 오프셋 범위", () => {
     expect(correct("2026-12-12T08:35:00-23:59")).toBe(true);
     expect(correct("2026-12-12T08:35:00+08:60")).toBe(false);
     expect(correct("2026-12-12T08:35:00+24:00")).toBe(false);
+  });
+});
+
+describe("범위 밖 행사 재활성화 (API 수정 2차)", () => {
+  it("422 [body, active] range → 폼 위 문구", () => {
+    expect(mapPromotionFailure(failed(422, [{ loc: ["body", "active"], msg: "x", type: "range" }]))).toMatchObject({ formError: PROMOTION_ACTIVE_RANGE, fieldErrors: {} });
+    // 기간 칸의 range는 그대로 필드 옆
+    expect(mapPromotionFailure(failed(422, [{ loc: ["body", "valid_until"], msg: "x", type: "range" }])).fieldErrors.valid_until).toBe(messageByType("valid_until", "range"));
   });
 });

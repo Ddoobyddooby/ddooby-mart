@@ -772,6 +772,8 @@ const PRICE_VALIDATION: FieldErrors = {
   idempotency_key: PRICE_CONFLICT.mismatch,
 };
 
+export const PROMOTION_ACTIVE_RANGE = "기간이 허용 범위(2000~2100년)를 벗어난 행사는 다시 활성화할 수 없어요. 새 행사로 등록해 주세요.";
+
 /** 422 source_store_mismatch(T04 출처-마트 일치 제약, 계약 보완 3) */
 export const SOURCE_STORE_MISMATCH = "이 마트의 출처나 공유 출처만 쓸 수 있어요.";
 
@@ -927,6 +929,10 @@ export function mapPromotionFailure(result: Failed): PriceFailure {
       return { kind: "validation", formError: message, fieldErrors: {} };
     }
     if (first.type === "replaced") return { kind: "validation", formError: PATH_422.replaced ?? "", fieldErrors: {} };
+    // 기간이 허용 범위(2000~2100년) 밖인 비활성 행사를 다시 활성화(["body","active"] range)
+    if (first.type === "range" && first.loc[0] === "body" && first.loc[1] === "active") {
+      return { kind: "validation", formError: PROMOTION_ACTIVE_RANGE, fieldErrors: {} };
+    }
   }
   return mapFailure(result, {
     conflict: {},
