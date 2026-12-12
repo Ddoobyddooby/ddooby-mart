@@ -366,29 +366,52 @@ UTC0 = UTC
     [
         {"valid_from": datetime(1999, 12, 31, 23, 59, 59, tzinfo=UTC0)},
         {"valid_until": datetime(2100, 1, 1, tzinfo=UTC0)},
+        # 한쪽만 있는 기간의 반대쪽 경계(재리뷰 2 codex S1-R2)
+        {"valid_from": datetime(2100, 1, 1, tzinfo=UTC0)},
+        {"valid_until": datetime(1999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC0)},
     ],
+    ids=["start_before", "end_after", "start_only_after", "end_only_before"],
 )
 def test_current_price_period_range(db: Conn, world: World, overrides: dict[str, object]) -> None:
     with violates(db, CHECK, "price_records_period_range"):
         insert_price(db, world, **overrides)
 
 
-def test_price_period_range_edges_accepted(db: Conn, world: World) -> None:
+@pytest.mark.parametrize("sides", ["both", "start_only", "end_only"])
+def test_price_period_range_edges_accepted(db: Conn, world: World, sides: str) -> None:
+    period = {
+        "valid_from": datetime(2000, 1, 1, tzinfo=UTC0),
+        "valid_until": datetime(2099, 12, 31, 23, 59, 59, 999999, tzinfo=UTC0),
+    }
+    if sides == "start_only":
+        del period["valid_until"]
+    elif sides == "end_only":
+        del period["valid_from"]
     with accepted(db):
-        insert_price(
-            db,
-            world,
-            valid_from=datetime(2000, 1, 1, tzinfo=UTC0),
-            valid_until=datetime(2099, 12, 31, 23, 59, 59, 999999, tzinfo=UTC0),
-        )
+        insert_price(db, world, **period)
 
 
-def test_active_promotion_period_range(mdb: Conn, mworld: World) -> None:
+def test_current_price_observed_at_max(db: Conn, world: World) -> None:
+    with violates(db, CHECK, "price_records_observed_at_max"):
+        insert_price(db, world, observed_at=datetime(2100, 1, 1, tzinfo=UTC0))
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        {"valid_until": datetime(2100, 1, 1, 3, tzinfo=UTC0)},
+        {"valid_from": datetime(1999, 12, 31, tzinfo=UTC0)},
+        {"valid_from": datetime(2100, 1, 1, tzinfo=UTC0)},
+        {"valid_until": datetime(1999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC0)},
+    ],
+    ids=["end_after", "start_before", "start_only_after", "end_only_before"],
+)
+def test_active_promotion_period_range(mdb: Conn, mworld: World, period: dict[str, object]) -> None:
     base: dict[str, object] = {
         "store_id": mworld.store_a,
         "source_id": mworld.source,
         "title": "긴 행사",
-        "valid_until": datetime(2100, 1, 1, 3, tzinfo=UTC0),
+        **period,
     }
     with violates(mdb, CHECK, "promotions_period_range"):
         insert(mdb, "promotions", base)

@@ -335,7 +335,7 @@
 | `GET /admin/promotions?store_id&active&current&limit&cursor` | — | `valid_from` desc nulls last, id. `current=true`: 기간이 하나라도 있고 `valid_from` ≤ 지금(또는 없음) 이고 지금 < `valid_until`(또는 없음). 기간 모름은 빠진다 |
 | `GET /admin/promotions/{id}` | — | |
 | `POST /admin/promotions` | `{store_id, source_id, title, description?, valid_from?, valid_until?}` | 201. 마트 실효 비활성 422 `store_id` type `inactive`. 출처는 같은 마트 것이나 공유 출처(아니면 422 `source_id` type `source_store_mismatch`, 없으면 `missing`). `title` 1~200자, `description` 1~1000자 |
-| `PATCH /admin/promotions/{id}` | `{title?, description?, active?}` | `description: null`이면 지운다. `store_id`·`source_id`·`valid_from`·`valid_until`은 불변(보내면 422). 기간 확정으로 대체된 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `replaced`). 행사 행을 잠근 뒤 판정하고 DB 트리거도 막으므로 기간 확정과 동시에 와도 대체된 행사는 비활성으로 남는다. 이관된 행사 중 기간이 범위(2000~2099년) 밖인 비활성 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `range`) |
+| `PATCH /admin/promotions/{id}` | `{title?, description?, active?}` | `description: null`이면 지운다. `store_id`·`source_id`·`valid_from`·`valid_until`은 불변(보내면 422). 기간 확정으로 대체된 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `replaced`). 행사 행을 잠근 뒤 판정하고 DB 트리거도 막으므로 기간 확정과 동시에 와도 대체된 행사는 비활성으로 남는다. 이관된 행사 중 기간의 시작·종료 중 하나라도(한쪽만 있는 기간 포함) 범위(UTC 2000-01-01 이상 2100-01-01 미만) 밖인 비활성 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `range`). 비활성이라 그 행사로 새 행사가도 만들 수 없다 |
 | `POST /admin/promotions/{id}/confirm-period` | `{valid_from, valid_until, idempotency_key}` 모두 필수 | 아래 기간 확정 |
 
 응답: `{id, store_id, store_name, source_id, source_type, source_label, title, description, valid_from, valid_until, active, replaces_id, replaced_by_id, current_price_count, created_at, updated_at}`. `current_price_count`는 이 행사에 연결된 현재 가격(철회·정정되지 않은 것) 수

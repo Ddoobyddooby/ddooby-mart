@@ -252,6 +252,9 @@ RULES.update(
             "기간은 2000-01-01T00:00Z 이상 2100-01-01T00:00Z 미만이어야 합니다.",
             "range",
         ),
+        "price_records_observed_at_max": _invalid(
+            "observed_at", "관측 시각은 2100-01-01T00:00Z 미만이어야 합니다.", "range"
+        ),
         "price_records_conditions_object": _invalid("conditions", "조건은 객체여야 합니다."),
         "price_records_conditions_allowed": _invalid(
             "conditions", "허용되지 않는 조건 키나 값입니다."

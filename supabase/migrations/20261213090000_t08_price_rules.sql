@@ -127,12 +127,23 @@ alter table app.price_records
   add constraint price_records_promotion_iff_type
     check (superseded_at is not null or revoked_at is not null
            or (price_type = 'PROMOTION') = (promotion_id is not null)),
-  -- 현재 기록의 기간은 API가 받는 범위(UTC 2000-01-01 이상, 2100-01-01 미만)여야 한다(재리뷰 1 S2-R3).
-  -- 그래야 현재 기록의 기간을 그대로 다시 보내는 정정이 통과한다. 범위는 위와 같이 현재 기록만
+  -- 현재 기록의 시각은 API가 받는 범위(UTC 2000-01-01 이상, 2100-01-01 미만)여야 한다(재리뷰 1 S2-R3).
+  -- 그래야 현재 기록의 값을 그대로 다시 보내는 정정이 통과한다. 범위는 위와 같이 현재 기록만.
+  -- 비어 있지 않은 각 끝값마다 하한·상한을 모두 본다(재리뷰 2 codex S1-R2: 한쪽만 있는 기간은
+  -- 시작 < 종료가 나머지 범위를 보장하지 않는다)
   add constraint price_records_period_range
     check (superseded_at is not null or revoked_at is not null
-           or ((valid_from is null or valid_from >= timestamptz '2000-01-01 00:00:00+00')
-               and (valid_until is null or valid_until < timestamptz '2100-01-01 00:00:00+00')));
+           or ((valid_from is null
+                or (valid_from >= timestamptz '2000-01-01 00:00:00+00'
+                    and valid_from < timestamptz '2100-01-01 00:00:00+00'))
+               and (valid_until is null
+                or (valid_until >= timestamptz '2000-01-01 00:00:00+00'
+                    and valid_until < timestamptz '2100-01-01 00:00:00+00')))),
+  -- 관측 시각도 같은 상한(하한은 위 observed_at_min, 모든 행). 미래(지금 + 5분 초과)는 시각에 따라
+  -- 바뀌어 CHECK에 둘 수 없으므로 API와 이관 전 확인 7)이 본다
+  add constraint price_records_observed_at_max
+    check (superseded_at is not null or revoked_at is not null
+           or observed_at < timestamptz '2100-01-01 00:00:00+00');
 
 -- 행사도 같은 범위. 행사는 정정 이력이 없고 기간은 불변이므로 "현재" = 활성 행사로 본다. 범위 밖 기간의
 -- 활성 행사는 이관 전에 비활성화한다(필요하면 올바른 기간으로 새 행사를 만든다). 비활성 행사를 다시 활성화하는
@@ -140,8 +151,12 @@ alter table app.price_records
 alter table app.promotions
   add constraint promotions_period_range
     check (not active
-           or ((valid_from is null or valid_from >= timestamptz '2000-01-01 00:00:00+00')
-               and (valid_until is null or valid_until < timestamptz '2100-01-01 00:00:00+00')));
+           or ((valid_from is null
+                or (valid_from >= timestamptz '2000-01-01 00:00:00+00'
+                    and valid_from < timestamptz '2100-01-01 00:00:00+00'))
+               and (valid_until is null
+                or (valid_until >= timestamptz '2000-01-01 00:00:00+00'
+                    and valid_until < timestamptz '2100-01-01 00:00:00+00'))));
 
 -- ───────────────────────────── 같은 관측의 중복 가격 ─────────────────────────────
 -- 사용자 결정(2026-12-12): 같은 마트별 상품에 유형·금액·조건·규격·기간이 같은 가격이 같은 관측일(KST)에 다시

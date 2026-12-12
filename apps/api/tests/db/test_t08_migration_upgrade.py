@@ -181,7 +181,7 @@ def test_t08_normalizes_text_and_keeps_valid_prices(t07_db: str) -> None:
         _price(conn, w)
         _price(conn, w, observed_at="2026-12-12T09:00:00+09:00")  # 다른 관측일
         _price(conn, w, price_type="MEMBER", conditions=Jsonb({"description": "회원"}))
-    assert _found(t07_db) == [0] * 6
+    assert _found(t07_db) == [0] * 7
     _run(t07_db, T08)
     with psycopg.connect(t07_db) as conn:
         label = conn.execute(
@@ -233,10 +233,37 @@ def test_t08_fails_on_data_it_cannot_fix(
     assert column is None
 
 
-OUT_OF_RANGE_END = "2100-01-01T03:00:00Z"
+LO, HI_EXCLUDED = "2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z"
+LAST = "2099-12-31T23:59:59.999999Z"
+BEFORE_LO = "1999-12-31T23:59:59.999999Z"
+# 범위 밖 기간(한쪽만 있는 경우 포함, 재리뷰 2 codex S1-R2)
+BAD_PERIODS = {
+    "start_only_after": {"valid_from": HI_EXCLUDED},
+    "end_only_before": {"valid_until": BEFORE_LO},
+    "end_only_after": {"valid_until": "2100-01-01T03:00:00Z"},
+    "start_only_before": {"valid_from": BEFORE_LO},
+}
 
 
-@pytest.mark.parametrize("kind", ["promotion_link", "period_range"])
+def _api_client(t07_db: str, api_login: ApiLogin, user: Any) -> Any:
+    params = conninfo_to_dict(api_login.url)
+    params["dbname"] = str(conninfo_to_dict(t07_db)["dbname"])
+    login = ApiLogin(role=api_login.role, url=make_conninfo(**params))  # pyright: ignore[reportArgumentType]
+    return client_for(login, user)
+
+
+def _row(url: str, query: str, params: tuple[object, ...]) -> tuple[Any, ...] | None:
+    with psycopg.connect(url) as conn:
+        return conn.execute(sql.SQL(query), params).fetchone()  # pyright: ignore[reportArgumentType]
+
+
+def _price_count(url: str) -> int:
+    row = _row(url, "select count(*) from app.price_records", ())
+    assert row is not None
+    return int(row[0])
+
+
+@pytest.mark.parametrize("kind", ["promotion_link", *BAD_PERIODS])
 @pytest.mark.parametrize("action", ["correct", "revoke", "none"])
 def test_t08_current_record_rules_after_documented_cleanup(
     t07_db: str, kind: str, action: str
@@ -247,12 +274,12 @@ def test_t08_current_record_rules_after_documented_cleanup(
     with psycopg.connect(t07_db) as conn:
         w = _world(conn)
         values: dict[str, object] = (
-            {"promotion_id": w["promotion"]}
-            if kind == "promotion_link"
-            else {"valid_until": OUT_OF_RANGE_END}
+            {"promotion_id": w["promotion"]} if kind == "promotion_link" else {**BAD_PERIODS[kind]}
         )
         bad = _price(conn, w, **values)
-    assert _found(t07_db) == [0, 0, 0, 0, 1, 0]
+    shape = "select promotion_id, valid_from, valid_until from app.price_records where id = %s"
+    original_shape = _row(t07_db, shape, (bad,))
+    assert _found(t07_db) == [0, 0, 0, 0, 1, 0, 0]
     if action == "none":
         with pytest.raises(psycopg.Error) as caught:
             _run(t07_db, T08)
@@ -267,66 +294,125 @@ def test_t08_current_record_rules_after_documented_cleanup(
         _apply(t07_db, "A" if kind == "promotion_link" else "B", bad=bad, admin=w["admin"])
     else:
         _apply(t07_db, "C", bad=bad, admin=w["admin"])
-    assert _found(t07_db) == [0] * 6
+    assert _found(t07_db) == [0] * 7
     _run(t07_db, T08)
+    # 과거 행은 원래 모양 그대로
+    assert _row(t07_db, shape, (bad,)) == original_shape
+    state = _row(
+        t07_db,
+        "select superseded_at is not null, revoked_at is not null from app.price_records"
+        " where id = %s",
+        (bad,),
+    )
+    assert state == ((True, False) if action == "correct" else (False, True))
     with psycopg.connect(t07_db) as conn:
-        row = conn.execute(
-            "select promotion_id, valid_until, superseded_at is not null, revoked_at is not null"
-            " from app.price_records where id = %s",
-            (bad,),
-        ).fetchone()
         current = conn.execute(
-            "select promotion_id, valid_until from app.price_records"
+            "select promotion_id, valid_from, valid_until from app.price_records"
             " where superseded_at is null and revoked_at is null"
         ).fetchall()
-    assert row is not None
-    # 과거 행은 원래 모양 그대로
-    assert (row[0] is not None) == (kind == "promotion_link")
-    assert (row[1] is not None) == (kind == "period_range")
-    assert (row[2], row[3]) == ((True, False) if action == "correct" else (False, True))
-    assert current == ([(None, None)] if action == "correct" else [])
+    assert current == ([(None, None, None)] if action == "correct" else [])
 
 
-@pytest.mark.parametrize("deactivate", [True, False])
-def test_t08_active_promotion_out_of_range(t07_db: str, deactivate: bool) -> None:
+@pytest.mark.parametrize("kind", ["start_only_after", "end_only_before", "end_only_after"])
+@pytest.mark.parametrize("with_price", [False, True])
+@pytest.mark.parametrize("cleanup", [True, False])
+def test_t08_out_of_range_promotion(
+    t07_db: str, api_login: ApiLogin, kind: str, with_price: bool, cleanup: bool
+) -> None:
+    """범위 밖 기간의 활성 행사(한쪽 기간 포함)와 거기 연결된 현재 행사가.
+    정리는 행사가 C(철회) → 행사 D(비활성화). B는 행사가를 정정하지 않는다(재리뷰 2 S3-R2-1)."""
     with psycopg.connect(t07_db) as conn:
         w = _world(conn)
-        promo = conn.execute(
-            "insert into app.promotions (store_id, source_id, title, valid_until)"
-            " values (%s, %s, '긴 행사', %s) returning id",
-            (w["store"], w["source"], OUT_OF_RANGE_END),
-        ).fetchone()
-    assert promo
-    assert _found(t07_db) == [0, 0, 0, 0, 0, 1]
-    if not deactivate:
+        period = BAD_PERIODS[kind]
+        query = sql.SQL(
+            "insert into app.promotions (store_id, source_id, title, {})"
+            " values (%s, %s, '긴 행사', %s) returning id"
+        ).format(sql.Identifier(next(iter(period))))
+        row = conn.execute(query, (w["store"], w["source"], next(iter(period.values())))).fetchone()
+        assert row
+        promo = row[0]
+        price = (
+            _price(conn, w, price_type="PROMOTION", promotion_id=promo, **period)
+            if with_price
+            else None
+        )
+    assert _found(t07_db) == [0, 0, 0, 0, 1 if with_price else 0, 1, 0]
+    if not cleanup:
         with pytest.raises(psycopg.Error) as caught:
             _run(t07_db, T08)
-        assert caught.value.diag.constraint_name == "promotions_period_range"
+        # 가격 제약이 행사 제약보다 먼저 추가된다
+        expected = "price_records_period_range" if with_price else "promotions_period_range"
+        assert caught.value.diag.constraint_name == expected
         return
-    _apply(t07_db, "D", promotion=promo[0])
+    if price is not None:
+        before = _price_count(t07_db)
+        _apply(t07_db, "B", bad=price, admin=w["admin"])  # 행사가에는 아무것도 하지 않는다
+        assert _price_count(t07_db) == before
+        _apply(t07_db, "C", bad=price, admin=w["admin"])
+    _apply(t07_db, "D", promotion=promo)
+    assert _found(t07_db) == [0] * 7
     _run(t07_db, T08)
-    with psycopg.connect(t07_db) as conn:
-        assert conn.execute(
-            "select active from app.promotions where id = %s", (promo[0],)
-        ).fetchone() == (False,)
+    with _api_client(t07_db, api_login, w["user"]) as client:
+        r = client.patch(f"/api/v1/admin/promotions/{promo}", json={"active": True})
+        assert r.status_code == 422, r.text
+        detail = r.json()["error"]["details"][0]
+        assert (detail["loc"], detail["type"]) == (["body", "active"], "range")
+        r = client.post(
+            "/api/v1/admin/prices",
+            json={
+                "store_product_id": str(w["sp"]),
+                "price_type": "PROMOTION",
+                "promotion_id": str(promo),
+                "sale_price": "990",
+                "source_id": str(w["source"]),
+                "observed_at": OBSERVED,
+                "idempotency_key": f"t08-up:{uuid.uuid4().hex}",
+            },
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["details"][0]["type"] == "inactive"
 
 
-def test_migrated_boundary_period_can_be_resent_in_correction(
-    t07_db: str, api_login: ApiLogin
-) -> None:
-    """이관된 경계 값(2000-01-01Z 시작, 2099-12-31T23:59:59.999999Z 끝)을 그대로 다시 보내는 정정이
-    통과한다(재리뷰 1 S2-R3)."""
-    start, end = "2000-01-01T00:00:00Z", "2099-12-31T23:59:59.999999Z"
+@pytest.mark.parametrize("cleanup", [True, False])
+def test_t08_current_observed_at_after_2100(t07_db: str, cleanup: bool) -> None:
+    """같은 패턴 점검: observed_at은 하한만 모든 행에 있었다. 현재 기록의 상한도 막는다."""
     with psycopg.connect(t07_db) as conn:
         w = _world(conn)
-        original = _price(conn, w, valid_from=start, valid_until=end)
+        bad = _price(conn, w, observed_at=HI_EXCLUDED)
+    assert _found(t07_db) == [0, 0, 0, 0, 0, 0, 1]
+    if not cleanup:
+        with pytest.raises(psycopg.Error) as caught:
+            _run(t07_db, T08)
+        assert caught.value.diag.constraint_name == "price_records_observed_at_max"
+        return
+    _apply(t07_db, "C", bad=bad, admin=w["admin"])
+    assert _found(t07_db) == [0] * 7
     _run(t07_db, T08)
-    params = conninfo_to_dict(api_login.url)
-    params["dbname"] = str(conninfo_to_dict(t07_db)["dbname"])
-    login = ApiLogin(role=api_login.role, url=make_conninfo(**params))  # pyright: ignore[reportArgumentType]
-    with client_for(login, w["user"]) as client:
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        {"valid_from": LO, "valid_until": LAST},
+        {"valid_from": LO},
+        {"valid_until": LAST},
+    ],
+    ids=["both", "start_only", "end_only"],
+)
+def test_migrated_boundary_period_can_be_resent_in_correction(
+    t07_db: str, api_login: ApiLogin, period: dict[str, str]
+) -> None:
+    """이관된 경계 값(한쪽만 있는 기간 포함)을 그대로 다시 보내는 정정이 통과한다(재리뷰 1·2)."""
+    with psycopg.connect(t07_db) as conn:
+        w = _world(conn)
+        original = _price(conn, w, **period)
+    assert _found(t07_db) == [0] * 7
+    _run(t07_db, T08)
+    with _api_client(t07_db, api_login, w["user"]) as client:
         stored = client.get(f"/api/v1/admin/prices/{original}").json()
-        assert (stored["valid_from"], stored["valid_until"]) == ("2000-01-01T00:00:00Z", end)
+        assert stored["state"] == "CURRENT"
+        assert stored["valid_from"] == period.get("valid_from")
+        assert stored["valid_until"] == period.get("valid_until")
         body = {
             "price_type": "REGULAR",
             "sale_price": "1190",
@@ -338,4 +424,7 @@ def test_migrated_boundary_period_can_be_resent_in_correction(
         }
         r = client.post(f"/api/v1/admin/prices/{original}/correct", json=body)
         assert r.status_code == 201, r.text
-        assert (r.json()["valid_from"], r.json()["valid_until"]) == (stored["valid_from"], end)
+        assert (r.json()["valid_from"], r.json()["valid_until"]) == (
+            stored["valid_from"],
+            stored["valid_until"],
+        )
