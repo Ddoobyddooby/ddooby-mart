@@ -115,3 +115,17 @@ API는 claude-2 `ad7a12e`(PR #19), 웹은 `268b7d6`, 공유 로컬 DB(T08 migrat
 API·웹·관리자 생성 로그에 토큰·비밀번호·secret key가 없다. API 5xx는 없다(200·201·409·422만). 웹 로그의 `AuthApiError: Refresh token is not valid`(400) 2건은 로그아웃 뒤 남은 세션 쿠키로 다시 불렀을 때 Supabase 클라이언트가 남긴 것이고 토큰 값은 없다. 390·1280에서 가로 넘침이 없다.
 
 캡처(`impl/integration-*`): `sources-options`, `source-mismatch`, `regular-created`, `duplicate`, `clearance-fresh-created`, `incompatible-unit`, `below-sale`, `future`, `promotion-price`, `confirm-period`, `confirmed`, `already-confirmed`, `replaced`, `corrected-chain`, `superseded`, `no-change`, `revoked`, `already-revoked`, `revoked-correct`, `inactive-store`, `prices-390/1280`, `prices-all`, `product-links`, `logout-login`
+
+## 리뷰 수정 1차 (2026-12-13)
+
+- **정정 폼의 원본 기간 보존(codex S1-2, claude S3-2)**
+  - 원본에 기간이 있으면 처음엔 "기간(원본 그대로)"로 KST 시각까지 보여 주고, 날짜 칸은 숨긴다. 예: "2026년 12월 10일 12:00부터 ~ 2026년 12월 15일 18:00 전까지"
+  - 손대지 않으면 원본 RFC3339 문자열을 그대로 보낸다. 자정이 아닌 시각, 한쪽만 있는 기간, 초·소수초가 그대로 남는다
+  - 바꾸려면 '기간 바꾸기'(날짜 칸이 열리고 KST 00:00 경계로 보낸다), 지우려면 '기간 지우기'(null)를 누른다. 둘 다 '원본 기간으로 되돌리기'로 원래대로 돌릴 수 있다
+  - 검증기는 정정에서만 오프셋이 있는 정확한 시각을 받는다. 새 입력은 날짜만 받는다
+- **확인 요약을 실제 제출 본문에서 만든다(codex S2-3)**
+  - 조건 설명, 카드사, 1회 구매 한도, 묶음 수량, N+M이 요약에 들어간다
+  - 유형에 따라 숨은 칸의 값은 본문에도 요약에도 없다
+- **`range` 문구를 필드별로 나눴다**: 관측 시각, 시작일, 마지막 날
+- **목 API 확인**: 금액만 고친 정정 본문의 기간이 원본과 같았다(`2026-12-10T03:00:00Z`/`2026-12-15T09:00:00Z`, 끝만 있는 `2026-12-15T09:30:07.123Z`). 지우기는 null 두 개, 바꾸기는 `2026-12-14T00:00:00+09:00`~`2026-12-21T00:00:00+09:00`이었다. 390·1280에서 넘침이 없다
+- 캡처(`impl/review1-*`): `correct-kept-period-390/1280`, `correct-kept-until-390`, `correct-kept-confirm-390`, `correct-cleared-390`, `card-confirm-390`

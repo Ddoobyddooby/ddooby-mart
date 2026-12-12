@@ -22,9 +22,9 @@ import {
   type Page,
   type Validated,
 } from "@/lib/admin/catalog";
-import { isValidDate, kstEndAfterLastDay, kstLocalToOffset, kstStartOf } from "@/lib/admin/kst";
-import { QUANTITY_UNITS, type QuantityUnit } from "@/lib/admin/products";
-import type { Won } from "@/lib/money";
+import { formatKstDateTime, formatPeriod, isValidDate, kstEndAfterLastDay, kstLocalToOffset, kstStartOf } from "@/lib/admin/kst";
+import { QUANTITY_UNITS, formatSpec, type QuantityUnit } from "@/lib/admin/products";
+import { formatWon, type Won } from "@/lib/money";
 
 // ───────────────────────────── 유형 ─────────────────────────────
 
@@ -471,23 +471,31 @@ function won(raw: string, field: string, required: boolean, errors: FieldErrors)
   return null;
 }
 
-/** 기간 날짜 입력 → KST 경계 시각. 비면 null. 시작 > 끝 판정은 API(422 valid_until). */
-function period(input: Input, errors: FieldErrors, both: boolean): { valid_from: string | null; valid_until: string | null } {
-  const fromDay = str(input, "valid_from").trim();
-  const lastDay = str(input, "valid_until").trim();
-  if (fromDay && !isValidDate(fromDay)) errors.valid_from = PRICE_MESSAGES.dateFormat;
-  if (lastDay && !isValidDate(lastDay)) errors.valid_until = PRICE_MESSAGES.dateFormat;
-  if (both && (!fromDay || !lastDay)) {
-    if (!fromDay) errors.valid_from = PRICE_MESSAGES.periodBothRequired;
-    if (!lastDay) errors.valid_until = PRICE_MESSAGES.periodBothRequired;
-  }
-  return {
-    valid_from: fromDay && isValidDate(fromDay) ? kstStartOf(fromDay) : null,
-    valid_until: lastDay && isValidDate(lastDay) ? kstEndAfterLastDay(lastDay) : null,
-  };
-}
-
+/** 원본 시각(RFC3339, 오프셋 필수). 정정에서 손대지 않은 값을 바이트 그대로 돌려보낼 때만 받는다. */
 const RFC3339_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+const isExactTime = (value: string) => RFC3339_OFFSET.test(value) && !Number.isNaN(Date.parse(value));
+
+/**
+ * 기간 날짜 입력 → KST 경계 시각. 비면 null. 시작 > 끝 판정은 API(422 valid_until range).
+ * keepExact: 가격 정정에서 사용자가 기간을 건드리지 않았으면 폼이 원본 RFC3339 문자열을 넣어 보내고, 그 값은 그대로 둔다
+ * (자정이 아닌 시각·초·소수초·한쪽만 있는 기간이 날짜로 바뀌거나 지워지지 않게, T08 리뷰 S1-2).
+ */
+function period(input: Input, errors: FieldErrors, both: boolean, keepExact = false): { valid_from: string | null; valid_until: string | null } {
+  const side = (key: "valid_from" | "valid_until", toIso: (day: string) => string | null): string | null => {
+    const raw = str(input, key).trim();
+    if (!raw) {
+      if (both) errors[key] = PRICE_MESSAGES.periodBothRequired;
+      return null;
+    }
+    if (keepExact && isExactTime(raw)) return raw;
+    if (!isValidDate(raw)) {
+      errors[key] = PRICE_MESSAGES.dateFormat;
+      return null;
+    }
+    return toIso(raw);
+  };
+  return { valid_from: side("valid_from", kstStartOf), valid_until: side("valid_until", kstEndAfterLastDay) };
+}
 
 export type PriceBody = {
   store_product_id?: string;
@@ -562,11 +570,11 @@ export function validatePriceInput(input: Input, options: { mode: "create" | "co
 
   const observedRaw = str(input, "observed_at").trim();
   // 정정에서 손대지 않은 관측 시각은 원본(RFC3339) 그대로 보낸다(초 단위까지 같아야 no_change, 계약 보완 2)
-  const observedAt = observedRaw ? (RFC3339_OFFSET.test(observedRaw) && !Number.isNaN(Date.parse(observedRaw)) ? observedRaw : kstLocalToOffset(observedRaw)) : null;
+  const observedAt = observedRaw ? (isExactTime(observedRaw) ? observedRaw : kstLocalToOffset(observedRaw)) : null;
   if (!observedRaw) errors.observed_at = PRICE_MESSAGES.observedRequired;
   else if (!observedAt) errors.observed_at = PRICE_MESSAGES.dateFormat;
 
-  const range = fields.period ? period(input, errors, false) : null;
+  const range = fields.period ? period(input, errors, false, options.mode === "correct") : null;
 
   let spec: Pick<PriceBody, "quantity" | "quantity_unit" | "pack_count"> = {};
   if (options.needsQuantity) {
@@ -596,6 +604,47 @@ export function validatePriceInput(input: Input, options: { mode: "create" | "co
     ...spec,
     idempotency_key: key,
   });
+}
+
+export type SummaryRow = { label: string; value: string };
+
+/**
+ * 확인 단계 요약. 검증이 끝난 **실제 제출 본문**에서 만든다(T08 리뷰 S2-3): 화면 입력값이 아니라 보낼 값만 보여 준다.
+ * 행사가의 기간은 서버가 행사에서 복사하므로 고른 행사의 기간을 보여 준다.
+ */
+export function priceSummary(
+  body: PriceBody,
+  context: { promotion?: Pick<Promotion, "title" | "validFrom" | "validUntil"> | null; source?: Pick<PriceSource, "sourceType" | "label"> | null },
+): SummaryRow[] {
+  const won = (value: Won) => {
+    const formatted = formatWon(value);
+    return formatted === null ? "확인 불가" : `${formatted}원`;
+  };
+  const c = body.conditions;
+  const labels = priceLabels(body.price_type, body.buy_count ? String(body.buy_count) : undefined, c.bundle_quantity ? String(c.bundle_quantity) : undefined);
+  const rows: SummaryRow[] = [];
+  const multibuy = body.buy_count && body.free_count ? ` ${body.buy_count}+${body.free_count}` : "";
+  rows.push({ label: "유형", value: `${PRICE_TYPE_LABELS[body.price_type]}${multibuy}` });
+  if (c.bundle_quantity) rows.push({ label: "묶음 수량", value: `${c.bundle_quantity}개` });
+  rows.push({ label: labels.sale, value: won(body.sale_price) });
+  rows.push({ label: labels.regular, value: body.regular_price ? won(body.regular_price) : "모름" });
+  if (c.description) rows.push({ label: "조건", value: c.description });
+  if (c.card_issuer) rows.push({ label: "카드사", value: c.card_issuer });
+  if (c.purchase_limit) rows.push({ label: "1회 구매 한도", value: `${c.purchase_limit}개` });
+  if (body.price_type === "PROMOTION") {
+    const promotion = context.promotion;
+    rows.push({ label: "기간", value: promotion ? `${promotion.title} · ${formatPeriod(promotion.validFrom, promotion.validUntil)}` : "행사 기간" });
+  } else {
+    const from = body.valid_from ?? null;
+    const until = body.valid_until ?? null;
+    rows.push({ label: "기간", value: from || until ? formatPeriod(from, until) : "정하지 않음" });
+  }
+  if (body.quantity && body.quantity_unit) {
+    rows.push({ label: "규격", value: formatSpec({ quantity: body.quantity, quantityUnit: body.quantity_unit, packCount: body.pack_count ?? 1 }) ?? "확인 불가" });
+  }
+  rows.push({ label: "출처", value: context.source ? `${SOURCE_TYPE_LABELS[context.source.sourceType]} · ${context.source.label}` : "—" });
+  rows.push({ label: "확인 시각", value: formatKstDateTime(body.observed_at) ?? body.observed_at });
+  return rows;
 }
 
 export function validateRevoke(input: Input): Validated<{ reason: string }> {
@@ -739,7 +788,10 @@ export function messageByType(field: string, type: string): string | undefined {
     case "other_store":
       return "같은 마트의 행사만 고를 수 있어요.";
     case "range":
-      return field === "observed_at" ? "2020년 1월 1일 이후 시각만 입력할 수 있어요." : field === "valid_until" ? "마지막 날은 시작일과 같거나 뒤여야 해요." : undefined;
+      if (field === "observed_at") return "2020년 1월 1일 이후, 지금까지의 시각만 입력할 수 있어요.";
+      if (field === "valid_from") return "시작일을 확인해 주세요. 2000~2100년 사이 날짜만 쓸 수 있어요.";
+      if (field === "valid_until") return "마지막 날을 확인해 주세요. 시작일과 같거나 뒤, 2100년 이전이어야 해요.";
+      return undefined;
     case "future":
       return "미래 시각은 입력할 수 없어요. 확인한 시각을 넣어 주세요.";
     case "below_sale":

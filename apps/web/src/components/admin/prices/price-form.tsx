@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useId, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LoaderCircle } from "lucide-react";
@@ -13,25 +13,24 @@ import {
   type StoreContext,
 } from "@/app/admin/price-actions";
 import { SourcePicker } from "@/components/admin/prices/source-picker";
-import { WonAmount } from "@/components/money/won";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { FieldErrors, Store } from "@/lib/admin/catalog";
-import { formatKstDateTime, formatPeriod, kstEndAfterLastDay, kstLocalOf, kstLocalToOffset, kstStartOf, lastDayOf, startDayOf } from "@/lib/admin/kst";
+import { formatPeriod, kstEndAfterLastDay, kstLocalOf, kstStartOf, lastDayOf, startDayOf } from "@/lib/admin/kst";
 import {
   COUNT_MAX,
   PACK_MAX,
   PRICE_TYPES,
   PRICE_TYPE_HINTS,
   PRICE_TYPE_LABELS,
-  SOURCE_TYPE_LABELS,
-  cleanWon,
   fieldsFor,
   newIdempotencyKey,
   priceLabels,
+  priceSummary,
   validatePriceInput,
+  type PriceBody,
   type PriceRecord,
   type PriceType,
 } from "@/lib/admin/prices";
@@ -80,6 +79,7 @@ function valuesFrom(record: PriceRecord): Values {
     bundle_quantity: c.bundle_quantity ? String(c.bundle_quantity) : "",
     purchase_limit: c.purchase_limit ? String(c.purchase_limit) : "",
     observed_at: kstLocalOf(record.observedAt) ?? "",
+    // 원본 기간은 "원본 기간 유지" 상태에서 ISO 그대로 보낸다. 칸은 '기간 바꾸기'를 눌렀을 때만 쓴다
     valid_from: record.validFrom ? (startDayOf(record.validFrom) ?? "") : "",
     valid_until: record.validUntil ? (lastDayOf(record.validUntil) ?? "") : "",
     quantity: record.quantity,
@@ -134,6 +134,10 @@ export function PriceForm(props: Props) {
   const [product, setProduct] = useState<Product | null>(correcting ? props.product : (props.initialProduct ?? null));
   const [productError, setProductError] = useState<string | null>(null);
   const [step, setStep] = useState<"edit" | "confirm">("edit");
+  /** 정정: 원본에 기간이 있으면 처음엔 원본 시각을 그대로 유지한다. 바꾸기·지우기는 명시적 조작으로만(T08 리뷰 S1-2). */
+  const [keepPeriod, setKeepPeriod] = useState(() => correcting && Boolean(props.original.validFrom || props.original.validUntil));
+  /** 확인 단계 요약의 근거: 검증이 끝난 실제 제출 본문(T08 리뷰 S2-3) */
+  const [checked, setChecked] = useState<PriceBody | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [links, setLinks] = useState<{ existing?: string; latest?: string }>({});
@@ -214,10 +218,14 @@ export function PriceForm(props: Props) {
     setFocusTick((n) => n + 1);
   }
 
-  /** 정정에서 관측 시각을 바꾸지 않았으면 원본 ISO를 그대로 보낸다(분 단위로 잘리지 않게). */
+  /**
+   * 정정에서 관측 시각을 바꾸지 않았으면 원본 ISO를 그대로 보낸다(분 단위로 잘리지 않게).
+   * 원본 기간을 유지 중이면 기간도 원본 ISO 문자열 그대로 보낸다(자정이 아닌 시각·한쪽만 있는 기간·초/소수초 보존).
+   */
   function payload(): Record<string, string> {
     const observed = original && values.observed_at === kstLocalOf(original.observedAt) ? original.observedAt : values.observed_at;
-    return { ...values, observed_at: observed, idempotency_key: idempotencyKey };
+    const period = original && keepPeriod ? { valid_from: original.validFrom ?? "", valid_until: original.validUntil ?? "" } : {};
+    return { ...values, ...period, observed_at: observed, idempotency_key: idempotencyKey };
   }
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -230,6 +238,7 @@ export function PriceForm(props: Props) {
     }
     setFormError(null);
     setFieldErrors({});
+    setChecked(validated.value);
     setStep("confirm");
     focusAfter.current = "confirm";
     setFocusTick((n) => n + 1);
@@ -284,9 +293,6 @@ export function PriceForm(props: Props) {
     values.valid_from ? kstStartOf(values.valid_from) : null,
     values.valid_until ? kstEndAfterLastDay(values.valid_until) : null,
   );
-  const sale = cleanWon(values.sale_price);
-  const regular = cleanWon(values.regular_price);
-  const observedIso = kstLocalToOffset(values.observed_at);
   const typeHintId = `${formId}-type-hint`;
 
   return (
@@ -443,7 +449,31 @@ export function PriceForm(props: Props) {
           {/* 3. 기간·근거 */}
           <fieldset className="flex flex-col gap-4 rounded-xl border bg-surface p-4" disabled={step === "confirm"}>
             <legend className="px-1 font-bold">기간과 근거</legend>
-            {fields.period ? (
+            {fields.period && original && keepPeriod ? (
+              <div className="flex flex-col gap-2" role="group" aria-labelledby={`${formId}-kept-period`}>
+                <p id={`${formId}-kept-period`} className="text-sm">
+                  <span className="text-muted-foreground">기간(원본 그대로): </span>
+                  <span className="font-medium">{formatPeriod(original.validFrom, original.validUntil)}</span>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setKeepPeriod(false)}>
+                    기간 바꾸기
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setKeepPeriod(false);
+                      set("valid_from", "");
+                      set("valid_until", "");
+                    }}
+                  >
+                    기간 지우기
+                  </Button>
+                </div>
+              </div>
+            ) : fields.period ? (
               <div className="flex flex-col gap-2">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <DateField label="시작일 (선택)" f={field("valid_from")} />
@@ -460,10 +490,18 @@ export function PriceForm(props: Props) {
                 <span className="font-medium">{formatPeriod(promotion.validFrom, promotion.validUntil)}</span>
               </p>
             ) : null}
-            {original && fields.period && ((original.validFrom && !startDayOf(original.validFrom)) || (original.validUntil && !lastDayOf(original.validUntil))) ? (
-              <p className="text-sm text-amber-800">
-                원래 기간({formatPeriod(original.validFrom, original.validUntil)})이 날짜 단위가 아니에요. 날짜를 다시 넣어 주세요.
-              </p>
+            {original && fields.period && !keepPeriod && (original.validFrom || original.validUntil) ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                <span className="text-muted-foreground">
+                  원본 기간: {formatPeriod(original.validFrom, original.validUntil)}
+                  {(original.validFrom && !startDayOf(original.validFrom)) || (original.validUntil && !lastDayOf(original.validUntil))
+                    ? " (시각까지 있는 기간이라 날짜 칸에는 비워 뒀어요)"
+                    : ""}
+                </span>
+                <Button type="button" variant="ghost" size="sm" className="h-auto px-1 py-0 underline" onClick={() => setKeepPeriod(true)}>
+                  원본 기간으로 되돌리기
+                </Button>
+              </div>
             ) : null}
 
             <div className="flex flex-col gap-1.5">
@@ -514,34 +552,12 @@ export function PriceForm(props: Props) {
                 <dd className="font-medium [overflow-wrap:anywhere]">
                   {storeName} · {correcting ? original!.productName : storeProduct?.productName}
                 </dd>
-                <dt className="text-muted-foreground">유형</dt>
-                <dd className="font-medium">
-                  {PRICE_TYPE_LABELS[type]}
-                  {fields.buyFree && values.buy_count && values.free_count ? ` ${values.buy_count}+${values.free_count}` : ""}
-                  {fields.bundle && values.bundle_quantity ? ` · ${values.bundle_quantity}개 묶음` : ""}
-                </dd>
-                <dt className="text-muted-foreground">{labels.sale}</dt>
-                <dd className="font-bold">{sale.ok ? <WonAmount value={sale.value} /> : "—"}</dd>
-                <dt className="text-muted-foreground">{labels.regular}</dt>
-                <dd className="font-medium">{regular.ok ? <WonAmount value={regular.value} /> : "모름"}</dd>
-                <dt className="text-muted-foreground">기간</dt>
-                <dd className="font-medium">
-                  {fields.period ? (values.valid_from || values.valid_until ? periodPreview : "정하지 않음") : promotion ? `${promotion.title} · ${formatPeriod(promotion.validFrom, promotion.validUntil)}` : "—"}
-                </dd>
-                <dt className="text-muted-foreground">출처</dt>
-                <dd className="font-medium [overflow-wrap:anywhere]">{source ? `${SOURCE_TYPE_LABELS[source.sourceType]} · ${source.label}` : "—"}</dd>
-                <dt className="text-muted-foreground">확인 시각</dt>
-                <dd className="font-medium">{observedIso ? formatKstDateTime(observedIso) : values.observed_at}</dd>
-                {needsQuantity ? (
-                  <>
-                    <dt className="text-muted-foreground">규격</dt>
-                    <dd className="font-medium">
-                      {values.quantity}
-                      {QUANTITY_UNIT_LABELS[values.quantity_unit as keyof typeof QUANTITY_UNIT_LABELS] ?? values.quantity_unit}
-                      {values.pack_count && values.pack_count !== "1" ? ` × ${values.pack_count}` : ""}
-                    </dd>
-                  </>
-                ) : null}
+                {(checked ? priceSummary(checked, { promotion, source }) : []).map((row) => (
+                  <Fragment key={row.label}>
+                    <dt className="text-muted-foreground">{row.label}</dt>
+                    <dd className="font-medium [overflow-wrap:anywhere]">{row.value}</dd>
+                  </Fragment>
+                ))}
               </dl>
               <div className="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                 <Button

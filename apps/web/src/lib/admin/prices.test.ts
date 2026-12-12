@@ -32,6 +32,7 @@ import {
   parsePromotion,
   parsePriceSource,
   priceLabels,
+  priceSummary,
   validateConfirmPeriod,
   validatePriceInput,
   validatePromotionCreate,
@@ -488,5 +489,82 @@ describe("오류 매핑(계약 보완 1·2)", () => {
   it("401·404", () => {
     expect(mapPriceFailure(failed(401)).kind).toBe("unauthenticated");
     expect(mapPriceFailure(failed(404)).formError).toContain("찾을 수 없어요");
+  });
+});
+
+describe("정정: 손대지 않은 원본 기간 보존 (T08 리뷰 S1-2)", () => {
+  const correct = (from: string, until: string) => validatePriceInput({ ...base, valid_from: from, valid_until: until }, { mode: "correct", needsQuantity: false });
+  it.each([
+    ["비자정 양쪽", "2026-12-10T12:00:00+09:00", "2026-12-15T18:00:00+09:00"],
+    ["시작만", "2026-12-10T12:00:00+09:00", ""],
+    ["끝만", "", "2026-12-15T18:00:00+09:00"],
+    ["초·소수초·UTC", "2026-12-10T03:00:07.123456Z", "2026-12-15T09:00:00.5Z"],
+    ["자정 경계도 그대로", "2026-12-14T00:00:00+09:00", "2026-12-21T00:00:00+09:00"],
+  ])("%s: 금액만 고치면 본문 기간이 원본과 바이트 단위로 같다", (_name, from, until) => {
+    const result = validatePriceInput({ ...base, sale_price: "990", valid_from: from, valid_until: until }, { mode: "correct", needsQuantity: false });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.valid_from).toBe(from === "" ? null : from);
+    expect(result.value.valid_until).toBe(until === "" ? null : until);
+    expect(result.value.sale_price).toBe("990");
+  });
+  it("명시적 지우기(빈칸) → null, 날짜 변경 → KST 00:00 경계", () => {
+    expect(correct("", "")).toMatchObject({ ok: true, value: { valid_from: null, valid_until: null } });
+    expect(correct("2026-12-14", "2026-12-20")).toMatchObject({
+      ok: true,
+      value: { valid_from: "2026-12-14T00:00:00+09:00", valid_until: "2026-12-21T00:00:00+09:00" },
+    });
+  });
+  it("새 입력은 날짜만 받는다(시각 문자열·오프셋 없는 시각은 거부)", () => {
+    expect(validatePriceInput({ ...base, valid_from: "2026-12-10T12:00:00+09:00" }, { mode: "create", needsQuantity: false })).toMatchObject({
+      ok: false,
+      fieldErrors: { valid_from: PRICE_MESSAGES.dateFormat },
+    });
+    expect(correct("2026-12-10T12:00:00", "")).toMatchObject({ ok: false, fieldErrors: { valid_from: PRICE_MESSAGES.dateFormat } });
+  });
+  it("자정이 아닌 원본은 표시에 KST 시각까지 나온다", () => {
+    expect(formatPeriod("2026-12-10T12:00:00+09:00", "2026-12-15T18:00:00+09:00")).toBe("2026년 12월 10일 12:00부터 ~ 2026년 12월 15일 18:00 전까지");
+  });
+});
+
+describe("확인 요약 = 실제 제출 본문 (T08 리뷰 S2-3)", () => {
+  const source = { sourceType: "PRICE_TAG" as const, label: "매장 가격표" };
+  const summarize = (input: Record<string, string>) => {
+    const result = validatePriceInput({ ...base, ...input }, { mode: "create", needsQuantity: false });
+    if (!result.ok) throw new Error(JSON.stringify(result.fieldErrors));
+    return { body: result.value, rows: Object.fromEntries(priceSummary(result.value, { source }).map((row) => [row.label, row.value])) };
+  };
+  it("카드가: 카드사·조건 설명·구매 한도", () => {
+    const { body, rows } = summarize({ price_type: "CARD", sale_price: "2,580", regular_price: "2,980", description: "두비카드 결제 시", card_issuer: "두비카드", purchase_limit: "2" });
+    expect(body.conditions).toEqual({ description: "두비카드 결제 시", card_issuer: "두비카드", purchase_limit: 2 });
+    expect(rows).toMatchObject({ 유형: "카드 할인가", 조건: body.conditions.description, 카드사: body.conditions.card_issuer, "1회 구매 한도": "2개", 출처: "가격표 · 매장 가격표" });
+  });
+  it("회원가: 조건 설명", () => {
+    const { body, rows } = summarize({ price_type: "MEMBER", sale_price: "2,680", description: "행복 멤버십" });
+    expect(rows.조건).toBe(body.conditions.description);
+    expect(rows.카드사).toBeUndefined();
+  });
+  it("구매 한도만 있는 일반가", () => {
+    const { body, rows } = summarize({ purchase_limit: "3" });
+    expect(body.conditions).toEqual({ purchase_limit: 3 });
+    expect(rows["1회 구매 한도"]).toBe("3개");
+    expect(rows.조건).toBeUndefined();
+    expect(rows.기간).toBe("정하지 않음");
+  });
+  it("N+M·묶음 수량, 숨은 칸 값은 요약에도 없다", () => {
+    const multibuy = summarize({ price_type: "MULTIBUY", buy_count: "2", free_count: "1", bundle_quantity: "5", card_issuer: "숨은 값" });
+    expect(multibuy.rows.유형).toBe(`N+M 증정 ${multibuy.body.buy_count}+${multibuy.body.free_count}`);
+    expect(multibuy.rows["묶음 수량"]).toBeUndefined();
+    expect(multibuy.rows.카드사).toBeUndefined();
+    const bulk = summarize({ price_type: "BULK", sale_price: "8,400", bundle_quantity: "3" });
+    expect(bulk.rows["묶음 수량"]).toBe(`${bulk.body.conditions.bundle_quantity}개`);
+  });
+});
+
+describe("range 오류 문구는 필드별로 다르다", () => {
+  it("관측 시각·시작일·마지막 날", () => {
+    const messages = ["observed_at", "valid_from", "valid_until"].map((field) => messageByType(field, "range"));
+    expect(new Set(messages).size).toBe(3);
+    expect(messages.every(Boolean)).toBe(true);
   });
 });
