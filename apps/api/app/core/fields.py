@@ -60,13 +60,29 @@ def clean_address(value: str) -> str:
     return cleaned
 
 
-def parse_base_quantity(value: object) -> Decimal:
+def clean_text(value: str, label: str, max_length: int) -> str:
+    """T07 텍스트 공통: 공백 정리(이름과 같음) 뒤 Cc·Cf·Cs 거부, 1~max_length자."""
+    cleaned = _reject_hidden(_SPACES.sub(" ", value).strip(), label)
+    if not 1 <= len(cleaned) <= max_length:
+        raise ValueError(f"{label}: 공백을 정리한 뒤 1~{max_length}자여야 합니다")
+    return cleaned
+
+
+def _parse_decimal(value: object, label: str) -> Decimal:
     if not isinstance(value, str) or not _BASE_QUANTITY_RE.fullmatch(value):
-        raise ValueError("기준량은 숫자 문자열(정수 9자리·소수 3자리 이하)이어야 합니다")
+        raise ValueError(f"{label}은 숫자 문자열(정수 9자리·소수 3자리 이하)이어야 합니다")
     quantity = Decimal(value)
     if quantity == 0:
-        raise ValueError("기준량은 0보다 커야 합니다")
+        raise ValueError(f"{label}은 0보다 커야 합니다")
     return quantity
+
+
+def parse_base_quantity(value: object) -> Decimal:
+    return _parse_decimal(value, "기준량")
+
+
+def parse_quantity(value: object) -> Decimal:
+    return _parse_decimal(value, "내용량")
 
 
 def format_quantity(value: Decimal) -> str:
@@ -87,6 +103,11 @@ BaseQuantityIn = Annotated[
     Decimal,
     BeforeValidator(parse_base_quantity),
     WithJsonSchema({"type": "string", "pattern": BASE_QUANTITY_PATTERN, "examples": ["100"]}),
+]
+QuantityIn = Annotated[
+    Decimal,
+    BeforeValidator(parse_quantity),
+    WithJsonSchema({"type": "string", "pattern": BASE_QUANTITY_PATTERN, "examples": ["120"]}),
 ]
 QuantityOut = Annotated[
     Decimal,
@@ -118,3 +139,20 @@ class PatchModel(BaseModel):
 
 class CreateModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+# ── T07 상품 텍스트 (2026-12-12 claude-main 공통 계약 A) ──
+PRODUCT_NAME_MAX = 200
+SHORT_TEXT_MAX = 100  # brand·manufacturer·origin
+LABEL_MAX = 200  # store_label·alias
+ATTRIBUTE_MAX = 50  # grade·variety
+
+GroupName = Annotated[str, AfterValidator(lambda v: clean_text(v, "상품군 이름", NAME_MAX))]
+ProductName = Annotated[
+    str,
+    AfterValidator(lambda v: clean_text(v, "상품 이름", PRODUCT_NAME_MAX)),
+    Field(examples=["신라면 멀티팩"]),
+]
+ShortText = Annotated[str, AfterValidator(lambda v: clean_text(v, "값", SHORT_TEXT_MAX))]
+LabelText = Annotated[str, AfterValidator(lambda v: clean_text(v, "값", LABEL_MAX))]
+AttributeText = Annotated[str, AfterValidator(lambda v: clean_text(v, "속성 값", ATTRIBUTE_MAX))]

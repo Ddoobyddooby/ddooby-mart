@@ -55,7 +55,7 @@
 |---|---|
 | `code` | 클라이언트가 분기에 쓰는 값. 대문자 스네이크. **공개한 뒤 의미를 바꾸지 않는다** |
 | `message` | 사람이 읽는 한국어 설명. 문구는 바뀔 수 있으니 분기에 쓰지 않는다 |
-| `details` | 필드 단위 오류. 주로 422. 없으면 `[]` |
+| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). 다른 오류에는 이 키가 없다 |
 | `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
 
 - **5xx 응답의 `message`는 항상 status별 기본 문구**다. `HTTPException(500, detail=...)`의 detail, `AppError` 5xx의 message·details는 응답에 싣지 않는다(내부 문자열이 섞일 수 있음). `AppError` 5xx의 `code`는 **등록된 공개 코드**(아래 표)일 때만 유지하고, 등록되지 않은 값은 형식이 맞아도 상태별 기본 코드로 바꾼다. 로그에도 등록된 코드만 남긴다(미등록이면 `code_registered=False`와 대체 코드). 4xx `AppError`의 `code`는 형식(`[A-Z][A-Z0-9_]{0,63}`)만 본다.
@@ -105,7 +105,7 @@
 | 파라미터 | 규칙 |
 |---|---|
 | `limit` | 1~100, 기본 20. 범위 밖은 422 |
-| `cursor` | 이전 응답의 `next_cursor`. 최대 1024자(T06 리뷰 2차, 512자에서 올림). 서버가 만든 불투명 값이라 클라이언트가 해석·조립하지 않는다. 길이 초과·해석 실패는 400 |
+| `cursor` | 이전 응답의 `next_cursor`. 최대 2048자(T07 계약 보완 2에서 1024 → 2048. 상품 이름 200자. T06 리뷰 2차에서 512 → 1024). 서버가 만든 불투명 값이라 클라이언트가 해석·조립하지 않는다. 길이 초과·해석 실패는 400 |
 
 응답:
 
@@ -117,14 +117,14 @@
 - `total`은 기본으로 주지 않는다(큰 테이블에서 count 비용). 관리자 목록에 필요하면 그 태스크에서 정한다.
 - 정렬은 엔드포인트마다 서버가 고정한다(정렬 키 + `id`로 동점 없음). 클라이언트는 받은 순서대로 표시한다.
 - 커서 = base64url(JSON `{"k": <목록 종류>, "v": [발급 시점의 정렬 키…, id]}`), 패딩 없음(T06 리뷰 2차, `app/core/cursor.py`). 표준 keyset이다: 마지막 행의 정렬 키를 발급 시점 값으로 담고 `(정렬 키, id) > (커서 값)`으로 이어 조회한다. 커서가 가리킨 행이 그 뒤 이름이 바뀌거나 없어져도 경계는 그대로다(그 행이 없어도 400이 아니다).
-- 목록 종류와 정렬 키: `stores`·`admin-stores`·`admin-regions` = `[이름, id]`, `admin-categories` = `[sort_order, 이름, id]`.
-- **길이 상한 1024자 근거**: 커서 문자열 = base64url(UTF-8 JSON), 약 4/3배.
-  - 이름은 API 규칙상 정리 후 100자이고 제어 문자(Cc)가 없다. JSON(`ensure_ascii=False`)에서 한 글자는 최대 4바이트(4바이트 문자)이고, 이스케이프가 필요한 `"`·`\`는 2바이트다. 따라서 이름 부분은 최대 400바이트다.
-  - 나머지는 `{"k":"admin-categories","v":[9999,"`…`","<uuid 36자>"]}`로 약 77바이트다. 합 약 477바이트이고, base64url로 바꾸면 **약 636자**다(실측: 4바이트 문자 100자 636자, `"`·`\` 100자 370자, 한글 100자 503자).
-  - 이름 원문 길이는 DB 정규형 제약(`*_name_canonical`, 원문 1~100자, T06 리뷰 4차)이 보장하므로 DB 직접 입력에도 성립한다. DB가 받는 가장 넓은 문자는 제어 문자(`\u0001` 이스케이프 6바이트)이고 100자여도 903자로 상한 안이다(`test_cursor_bound_holds_for_every_db_storable_character`가 전 문자로 확인).
+- 목록 종류와 정렬 키: `stores`·`admin-stores`·`admin-regions`·`admin-product-groups`·`admin-products` = `[이름, id]`, `admin-categories` = `[sort_order, 이름, id]`, `admin-store-products-by-store` = `[상품 이름, 마트별 상품 id]`, `admin-store-products-by-product` = `[마트 이름, 마트별 상품 id]`(T07).
+- **길이 상한 2048자 근거**(T07, 1024에서 올림): 커서 문자열 = base64url(UTF-8 JSON), 약 4/3배.
+  - 정렬 키 문자열의 원문 길이는 DB 정규형 제약이 묶는다: 지역·마트·카테고리·상품군 이름 1~100자(`*_name_canonical`), 상품 이름 1~200자(`products_name_canonical`).
+  - JSON(`ensure_ascii=False`)에서 한 글자는 API 규칙을 통과한 문자면 최대 4바이트(4바이트 문자), 이스케이프가 필요한 `"`·`\`는 2바이트다. DB가 받는 가장 넓은 문자는 제어 문자(`\u0001` 이스케이프 6바이트)다.
+  - 실측(`encode_cursor`, uuid 포함): 상품 이름 200자 기준 4바이트 문자 1160~1180자, 한글 894~914자, `"` 627~647자. DB 직접 입력 제어 문자 200자는 최대 **1714자**(`admin-store-products-by-store`). 100자 이름 목록(T06)은 4바이트 문자 636자, 제어 문자 903자다. 모두 2048 안이다(`test_cursor_bound_holds_for_every_db_storable_character`, `test_cursor_bound_holds_for_longest_product_names`).
   - 그래도 발급 커서가 상한을 넘으면 다음 쪽이 400이 될 커서를 내주지 않고 500 `INTERNAL_ERROR`와 로그 `cursor_over_limit kind=… length=…`를 남긴다(이름은 로그에 넣지 않는다).
 - 서명하지 않는다: 값을 바꿔도 시작 위치만 달라지고 필터·권한(활성만 등)은 서버가 매번 적용한다. 커서로 DB 행을 조회하지 않으므로 id 존재 여부도 드러나지 않는다.
-- 400 `BAD_REQUEST`: 1024자 초과, base64·JSON이 아님, 키가 `k`·`v` 외에 있음, 다른 목록의 커서, 값 개수·타입 불일치, 문자열의 NUL·짝 없는 서로게이트(U+D800~DFFF)·300자 초과, `sort_order`가 정수 0~9999 밖(bool·실수·문자열 포함), id가 UUID가 아님.
+- 400 `BAD_REQUEST`: 2048자 초과, base64·JSON이 아님, 키가 `k`·`v` 외에 있음, 다른 목록의 커서, 값 개수·타입 불일치, 문자열의 NUL·짝 없는 서로게이트(U+D800~DFFF)·300자 초과, `sort_order`가 정수 0~9999 밖(bool·실수·문자열 포함), id가 UUID가 아님.
 - **목록이 바뀌는 중의 순회**: 페이지 사이에 행이 추가·수정·비활성화되면 행이 중복되거나, 바뀐 행이 빠질 수 있다. 정렬 키가 바뀐 행은 새 위치에서 다시 나오거나(뒤로 이동) 이번 순회에서 빠진다(앞으로 이동). 바뀌지 않은 행은 빠지지 않는다. 그 사이 앞쪽에 추가된 행은 이번 순회에서 보이지 않는다.
 - 구현: `app/core/pagination.py`(`page_params`, `CursorPage[T]`), `app/core/listing.py`(`limit + 1`로 다음 페이지 판단).
 
@@ -213,7 +213,7 @@
 | `base_unit` | `g`·`mL`·`ea`, 생성 후 불변 |
 | `sort_order` | 정수 0~9999(문자열·bool 422) |
 
-**오류** — 제약 이름 → HTTP 매핑은 `app/db/integrity.py` 한 곳(T07·T08이 항목을 더한다). 등록되지 않은 제약 위반은 500으로 둔다
+**오류** — 제약 이름 → HTTP 매핑은 `app/db/integrity.py` 한 곳(T07이 상품 항목을 더했다. T08이 가격 항목을 더한다). 등록되지 않은 제약 위반은 500으로 둔다
 
 | 상황 | status · code | `details[].loc` |
 |---|---|---|
@@ -223,6 +223,92 @@
 | 없는·비활성 `region_id`로 마트 생성 | 422 `VALIDATION_ERROR` | `["body","region_id"]` |
 | 없는 id | 404 `NOT_FOUND` | — |
 | 깨진 커서 | 400 `BAD_REQUEST` | — |
+
+## 5.2 상품군·상품·바코드·별칭·마트별 상품 (T07, 2026-12-12 claude-main 계약 + 보완 1·2)
+
+공통 원칙은 5.1과 같다(요청 단위 트랜잭션·응답 전 커밋, 제약→HTTP 매핑, 커서, 삭제 없음, PATCH 규칙, 503 해석). 예외로 바코드·별칭은 DELETE가 있다(잘못 붙인 식별 연결을 떼어내야 오매칭을 고친다. 가격은 마트별 상품을 가리키므로 영향 없음).
+
+**공개 노출(실효 활성)**
+- 상품 = 상품·상품군·카테고리 모두 활성. 하나라도 비활성이면 공개 상세·바코드 조회에서 404
+- 마트별 상품 = 마트별 상품·마트·지역·상품·상품군·카테고리 모두 활성(`effective_active`). T08 가격 입력은 이 값이 참일 때만 받는다
+- 생성 때 부모가 실효 활성이 아니면 422(부모 행을 FOR SHARE로 잠근 뒤 판정). 재활성화(PATCH `active: true`)는 부모 상태와 관계없이 된다
+
+**공개 API** — 인증 없음
+
+| 요청 | 응답 | 비고 |
+|---|---|---|
+| `GET /api/v1/product-groups?category=<code>` | `{"items":[{id, category_code, name}], "next_cursor": null}` | 실효 활성(상품군·카테고리)만, 전체 반환. 정렬 카테고리 `sort_order`·코드 → 이름 → id |
+| `GET /api/v1/products/{id}` | `{id, group_id, group_name, category_code, product_type, name, brand, manufacturer, origin, quantity, quantity_unit, pack_count, base_quantity, base_unit, attributes, barcodes}` | `base_quantity`·`base_unit`은 실효 기준(상품 재정의, 없으면 카테고리). `barcodes`는 GTIN-14 문자열 목록(오름차순) |
+| `GET /api/v1/products/barcode/{code}` | 위와 같음 | 정리 규칙은 아래 바코드와 같다. 형식·체크 숫자·매장 내 범위 422(`loc ["path","code"]`), 미등록·실효 비활성 404. 64자 초과 422 |
+
+공개 상품 목록·검색은 T22.
+
+**관리자 API** — `admin_api` 묶음(require_admin, no-store), 비활성 포함
+
+| 요청 | 본문 | 비고 |
+|---|---|---|
+| `GET /admin/product-groups?category_id&active&limit&cursor` | — | 이름·id |
+| `POST /admin/product-groups` | `{category_id, name}` | 201. 없는·비활성 카테고리 422 `category_id` |
+| `PATCH /admin/product-groups/{id}` | `{name?, active?}` | `category_id` 불변(보내면 422) |
+| `GET /admin/products?category_id&group_id&active&q&limit&cursor` | — | 이름·id. `q`: 이름·브랜드의 비교 키 부분 일치(공백 유무·개수·대소문자·전각·완성형/분해형 한글 무시. "신라면멀티"로 "신라면 멀티팩"을 찾는다. 1~100자, 공백뿐·제어 문자는 422 `["query","q"]`) |
+| `POST /admin/products` | 아래 상품 필드 | 201 |
+| `GET /admin/products/{id}` | — | 상품 항목 + `barcodes[{id, raw_code, gtin, created_at}]`·`aliases[{id, alias, created_at}]`(생성순) |
+| `PATCH /admin/products/{id}` | `{name?, brand?, manufacturer?, group_id?, active?}` | 200, 상세와 같은 응답. `brand`·`manufacturer`는 null로 지운다. 불변 필드는 422 `extra_forbidden` |
+| `POST /admin/products/{id}/barcodes` | `{code}` | 201 `{id, raw_code, gtin, created_at}`. 상품 없음 404. 비활성 상품에도 붙일 수 있다 |
+| `DELETE /admin/products/{id}/barcodes/{barcode_id}` | — | 204. 없거나 그 상품 것이 아니면 404 |
+| `POST /admin/products/{id}/aliases` | `{alias}` | 201 `{id, alias, created_at}` |
+| `DELETE /admin/products/{id}/aliases/{alias_id}` | — | 204. 없거나 그 상품 것이 아니면 404 |
+| `GET /admin/store-products?store_id&product_id&active&limit&cursor` | — | `store_id`·`product_id` 중 하나 필수(없으면 422 `["query","store_id"]`). `store_id`가 있으면 상품 이름·id, `product_id`만이면 마트 이름·id 순(커서 종류가 달라 섞으면 400) |
+| `POST /admin/store-products` | `{store_id, product_id, store_label?}` | 201. 실효 비활성 마트(지역 포함) 422 `store_id`, 실효 비활성 상품(상품군·카테고리 포함) 422 `product_id` |
+| `PATCH /admin/store-products/{id}` | `{store_label?, active?}` | `store_label: null`이면 지운다. `store_id`·`product_id` 불변 |
+
+응답 항목
+- 상품군(관리자): `{id, category_id, category_code, category_name, name, active, created_at, updated_at}`
+- 상품(관리자): `{id, group_id, group_name, category_id, category_code, product_type, name, brand, manufacturer, origin, quantity, quantity_unit, pack_count, base_quantity, base_unit, effective_base_quantity, effective_base_unit, attributes, active, created_at, updated_at}`
+- 마트별 상품: `{id, store_id, store_name, region_code, store_effective_active, product_id, product_name, store_label, active, effective_active, created_at, updated_at}`
+
+**상품 필드와 규격 의미**
+
+| 필드 | 규칙 |
+|---|---|
+| `group_id` | 필수. 생성 시 실효 활성 상품군. 수정은 같은 카테고리의 활성 상품군으로만(다른 카테고리 422 type `other_category`) |
+| `product_type` | `STANDARD`(공산품)·`FRESH`(신선식품). 불변 |
+| `name` | 1~200자, `brand`·`manufacturer`·`origin` 1~100자. 정리 규칙은 5.1 이름과 같다(공백 접기·앞뒤 제거, Cc·Cf·서로게이트 422). 선택 필드는 생략·null, 공백뿐인 문자열은 422 |
+| `quantity` | 낱개 하나의 내용량. 문자열 `^[0-9]{1,9}(\.[0-9]{1,3})?$`, 0 아님, 응답은 뒤쪽 0 제거. `STANDARD`는 필수, `FRESH`는 생략 가능. `quantity_unit`과 짝(하나만 있으면 422 `quantity_unit`) |
+| `quantity_unit` | `g`·`kg`·`mL`·`L`·`ea`·`bunch`(단)·`net`(망)·`pack`(팩). 단·망·팩은 `FRESH`만(422 type `fresh_only`) |
+| `pack_count` | 입수(낱개 수), 정수 1~999, 기본 1. `ea`이면 1(422 type `ea_pack`) |
+| `base_quantity`·`base_unit` | 상품별 기준 재정의(짝, 아니면 422 `base_unit`). 없으면 카테고리 값 |
+| `attributes` | 허용 키만: `grade`(등급)·`variety`(품종) 정리 문자열 1~50자, `storage` = `REFRIGERATED`·`FROZEN`·`ROOM_TEMPERATURE`. 그 밖의 키 422. null 값은 키를 뺀다. 생략하면 `{}` |
+
+- 총 내용량 = `quantity` × `pack_count`. 라면 120 g 5개 → `"120"` g × 5. 계란 30구 → `"30"` ea × 1(같은 상품이 30×1과 1×30으로 갈리지 않게)
+- **불변**(사용자 결정 + claude-main): `product_type`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `origin`, `attributes`. 바뀌면 이미 붙은 가격이 다른 상품의 가격이 된다. 잘못 넣었으면 새 상품을 등록하고 기존 상품을 비활성화한다
+- **단위 호환**(SPEC F-08): 실효 기준 단위가 `g`이면 `g`·`kg`, `mL`이면 `mL`·`L`, `ea`이면 `ea`만. 아니면 422 `["body","quantity_unit"]` type `incompatible_unit`. 단·망·팩과 수량 없음은 환산할 수 없어 검사하지 않는다(단위가격은 T09). DB 트리거도 같은 규칙
+- **중복(바코드 없는 상품)**: 같은 상품군에서 이름·브랜드·환산 수량과 단위(kg→g, L→mL ×1000)·입수·원산지·등급·품종·보관이 모두 같으면 409 `["body","name"]`. 텍스트는 상품 비교 키(공백 유무·개수·대소문자·전각·완성형/분해형 한글 무시. 분해형 자모 사이에 공백이 있어도 같다. "신라면 멀티팩" = "신라면멀티팩", 등급 "1++" = "1 + +", 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"), null끼리는 같다, 비활성 포함. 제조사·기준 재정의는 보지 않는다. 이름 수정·상품군 이동으로 같아져도 409
+- 식별 키가 같으면 바코드가 달라도 같은 상품이다(409). 한 상품에 바코드를 여러 개 붙일 수 있으므로 같은 상품의 다른 바코드는 그 상품에 추가한다
+- 상품군 이름도 같은 비교 키로 카테고리 안 중복을 막는다("돼지 고기" = "돼지고기" → 409 `["body","name"]`). 상품군이 갈리면 상품 중복 판정도 갈리기 때문이다(claude-main 결정). 마트·지역·카테고리 이름 키(T06, 공백 1칸 유지)는 그대로
+
+**바코드**
+- 정리: 앞뒤 공백 제거 → 안쪽 공백·하이픈 제거. ASCII 숫자 8·12·13·14자리가 아니면 422(type `value_error`), GTIN-14 체크 숫자가 틀리면 422 type `invalid_check_digit`
+- 매장 내·회사 내부용·쿠폰 범위는 422 type `restricted_barcode`(사용자 결정). 회사 내부용 RCN-12(`001000000052` 같은 U.P.C. Company Prefix 001000~007999)도 포함. 범위와 근거는 docs/db/schema.md 5절. 소비자 화면은 "매장 내 바코드는 상품명으로 검색" 안내
+- UPC-E(0으로 시작하는 8자리)는 EAN-8과 구분할 수 없어 8자리는 EAN-8로 판정한다(0·2로 시작하면 RCN-8이라 422). 스캐너(T24)는 UPC-E를 UPC-A(12자리)로 펼쳐 보낸다
+- 저장: `raw_code`(정리한 원문), `gtin`(GTIN-14). UPC-A `012345678905`와 EAN-13 `0012345678905`는 같은 GTIN → 409 `["body","code"]`, `details[0].product_id`에 이미 연결된 상품 id
+- 409 직후 충돌한 연결이 다른 요청의 삭제로 사라지면 서버가 INSERT를 최대 2회 다시 시도한다. 그래도 연결 상품을 찾지 못하면 409 type `conflict_retry`("잠시 후 다시 시도")이고 `product_id`는 없다. `product_id`는 실제로 찾았을 때만 준다
+
+**별칭**: 정리 규칙 1~200자. 같은 상품 안 비교 키(공백 유무·개수 무시) 중복 409 `["body","alias"]`, 상품 이름과 키가 같으면 422 type `same_as_name`. 반대로 상품 이름을 기존 별칭과 같게 PATCH하는 것은 허용한다(검색 결과 중복은 T22가 상품 ID 단위로 합친다). 검색 활용은 T22
+
+**오류**
+
+| 상황 | status · code | `details[].loc` · type |
+|---|---|---|
+| 상품군 이름 중복(같은 카테고리, 비활성 포함) | 409 `CONFLICT` | `["body","name"]` |
+| 상품 중복(위 키) | 409 `CONFLICT` | `["body","name"]` |
+| 바코드 GTIN 중복 | 409 `CONFLICT` | `["body","code"]`, `product_id` 포함. 연결 상품을 찾지 못하는 경합이면 type `conflict_retry`, `product_id` 없음 |
+| 별칭 중복 | 409 `CONFLICT` | `["body","alias"]` |
+| 마트별 상품 중복(비활성 포함 — 재활성화 사용) | 409 `CONFLICT` | `["body","product_id"]` |
+| 부모가 없거나 실효 비활성 | 422 `VALIDATION_ERROR` | `category_id`·`group_id`·`store_id`·`product_id`, type `inactive_*` |
+| 규격·단위·속성·텍스트 | 422 `VALIDATION_ERROR` | `["body","<필드>"]`(속성은 `["body","attributes","<키>"]`) |
+| 바코드 형식·체크 숫자·매장 내 | 422 `VALIDATION_ERROR` | 관리자 `["body","code"]`, 공개 `["path","code"]` |
+| 없는 id, 다른 상품의 바코드·별칭 id | 404 `NOT_FOUND` | — |
 
 ## 6. 상태 확인
 

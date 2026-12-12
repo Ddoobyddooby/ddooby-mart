@@ -637,7 +637,7 @@ def test_cursor_from_longest_names_walks_every_list(api: Api, filler: str) -> No
         for _ in range(500):
             params: dict[str, str | int] = {"limit": 1}
             if cursor:
-                assert len(cursor) <= 1024
+                assert len(cursor) <= CURSOR_MAX
                 params["cursor"] = cursor
             r = api.client.get(url, params=params)
             assert r.status_code == 200, r.text

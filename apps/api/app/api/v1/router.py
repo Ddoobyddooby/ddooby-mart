@@ -4,14 +4,17 @@ from fastapi import APIRouter
 
 from app.modules.admin.router import admin_api
 from app.modules.category import router as category
+from app.modules.product import router as product
+from app.modules.product_group import router as product_group
 from app.modules.region import router as region
 from app.modules.store import router as store
+from app.modules.store_product import router as store_product
 
 API_V1_PREFIX = "/api/v1"
 
 api_router = APIRouter(prefix=API_V1_PREFIX)
 # 관리자 라우터는 admin_api 묶음(라우터 단위 require_admin)에 붙인다. 공개 라우터는 인증 없음.
-for module in (region, store, category):
+for module in (region, store, category, product_group, product, store_product):
     admin_api.include_router(module.admin_router)
     api_router.include_router(module.public_router)
 api_router.include_router(admin_api)
