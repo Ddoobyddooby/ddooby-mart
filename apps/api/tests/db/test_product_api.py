@@ -32,6 +32,17 @@ TAB, NEWLINE, NBSP, IDEO_SPACE = chr(9), chr(10), chr(0xA0), chr(0x3000)
 FOUR_BYTE = chr(0x1D4D0)  # UTF-8 4바이트
 
 
+def jamo(text: str, sep: str = "") -> str:
+    """완성형 한글을 분해형(NFD) 자모로 바꾸고 자모 사이에 sep를 넣는다."""
+    import unicodedata
+
+    return sep.join(unicodedata.normalize("NFD", text))
+
+
+# 리뷰 2차 codex S1-2 재현값: "신라면"의 첫 음절만 분해하고 초성·중성 사이에 공백 1자
+SPACED_JAMO_SHIN = jamo("신")[0] + " " + jamo("신")[1:] + "라면"
+
+
 def fullwidth(text: str) -> str:
     return "".join(chr(ord(c) + 0xFEE0) if "!" <= c <= "~" else c for c in text)
 
@@ -1332,6 +1343,12 @@ SPACING_PAIRS = [
     ({"origin": "국내 산"}, {"origin": "국내산"}),
     ({"attributes": {"grade": "1++"}}, {"attributes": {"grade": "1 + +"}}),
     ({"attributes": {"variety": "부 사"}}, {"attributes": {"variety": "부사"}}),
+    # 분해형 자모 + 공백(리뷰 2차): 공백을 지운 뒤 다시 합성해야 같은 키가 된다
+    ({"name": "신라면"}, {"name": SPACED_JAMO_SHIN}),
+    ({"name": "신라면"}, {"name": jamo("신라면", " ")}),
+    ({"brand": "농심"}, {"brand": jamo("농심", chr(0x3000))}),
+    ({"origin": jamo("국내산")}, {"origin": "국내산"}),
+    ({"attributes": {"variety": "부사"}}, {"attributes": {"variety": jamo("부사", " ")}}),
 ]
 
 
@@ -1347,7 +1364,13 @@ def test_spacing_difference_is_the_same_product_on_create(
 
 
 @pytest.mark.parametrize(
-    ("existing", "renamed"), [("신라면멀티팩", "신라면 멀티팩"), ("QA 신 라면", "QA신라면")]
+    ("existing", "renamed"),
+    [
+        ("신라면멀티팩", "신라면 멀티팩"),
+        ("QA 신 라면", "QA신라면"),
+        ("신라면", SPACED_JAMO_SHIN),
+        (jamo("신라면", " "), "신라면"),
+    ],
 )
 def test_spacing_difference_conflicts_on_rename_and_move(
     api: Api, existing: str, renamed: str
@@ -1518,3 +1541,106 @@ def test_barcode_conflict_that_keeps_vanishing_is_409_without_product_id(
     detail = r.json()["error"]["details"][0]
     assert detail["type"] == "conflict_retry" and "product_id" not in detail
     assert len(calls) == BARCODE_INSERT_ATTEMPTS == 3
+
+
+# ══ 리뷰 수정 2차: 분해형 한글 + 공백(codex S1-2 재리뷰 1) ══
+
+
+def test_spaced_jamo_group_and_alias_conflict(api: Api) -> None:
+    category = api.category()
+    api.group(category["id"], name="돼지고기")
+    for name in (jamo("돼지고기", " "), jamo("돼") + " 지고기"):
+        r = api.client.post(
+            f"{ADMIN}/product-groups", json={"category_id": category["id"], "name": name}
+        )
+        assert error_of(r) == (409, "CONFLICT", [["body", "name"]]), name
+    product = api.ok_product(name="신라면 블랙")
+    url = f"{ADMIN}/products/{product['id']}/aliases"
+    assert api.client.post(url, json={"alias": "블랙신라면"}).status_code == 201
+    assert error_of(api.client.post(url, json={"alias": jamo("블랙", " ") + " 신라면"}))[0] == 409
+    same_as_name = api.client.post(url, json={"alias": jamo("신라면", " ") + " 블랙"})
+    assert error_of(same_as_name)[0] == 422
+    assert detail_types(same_as_name) == ["same_as_name"]
+
+
+def test_search_finds_composed_and_spaced_jamo_both_ways(api: Api) -> None:
+    group = api.group()
+    composed = api.ok_product(group["id"], name="신라면", brand="농심")
+    decomposed = api.ok_product(group["id"], name=SPACED_JAMO_SHIN, brand="오뚜기")
+    both = sorted([composed["id"], decomposed["id"]])
+    for q in ("신라면", SPACED_JAMO_SHIN, jamo("신라", " "), "라면"):
+        items = walk(api.client, f"{ADMIN}/products", {"group_id": group["id"], "q": q})
+        assert sorted(i["id"] for i in items) == both, q
+
+
+def test_db_unique_indexes_merge_spaced_jamo(mdb: Conn) -> None:
+    group = _group_row(mdb, "g")
+    _insert_product(mdb, group, name="신라면")
+    with violates(mdb, "23505", "products_identity_key"):
+        _insert_product(mdb, group, name=SPACED_JAMO_SHIN)
+    found = mdb.execute("select id from app.products where group_id = %s", (group,)).fetchone()
+    assert found
+    product = found[0]
+    row = mdb.execute(
+        "select category_id from app.product_groups where id = %s", (group,)
+    ).fetchone()
+    assert row
+    insert_group = "insert into app.product_groups (category_id, name) values (%s, %s)"
+    mdb.execute(insert_group, (row[0], "돼지고기"))
+    with violates(mdb, "23505", "product_groups_category_id_name_key"):
+        mdb.execute(insert_group, (row[0], jamo("돼지고기", " ")))
+    insert_alias = "insert into app.product_aliases (product_id, alias) values (%s, %s)"
+    mdb.execute(insert_alias, (product, "블랙"))
+    with violates(mdb, "23505", "product_aliases_product_id_alias_key"):
+        mdb.execute(insert_alias, (product, jamo("블랙", " ")))
+
+
+def _key_samples() -> list[tuple[str, str]]:
+    """(원문, 같은 키여야 하는 변형) 쌍. 고정 시드로 매번 같은 값."""
+    import random
+    import unicodedata
+
+    rng = random.Random(20261212)
+    alphabet = (
+        [chr(c) for c in range(0xAC00, 0xD7A4, 97)]  # 완성형 음절
+        + [chr(c) for c in range(0x1100, 0x1113)]  # 초성
+        + [chr(c) for c in range(0x1161, 0x1176)]  # 중성
+        + [chr(c) for c in range(0x11A8, 0x11C3)]  # 종성
+        + [chr(c) for c in range(0x3131, 0x318F)]  # 호환 자모(NFKC로 조합 자모가 된다)
+        + [chr(c) for c in range(0xFF21, 0xFF3B)]  # 전각 대문자
+        + [chr(c) for c in range(0xFF10, 0xFF1A)]  # 전각 숫자
+        + list("AbcZ09+-é")
+        + ["e" + chr(0x301), "A" + chr(0x30A), chr(0x2160), chr(0x2460), chr(0x212B)]
+    )
+    spaces = [" ", TAB, NBSP, IDEO_SPACE, chr(0x2003), chr(0x1C)]
+    pairs: list[tuple[str, str]] = []
+    for _ in range(400):
+        s = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 8)))
+        nfd = unicodedata.normalize("NFD", s)
+        pairs.append((s, nfd))
+        pairs.append((s, unicodedata.normalize("NFKC", s)))
+        pairs.append((s, unicodedata.normalize("NFKD", s)))
+        for base in (s, nfd):  # 임의 자리(자모 사이 포함)에 공백 삽입
+            chars = list(base)
+            for _ in range(rng.randint(1, 3)):
+                chars.insert(rng.randint(0, len(chars)), rng.choice(spaces))
+            pairs.append((s, "".join(chars)))
+    return pairs
+
+
+def test_product_text_key_is_stable_under_normalization_and_spacing(mdb: Conn) -> None:
+    pairs = _key_samples()
+    rows = mdb.execute(
+        "select a, b from unnest(%s::text[], %s::text[]) as t(a, b)"
+        " where app.product_text_key(a) is distinct from app.product_text_key(b)",
+        ([a for a, _ in pairs], [b for _, b in pairs]),
+    ).fetchall()
+    assert [(ascii(a), ascii(b)) for a, b in rows] == []
+    # 대표값: 완성형 = 분해형 = 공백 낀 분해형, 호환 자모는 조합 자모와 같다, 키는 NFKC 정규형
+    checks = mdb.execute(
+        "select app.product_text_key(%s) = app.product_text_key(%s),"
+        " app.product_text_key(%s) = app.product_text_key(%s),"
+        " app.product_text_key(%s) is nfkc normalized",
+        ("신라면", SPACED_JAMO_SHIN, chr(0x3131), chr(0x1100), jamo("신라면", " ")),
+    ).fetchone()
+    assert checks == (True, True, True)

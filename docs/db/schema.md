@@ -79,7 +79,7 @@ migration `20261212090000_t07_product_rules.sql`. API(`app/modules/product`)가 
 | `products_ea_single_pack` | `ea`이면 입수 1(계란 30구 = 30 ea × 1) |
 | `products_fresh_only_units` | 단·망·팩은 FRESH만 |
 | `products_attributes_allowed` | 키는 `grade`·`variety`(정규형 1~50자 문자열)·`storage`(`REFRIGERATED`·`FROZEN`·`ROOM_TEMPERATURE`)만 |
-| `products_identity_key` | 바코드 없는 상품 중복 판정. 고유 인덱스 `(group_id, 이름 키, 브랜드 키, 환산 수량, 환산 단위, pack_count, 원산지 키, 등급 키, 품종 키, storage) NULLS NOT DISTINCT`. 키 = `app.product_text_key`(NFKC → 공백 문자 모두 제거 → lower. 공백 유무·개수 무시, T07 리뷰 1차). 환산 = kg→g·L→mL ×1000(numeric 비교는 자릿수 무관). 비활성 포함. 제조사·기준 재정의는 넣지 않는다 |
+| `products_identity_key` | 바코드 없는 상품 중복 판정. 고유 인덱스 `(group_id, 이름 키, 브랜드 키, 환산 수량, 환산 단위, pack_count, 원산지 키, 등급 키, 품종 키, storage) NULLS NOT DISTINCT`. 키 = `app.product_text_key`(NFKC → 공백 문자 모두 제거 → **NFKC 다시** → lower → NFKC. 공백 유무·개수 무시, 공백이 끼어 합성되지 못한 분해형 자모도 공백을 지운 뒤 다시 합성해 `ᄉ ᅵᆫ라면` = `신라면`. 원문이 완성형·분해형·호환 문자이거나 어느 자리에 공백이 있어도 같은 키, T07 리뷰 1·2차). 환산 = kg→g·L→mL ×1000(numeric 비교는 자릿수 무관). 비활성 포함. 제조사·기준 재정의는 넣지 않는다 |
 | 트리거 `products_unit_compatible` (BEFORE INSERT, 23000) | 실효 기준 단위(상품 `base_unit` 또는 카테고리)와 단위 호환: g·kg→g, mL·L→mL, ea→ea. 단·망·팩·수량 없음은 검사 제외. 기존 행은 migration이 같은 규칙으로 검사해 위반이 있으면 같은 이름(`products_unit_compatible`, 23514)으로 실패한다 |
 | 트리거 `products_group_same_category` (BEFORE UPDATE OF group_id, 23000) | 같은 카테고리의 상품군으로만 이동 |
 | 트리거 `products_immutable_columns` | `product_type`·`quantity`·`quantity_unit`·`pack_count`·`base_quantity`·`base_unit`·`origin`·`attributes` 불변(소유자 포함). 실행 역할은 `name`·`brand`·`manufacturer`·`group_id`·`active`만 UPDATE |
@@ -127,7 +127,7 @@ where case p.quantity_unit when 'g' then 'g' when 'kg' then 'g' when 'mL' then '
       <> coalesce(p.base_unit, c.base_unit);
 
 -- 4) 키 중복(상품군·상품·별칭). 결과가 있으면 고유 인덱스 생성에서 실패한다. 키가 공백을 모두 지우므로 정규화와 무관하다.
---    app.product_text_key는 이 migration이 만드므로, 적용 전 DB에서는 아래 식을 먼저 만들거나 lower(regexp_replace(normalize(x, nfkc), '\s', '', 'g'))로 바꿔 쓴다
+--    app.product_text_key는 이 migration이 만드므로, 적용 전 DB에서는 migration의 함수 정의를 먼저 만들어 쓴다(공백 제거 뒤 재정규화까지 같아야 결과가 같다)
 select 'product_groups' as tbl, category_id::text as scope, app.product_text_key(name) as k, count(*)
   from app.product_groups group by 1, 2, 3 having count(*) > 1
 union all
@@ -148,7 +148,7 @@ where case when substr(gtin, 1, 6) = '000000' then substr(gtin, 7, 1) in ('0', '
            else substr(gtin, 2, 3) ~ '^(02|04|05|2|99)' or substr(gtin, 2, 3) between '980' and '984' end;
 ```
 
-- 1)의 공백 집합은 API(Python `\s`)와 같다(T06 "이름·주소 정규형"). `app.product_text_key`도 같은 명시 목록을 지우므로(U+001C~001F 포함) 공백 정리로 키가 바뀌지 않는다. 4)의 대체 식(`\s`)은 U+001C~001F를 지우지 않아 그런 행이 있으면 0행이어도 migration이 실패할 수 있다
+- 1)의 공백 집합은 API(Python `\s`)와 같다(T06 "이름·주소 정규형"). `app.product_text_key`도 같은 명시 목록을 지우므로(U+001C~001F 포함) 공백 정리로 키가 바뀌지 않는다
 
 단위 코드: `g`, `kg`, `mL`, `L`, `ea`(개·봉 등 낱개), `bunch`(단), `net`(망), `pack`(팩). kg→g, L→mL 환산, 단·망·팩은 실제 내용량을 확인했을 때만 환산한다(환산은 T09).
 
@@ -255,7 +255,7 @@ where case when substr(gtin, 1, 6) = '000000' then substr(gtin, 7, 1) in ('0', '
 
 ### 마트 이름 중복 판정 (T06)
 
-`app.store_name_key(name)` = 유니코드 NFKC → 연속 공백(탭·개행 포함) 1칸 → 앞뒤 공백 제거 → `lower()`, collation `pg_c_utf8` 고정(T06 리뷰 1차, claude-main 결정). 같은 한글이 조합형·완성형으로 들어와도, 전각 영숫자(ＯＯ마트)·특수 공백(U+3000·NBSP)이 섞여도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 접은 뒤 앞뒤를 지우므로 앞뒤 탭·개행도 키에 남지 않는다(API를 거치지 않는 이관·직접 입력도 같은 규칙). 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
+`app.store_name_key(name)` = 유니코드 NFKC → 연속 공백(탭·개행 포함) 1칸 → 앞뒤 공백 제거 → `lower()`, collation `pg_c_utf8` 고정(T06 리뷰 1차, claude-main 결정). 공백을 지우지 않고 1칸으로 남기므로 재정규화가 필요 없다: 분해형 자모 사이에 공백이 있으면(`ᄉ ᅵᆫ마트`) 마트 규칙상 공백이 있는 다른 이름(`신마트`와 다름)이고, 공백이 없는 분해형은 NFKC로 같은 키가 된다(T07 리뷰 2차에서 확인. 상품 키 `app.product_text_key`는 공백을 지우므로 다시 정규화한다). 같은 한글이 조합형·완성형으로 들어와도, 전각 영숫자(ＯＯ마트)·특수 공백(U+3000·NBSP)이 섞여도, 영문 지점명의 대소문자·공백이 달라도 같은 마트로 본다. 공백을 접은 뒤 앞뒤를 지우므로 앞뒤 탭·개행도 키에 남지 않는다(API를 거치지 않는 이관·직접 입력도 같은 규칙). 공백을 아예 없애지는 않는다("OO마트 1호점"과 "OO마트1호점"은 관리자 판단). 표시 이름은 API가 앞뒤 공백·연속 공백만 정리해 저장한다. 비활성 마트도 이름을 차지한다 — 같은 지점은 재활성화한다(사용자 결정).
 
 **이름·주소 정규형 (T06 리뷰 4차, codex S2-R3)**
 

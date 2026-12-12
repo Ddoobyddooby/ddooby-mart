@@ -47,8 +47,13 @@ $$;
 comment on function app.is_canonical_text(text, integer) is
   '정리된 텍스트(app.clean_text 결과와 같음)이고 1~max_length자인지. NULL은 NULL (T07)';
 
--- 상품 텍스트 비교 키(T07 리뷰 1차, 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"): NFKC → 공백 문자 **모두 제거** →
--- lower. 마트 이름 키(app.store_name_key, 공백 1칸 유지)와 달리 공백 유무·개수를 무시한다("신라면 멀티팩" = "신라면멀티팩").
+-- 상품 텍스트 비교 키(T07 리뷰 1·2차, 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"):
+--   NFKC → 공백 문자 **모두 제거** → NFKC → lower → NFKC.
+-- 마트 이름 키(app.store_name_key, 공백 1칸 유지)와 달리 공백 유무·개수를 무시한다("신라면 멀티팩" = "신라면멀티팩").
+-- - 공백을 지운 뒤 다시 NFKC: 공백이 끼어 합성되지 못한 분해형 자모·결합 문자를 다시 합친다
+--   ("ᄉ ᅵᆫ라면" = "신라면", 리뷰 2차 codex S1-2). 공백은 어떤 문자와도 합성되지 않으므로 이 순서로 원문이
+--   완성형·분해형·호환 문자(NFKC 동치)이거나 어느 자리에 공백이 끼어도 키가 같다
+-- - lower 뒤 NFKC: 소문자 변환이 정규형을 깨는 경우를 막는 안전장치(PG 17 pg_c_utf8에서 단일 문자로는 0건 확인)
 -- 공백 집합은 API(Python `\s`)와 같은 명시 목록이라 collation과 무관하게 U+001C~001F도 지운다. lower의 대소문자 표는
 -- T06과 같이 pg_c_utf8(PostgreSQL 내장 유니코드 표)로 고정한다. 표는 메이저 업그레이드 때만 바뀌므로 IMMUTABLE로 두고
 -- 업그레이드 절차(REINDEX)는 docs/db/schema.md "마트 이름 중복 판정"과 같다. 상품군·상품·별칭 키와 관리자 검색(q)에 쓴다
@@ -60,14 +65,17 @@ strict
 parallel safe
 set search_path = ''
 as $$
-  select pg_catalog.lower(
-    pg_catalog.regexp_replace(
-      normalize(value, nfkc) collate pg_catalog.pg_c_utf8,
-      '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]', '', 'g')
-  )
+  select normalize(
+    pg_catalog.lower(
+      normalize(
+        pg_catalog.regexp_replace(
+          normalize(value, nfkc) collate pg_catalog.pg_c_utf8,
+          '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]', '', 'g'),
+        nfkc) collate pg_catalog.pg_c_utf8),
+    nfkc)
 $$;
 comment on function app.product_text_key(text) is
-  '상품군·상품·별칭 비교 키: NFKC → 공백 문자 모두 제거 → lower, collation pg_c_utf8 (T07 리뷰 1차)';
+  '상품군·상품·별칭 비교 키: NFKC → 공백 문자 모두 제거 → NFKC → lower → NFKC, collation pg_c_utf8 (T07 리뷰 2차)';
 
 -- 매장 내 유통·쿠폰 번호 판정(2026-12-12 사용자 결정). GTIN-14 정규화 값(app.normalize_gtin) 기준이라 원문 길이와
 -- 무관하게 같은 gtin은 같은 판정이다. 근거(GS1 General Specifications 26.0 §2.1.11 RCN, §2.1.11.3 Figure 2-1,

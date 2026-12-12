@@ -250,7 +250,7 @@
 | `GET /admin/product-groups?category_id&active&limit&cursor` | — | 이름·id |
 | `POST /admin/product-groups` | `{category_id, name}` | 201. 없는·비활성 카테고리 422 `category_id` |
 | `PATCH /admin/product-groups/{id}` | `{name?, active?}` | `category_id` 불변(보내면 422) |
-| `GET /admin/products?category_id&group_id&active&q&limit&cursor` | — | 이름·id. `q`: 이름·브랜드의 비교 키 부분 일치(공백 유무·개수·대소문자·전각 무시. "신라면멀티"로 "신라면 멀티팩"을 찾는다. 1~100자, 공백뿐·제어 문자는 422 `["query","q"]`) |
+| `GET /admin/products?category_id&group_id&active&q&limit&cursor` | — | 이름·id. `q`: 이름·브랜드의 비교 키 부분 일치(공백 유무·개수·대소문자·전각·완성형/분해형 한글 무시. "신라면멀티"로 "신라면 멀티팩"을 찾는다. 1~100자, 공백뿐·제어 문자는 422 `["query","q"]`) |
 | `POST /admin/products` | 아래 상품 필드 | 201 |
 | `GET /admin/products/{id}` | — | 상품 항목 + `barcodes[{id, raw_code, gtin, created_at}]`·`aliases[{id, alias, created_at}]`(생성순) |
 | `PATCH /admin/products/{id}` | `{name?, brand?, manufacturer?, group_id?, active?}` | 200, 상세와 같은 응답. `brand`·`manufacturer`는 null로 지운다. 불변 필드는 422 `extra_forbidden` |
@@ -283,7 +283,7 @@
 - 총 내용량 = `quantity` × `pack_count`. 라면 120 g 5개 → `"120"` g × 5. 계란 30구 → `"30"` ea × 1(같은 상품이 30×1과 1×30으로 갈리지 않게)
 - **불변**(사용자 결정 + claude-main): `product_type`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `origin`, `attributes`. 바뀌면 이미 붙은 가격이 다른 상품의 가격이 된다. 잘못 넣었으면 새 상품을 등록하고 기존 상품을 비활성화한다
 - **단위 호환**(SPEC F-08): 실효 기준 단위가 `g`이면 `g`·`kg`, `mL`이면 `mL`·`L`, `ea`이면 `ea`만. 아니면 422 `["body","quantity_unit"]` type `incompatible_unit`. 단·망·팩과 수량 없음은 환산할 수 없어 검사하지 않는다(단위가격은 T09). DB 트리거도 같은 규칙
-- **중복(바코드 없는 상품)**: 같은 상품군에서 이름·브랜드·환산 수량과 단위(kg→g, L→mL ×1000)·입수·원산지·등급·품종·보관이 모두 같으면 409 `["body","name"]`. 텍스트는 상품 비교 키(공백 유무·개수·대소문자·전각 무시. "신라면 멀티팩" = "신라면멀티팩", 등급 "1++" = "1 + +", 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"), null끼리는 같다, 비활성 포함. 제조사·기준 재정의는 보지 않는다. 이름 수정·상품군 이동으로 같아져도 409
+- **중복(바코드 없는 상품)**: 같은 상품군에서 이름·브랜드·환산 수량과 단위(kg→g, L→mL ×1000)·입수·원산지·등급·품종·보관이 모두 같으면 409 `["body","name"]`. 텍스트는 상품 비교 키(공백 유무·개수·대소문자·전각·완성형/분해형 한글 무시. 분해형 자모 사이에 공백이 있어도 같다. "신라면 멀티팩" = "신라면멀티팩", 등급 "1++" = "1 + +", 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"), null끼리는 같다, 비활성 포함. 제조사·기준 재정의는 보지 않는다. 이름 수정·상품군 이동으로 같아져도 409
 - 식별 키가 같으면 바코드가 달라도 같은 상품이다(409). 한 상품에 바코드를 여러 개 붙일 수 있으므로 같은 상품의 다른 바코드는 그 상품에 추가한다
 - 상품군 이름도 같은 비교 키로 카테고리 안 중복을 막는다("돼지 고기" = "돼지고기" → 409 `["body","name"]`). 상품군이 갈리면 상품 중복 판정도 갈리기 때문이다(claude-main 결정). 마트·지역·카테고리 이름 키(T06, 공백 1칸 유지)는 그대로
 

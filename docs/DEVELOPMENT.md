@@ -161,7 +161,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 ```
-→ 1120 통과·건너뜀 0(2026-12-12 T07 리뷰 1차 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, 임시 DB(`ddooby_t0*_upgrade_*`) 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 235 통과 · 885 건너뜀.
+→ 1134 통과·건너뜀 0(2026-12-12 T07 리뷰 2차 후, 두 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, 임시 DB(`ddooby_t0*_upgrade_*`) 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 235 통과 · 899 건너뜀.
 
 ### 배포 점검 목록 — 운영 Auth (T05 리뷰 S2-2·S3-5·S3-7)
 

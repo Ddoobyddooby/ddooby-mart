@@ -267,3 +267,42 @@ def test_t07_accepts_compatible_existing_units(t06_db: str) -> None:
         _product(conn, group, name="d", product_type="FRESH", quantity=None, quantity_unit=None)
     _run(t06_db, T07)
     assert _rows(t06_db, "select count(*) from app.products") == [(4,)]
+
+
+def _spaced_jamo(text: str) -> str:
+    import unicodedata
+
+    return " ".join(unicodedata.normalize("NFD", text))
+
+
+# 리뷰 2차(codex S1-2): 분해형 자모 사이에 공백이 낀 행은 1차 키(공백 제거만)로는 다르고
+# 새 키(공백 제거 뒤 다시 NFKC)로는 같다. T04 원문 UNIQUE에서는 함께 있을 수 있었으므로
+# migration이 실패해야 한다
+@pytest.mark.parametrize("table", ["products", "product_groups", "product_aliases"])
+def test_t07_fails_on_rows_equal_only_after_recomposition(t06_db: str, table: str) -> None:
+    with psycopg.connect(t06_db) as conn:
+        category, group, _ = _base_rows(conn)
+        if table == "products":
+            for name in ("신라면", _spaced_jamo("신라면")):
+                _product(conn, group, name=name)
+        elif table == "product_groups":
+            for name in ("돼지고기", _spaced_jamo("돼지고기")):
+                conn.execute(
+                    "insert into app.product_groups (category_id, name) values (%s, %s)",
+                    (category, name),
+                )
+        else:
+            product = _product(conn, group, name="신라면")
+            for alias in ("블랙", _spaced_jamo("블랙")):
+                conn.execute(
+                    "insert into app.product_aliases (product_id, alias) values (%s, %s)",
+                    (product, alias),
+                )
+    constraint = {
+        "products": "products_identity_key",
+        "product_groups": "product_groups_category_id_name_key",
+        "product_aliases": "product_aliases_product_id_alias_key",
+    }[table]
+    with pytest.raises(psycopg.errors.UniqueViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == constraint
