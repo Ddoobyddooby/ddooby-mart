@@ -179,6 +179,9 @@ RULES.update(
         "promotions_replaced_stays_inactive": _invalid(
             "active", "기간 확정으로 대체된 행사는 다시 활성화할 수 없습니다.", "replaced"
         ),
+        "promotions_period_range": _invalid(
+            "active", "기간이 허용 범위(2000~2099년) 밖인 행사는 활성화할 수 없습니다.", "range"
+        ),
         "promotions_replaces_id_key": ConstraintRule(
             409, "body", "이미 기간을 확정한 행사입니다.", "already_confirmed"
         ),
@@ -243,6 +246,11 @@ RULES.update(
         ),
         "price_records_promotion_iff_type": _invalid(
             "promotion_id", "행사는 행사가(PROMOTION)에만 연결합니다.", "not_allowed"
+        ),
+        "price_records_period_range": _invalid(
+            "valid_from",
+            "기간은 2000-01-01T00:00Z 이상 2100-01-01T00:00Z 미만이어야 합니다.",
+            "range",
         ),
         "price_records_conditions_object": _invalid("conditions", "조건은 객체여야 합니다."),
         "price_records_conditions_allowed": _invalid(

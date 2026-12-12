@@ -121,9 +121,27 @@ alter table app.price_records
     and (price_type = 'CARD' or not conditions ? 'card_issuer')
     and ((price_type = 'BULK') = (conditions ? 'bundle_quantity'))),
   -- 행사 연결은 PROMOTION만(리뷰 1차 codex S2-2). T04는 PROMOTION → 행사 필수만 막아서 비행사가에 행사가
-  -- 붙을 수 있었고, 기간 확정이 그런 행을 행사 가격처럼 정정했다. 기존 위반 행이 있으면 이 제약으로 실패한다
+  -- 붙을 수 있었고, 기간 확정이 그런 행을 행사 가격처럼 정정했다.
+  -- 현재 기록(정정·철회되지 않음)에만 적용한다(재리뷰 1 claude-main 결정: 불변 이력 원칙상 정정·철회된 과거
+  -- 행은 원래 모양 그대로 둔다). 위반한 현재 기록은 이관 전에 정정하거나 철회한다(schema "T08 이관 전 확인")
   add constraint price_records_promotion_iff_type
-    check ((price_type = 'PROMOTION') = (promotion_id is not null));
+    check (superseded_at is not null or revoked_at is not null
+           or (price_type = 'PROMOTION') = (promotion_id is not null)),
+  -- 현재 기록의 기간은 API가 받는 범위(UTC 2000-01-01 이상, 2100-01-01 미만)여야 한다(재리뷰 1 S2-R3).
+  -- 그래야 현재 기록의 기간을 그대로 다시 보내는 정정이 통과한다. 범위는 위와 같이 현재 기록만
+  add constraint price_records_period_range
+    check (superseded_at is not null or revoked_at is not null
+           or ((valid_from is null or valid_from >= timestamptz '2000-01-01 00:00:00+00')
+               and (valid_until is null or valid_until < timestamptz '2100-01-01 00:00:00+00')));
+
+-- 행사도 같은 범위. 행사는 정정 이력이 없고 기간은 불변이므로 "현재" = 활성 행사로 본다. 범위 밖 기간의
+-- 활성 행사는 이관 전에 비활성화한다(필요하면 올바른 기간으로 새 행사를 만든다). 비활성 행사를 다시 활성화하는
+-- PATCH도 이 제약에 걸린다
+alter table app.promotions
+  add constraint promotions_period_range
+    check (not active
+           or ((valid_from is null or valid_from >= timestamptz '2000-01-01 00:00:00+00')
+               and (valid_until is null or valid_until < timestamptz '2100-01-01 00:00:00+00')));
 
 -- ───────────────────────────── 같은 관측의 중복 가격 ─────────────────────────────
 -- 사용자 결정(2026-12-12): 같은 마트별 상품에 유형·금액·조건·규격·기간이 같은 가격이 같은 관측일(KST)에 다시

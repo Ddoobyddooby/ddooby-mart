@@ -244,7 +244,8 @@ migration `20261213090000_t08_price_rules.sql`. T04 이력 트리거(불변·정
 | `price_records_pack_count_range`, `price_records_quantity_range` | 입수 1~999, 내용량 < 10^9(상품과 같은 형식) |
 | `price_records_conditions_allowed` | 키는 `description`(정규형 문자열 ≤200)·`card_issuer`(≤50)·`bundle_quantity`(정수 2~99)·`purchase_limit`(정수 1~99)만 |
 | `price_records_conditions_by_type` | `MEMBER`·`CARD`는 `description` 필수, `REGULAR`는 `description` 금지, `card_issuer`는 `CARD`만, `bundle_quantity`는 `BULK`와 필요충분 |
-| `price_records_promotion_iff_type` | `(price_type = 'PROMOTION') = (promotion_id IS NOT NULL)`(리뷰 1차 codex S2-2). T04는 행사가 → 행사 필수만 막아 비행사가에 행사가 붙을 수 있었고, 기간 확정이 그런 행을 행사 가격처럼 정정했다. 이제 행사에 연결된 현재 가격은 모두 행사가다. CHECK는 이름순으로 평가되어 행사 없는 행사가도 T04 `price_records_promotion_type_requires_promotion`보다 이 이름으로 먼저 잡힌다 |
+| `price_records_promotion_iff_type` | **현재 기록**(정정·철회되지 않음)에서 `(price_type = 'PROMOTION') = (promotion_id IS NOT NULL)`(리뷰 1차 codex S2-2, 범위는 재리뷰 1 결정). T04는 행사가 → 행사 필수만 막아 비행사가에 행사가 붙을 수 있었고, 기간 확정이 그런 행을 행사 가격처럼 정정했다. 이제 행사에 연결된 현재 가격은 모두 행사가다. CHECK는 이름순으로 평가되어 행사 없는 행사가도 T04 `price_records_promotion_type_requires_promotion`보다 이 이름으로 먼저 잡힌다 |
+| `price_records_period_range`, `promotions_period_range` | 현재 기록·활성 행사의 `valid_from ≥ 2000-01-01T00:00Z`, `valid_until < 2100-01-01T00:00Z`(NULL 허용). API가 받는 시각 범위와 같아서, 현재 기록의 기간을 그대로 다시 보내는 정정이 막히지 않는다(재리뷰 1 S2-R3). 비활성 행사를 PATCH로 다시 활성화할 때도 걸린다(422 `["body","active"]` type `range`) |
 | 트리거 `promotions_replaced_stays_inactive` (BEFORE UPDATE, `new.active`일 때) | 기간 확정으로 대체된 행사(다른 행사의 `replaces_id`가 가리킴)는 활성화할 수 없다. 23000, DETAIL `new_promotion_id`(리뷰 1차 codex S1-1). 재활성화가 기간 확정의 행 잠금을 기다린 뒤 실행되면 트리거의 조회는 READ COMMITTED 문장 단위 새 스냅숏이라 막 커밋된 새 행사를 본다(테스트 `test_reactivation_waiting_on_confirm_sees_replacement`). API PATCH도 행사 행을 `FOR UPDATE`로 잠근 뒤 대체 관계를 본다 |
 | 트리거 `price_records_duplicate_current` (AFTER INSERT) | 같은 관측일·같은 내용의 현재 가격 거부. 23505, 제약 이름 `price_records_duplicate_current`, DETAIL `existing_price_id=<uuid>` |
 | 인덱스 `price_records_current_observed_day_idx` | `(store_product_id, KST 관측일)`, 현재 기록만. 위 트리거 조회용(고유 아님) |
@@ -273,10 +274,9 @@ union all select 'promotions.title', id from app.promotions
 union all select 'promotions.description', id from app.promotions
   where app.clean_text(description) is not null
     and not app.is_canonical_text(app.clean_text(description), 1000);
--- 2) 정규형이 아닌 철회 사유, 범위 밖 값, 행사가가 아닌데 행사에 연결된 가격
+-- 2) 정규형이 아닌 철회 사유, 범위 밖 값(모든 행)
 select id from app.price_records
   where (revoke_reason is not null and not app.is_canonical_text(revoke_reason, 500))
-     or (price_type = 'PROMOTION') <> (promotion_id is not null)
      or observed_at < timestamptz '2020-01-01 00:00:00+09'
      or buy_count > 99 or free_count > 99
      or pack_count not between 1 and 999
@@ -307,9 +307,54 @@ select store_product_id, (observed_at at time zone interval '+09:00')::date d, c
     free_count, quantity, quantity_unit, pack_count, conditions, valid_from, valid_until,
     (observed_at at time zone interval '+09:00')::date
   having count(*) > 1;
+-- 5) 현재 기록 중 행사 연결 위반(비행사가에 행사, 행사가에 행사 없음)·기간 범위 밖
+select id, price_type, promotion_id, valid_from, valid_until from app.price_records
+  where revoked_at is null and superseded_at is null
+    and ((price_type = 'PROMOTION') <> (promotion_id is not null)
+         or valid_from < timestamptz '2000-01-01 00:00:00+00'
+         or valid_until >= timestamptz '2100-01-01 00:00:00+00');
+-- 6) 기간이 범위 밖인 활성 행사
+select id, valid_from, valid_until from app.promotions
+  where active
+    and (valid_from < timestamptz '2000-01-01 00:00:00+00'
+         or valid_until >= timestamptz '2100-01-01 00:00:00+00');
 ```
 
-4)가 행을 내면 관리자가 같은 묶음에서 하나만 남기고 나머지를 철회한 뒤 적용한다(T04 철회는 migration 전에도 가능). 1)~3)은 값을 직접 고쳐야 하며 철회된 행의 사유처럼 고칠 수 없는 값이면 claude-main과 상의한다. 2)의 행사 연결 위반(비행사가에 붙은 행사)은 가격 행이 불변이라 고칠 수 없으므로, 올바른 유형·연결로 정정 기록을 만드는 방법을 claude-main과 정한다.
+**5)·6) 범위를 현재 기록으로 한정한 이유**(재리뷰 1, claude-main 결정): 가격 기록은 불변 이력이라 정정·철회된 과거 행은 원래 모양 그대로 둔다. 그래서 `price_records_promotion_iff_type`·`price_records_period_range`는 정정·철회되지 않은 행에만 적용하고, 5)도 같은 범위만 본다. 위반한 현재 기록은 아래 절차로 정정하거나 철회하면 과거 행이 되어 migration이 통과한다. 정정·철회 UPDATE(`superseded_at`·`revoked_at` 설정)는 행을 과거로 만들 뿐이라 이 CHECK에 걸리지 않는다. 행사는 정정 이력이 없고 기간이 불변(`promotions_immutable_columns`, 소유자에게도 적용)이라 "현재" = 활성 행사로 본다. 범위 밖 기간의 활성 행사는 비활성화하고, 필요하면 올바른 기간으로 새 행사를 등록한다. 그 행사에 연결된 현재 행사가는 기간을 복사했으므로 5)에도 걸리며 같은 절차로 정정(새 행사로)하거나 철회한다.
+
+**이관 전 정리 절차**(소유자 연결, psql 변수 `bad`=문제 가격 id, `admin`=처리하는 관리자의 `admin_users.id`, `promotion`=문제 행사 id. 문 하나씩 필요한 것만 실행한다)
+
+```sql
+-- A) 정정: 행사 연결을 뗀 새 기록(비행사가에 붙은 행사)
+insert into app.price_records (store_id, store_product_id, promotion_id, source_id, price_type,
+  sale_price, regular_price, quantity, quantity_unit, pack_count, buy_count, free_count,
+  conditions, observed_at, valid_from, valid_until, idempotency_key, created_by, supersedes_id)
+select store_id, store_product_id, null, source_id, price_type,
+  sale_price, regular_price, quantity, quantity_unit, pack_count, buy_count, free_count,
+  conditions, observed_at, valid_from, valid_until, 't08-migrate:' || id, :'admin'::uuid, id
+from app.price_records where id = :'bad'::uuid;
+-- B) 정정: 범위 밖 기간 끝을 모름(null)으로 바꾼 새 기록. 실제 기간을 알면 그 값을 넣는다
+insert into app.price_records (store_id, store_product_id, promotion_id, source_id, price_type,
+  sale_price, regular_price, quantity, quantity_unit, pack_count, buy_count, free_count,
+  conditions, observed_at, valid_from, valid_until, idempotency_key, created_by, supersedes_id)
+select store_id, store_product_id, promotion_id, source_id, price_type,
+  sale_price, regular_price, quantity, quantity_unit, pack_count, buy_count, free_count,
+  conditions, observed_at,
+  case when valid_from < timestamptz '2000-01-01 00:00:00+00' then null else valid_from end,
+  case when valid_until >= timestamptz '2100-01-01 00:00:00+00' then null else valid_until end,
+  't08-migrate:' || id, :'admin'::uuid, id
+from app.price_records where id = :'bad'::uuid;
+-- C) 철회(값을 살릴 수 없을 때)
+update app.price_records
+  set revoked_at = now(), revoked_by = :'admin'::uuid, revoke_reason = 'T08 이관 전 정리'
+  where id = :'bad'::uuid;
+-- D) 범위 밖 기간의 활성 행사 비활성화
+update app.promotions set active = false where id = :'promotion'::uuid;
+```
+
+T04 정정 트리거가 원본을 잠그고 `superseded_at`을 채운다. 철회된 원본은 정정할 수 없다(T04). 테스트 `tests/db/test_t08_migration_upgrade.py`가 이 블록을 문서에서 그대로 꺼내 T07 상태 DB에서 실행하고, 정정·철회·비활성화 뒤 migration이 성공하는 것과 그대로 두면 이름 붙은 제약으로 실패하는 것을 확인한다.
+
+4)가 행을 내면 관리자가 같은 묶음에서 하나만 남기고 나머지를 철회한 뒤 적용한다(T04 철회는 migration 전에도 가능). 1)~3)은 모든 행에 걸리는 제약이라 정정·철회로 피할 수 없다. 출처·행사 텍스트(1)는 소유자가 직접 고치고, 가격 값(2·3)이나 철회된 행의 사유처럼 고칠 수 없는 값이면 claude-main과 상의한다. 5)·6)은 위 절차를 따른다.
 
 ## 5. 바코드
 

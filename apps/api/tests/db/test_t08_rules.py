@@ -6,7 +6,7 @@ API 동작은 test_price_api.py가 본다. 여기서는 API 밖 쓰기(직접 SQ
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import psycopg
 import pytest
@@ -354,3 +354,57 @@ def test_non_promotion_price_cannot_link_promotion(db: Conn, world: World) -> No
         (world.promo_a,),
     ).fetchall()
     assert types == [("PROMOTION",)] and linked
+
+
+# ── 재리뷰 1: 현재 기록·활성 행사의 기간 범위 ──
+
+UTC0 = UTC
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"valid_from": datetime(1999, 12, 31, 23, 59, 59, tzinfo=UTC0)},
+        {"valid_until": datetime(2100, 1, 1, tzinfo=UTC0)},
+    ],
+)
+def test_current_price_period_range(db: Conn, world: World, overrides: dict[str, object]) -> None:
+    with violates(db, CHECK, "price_records_period_range"):
+        insert_price(db, world, **overrides)
+
+
+def test_price_period_range_edges_accepted(db: Conn, world: World) -> None:
+    with accepted(db):
+        insert_price(
+            db,
+            world,
+            valid_from=datetime(2000, 1, 1, tzinfo=UTC0),
+            valid_until=datetime(2099, 12, 31, 23, 59, 59, 999999, tzinfo=UTC0),
+        )
+
+
+def test_active_promotion_period_range(mdb: Conn, mworld: World) -> None:
+    base: dict[str, object] = {
+        "store_id": mworld.store_a,
+        "source_id": mworld.source,
+        "title": "긴 행사",
+        "valid_until": datetime(2100, 1, 1, 3, tzinfo=UTC0),
+    }
+    with violates(mdb, CHECK, "promotions_period_range"):
+        insert(mdb, "promotions", base)
+    inactive = insert(mdb, "promotions", {**base, "active": False})  # 비활성은 둔다
+    with violates(mdb, CHECK, "promotions_period_range"):  # 다시 활성화는 막힌다
+        mdb.execute("update app.promotions set active = true where id = %s", (inactive,))
+
+
+def test_correcting_and_revoking_current_rows_pass_new_checks(db: Conn, world: World) -> None:
+    """정정(superseded_at 설정)·철회 UPDATE는 행을 과거로 만들 뿐이라 새 CHECK에 걸리지 않는다."""
+    edge = {
+        "valid_from": datetime(2000, 1, 1, tzinfo=UTC0),
+        "valid_until": datetime(2099, 12, 31, 23, 59, 59, 999999, tzinfo=UTC0),
+    }
+    original = insert_price(db, world, quantity=31, **edge)
+    with accepted(db):
+        insert_price(db, world, quantity=31, sale_price=1190, supersedes_id=original, **edge)
+    with accepted(db):
+        revoke(db, world, original)

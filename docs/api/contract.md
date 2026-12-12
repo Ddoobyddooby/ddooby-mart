@@ -314,7 +314,7 @@
 
 공통 원칙은 5.1·5.2와 같다(요청 단위 트랜잭션·응답 전 커밋, 제약→HTTP 매핑, 커서 최대 2048자, 삭제 없음). 모두 **관리자 전용**(`admin_api`, `Cache-Control: no-store`)이고 공개 가격 API는 T09 이후다.
 
-- **시각**(가격·행사·기간 확정의 모든 시각 필드): **문자열** RFC 3339 `YYYY-MM-DDTHH:MM:SS[.소수 6자리까지](Z|±HH:MM)`, **오프셋 필수**(`2026-12-08T00:00:00+09:00`). 숫자·숫자 문자열(epoch)·오프셋 없음·공백 구분·없는 날짜는 422 type `timestamp_format`. UTC로 `2000-01-01T00:00Z` 이상 `2100-01-01T00:00Z` 미만만 받는다(밖이면 422 type `range`, 리뷰 1차). `observed_at`의 2020 하한은 따로 있다. 응답은 UTC(`...Z`)
+- **시각**(가격·행사·기간 확정의 모든 시각 필드): **문자열** RFC 3339 `YYYY-MM-DDTHH:MM:SS[.소수 6자리까지](Z|±HH:MM)`, **오프셋 필수**(`2026-12-08T00:00:00+09:00`), 오프셋은 시 00~23·분 00~59. 숫자·숫자 문자열(epoch)·오프셋 없음·범위 밖 오프셋(`+08:60`)·공백 구분·없는 날짜는 422 type `timestamp_format`. UTC로 `2000-01-01T00:00Z` 이상 `2100-01-01T00:00Z` 미만만 받는다(밖이면 422 type `range`, 리뷰 1차). `observed_at`의 2020 하한은 따로 있다. 응답은 UTC(`...Z`)
 - **기간**: 시작 포함·종료 제외. "12월 8일부터 13일까지" → `valid_from` `2026-12-08T00:00:00+09:00`, `valid_until` **`2026-12-14T00:00:00+09:00`**(응답 `2026-12-13T15:00:00Z`). 시작 ≥ 종료는 422 type `range`. 한쪽만 있는 기간도 받는다. 둘 다 없으면 "기간 모름"
 - **동시성**: 직렬화 실패·교착(40001·40P01)은 409 `["body"]` type `retry`("잠시 후 다시 시도"). 서버가 자동 재시도하지 않는다
 - **작성자**: `created_by`는 로그인한 관리자(JWT → `admin_users.id`). 본문으로 받지 않는다
@@ -335,7 +335,7 @@
 | `GET /admin/promotions?store_id&active&current&limit&cursor` | — | `valid_from` desc nulls last, id. `current=true`: 기간이 하나라도 있고 `valid_from` ≤ 지금(또는 없음) 이고 지금 < `valid_until`(또는 없음). 기간 모름은 빠진다 |
 | `GET /admin/promotions/{id}` | — | |
 | `POST /admin/promotions` | `{store_id, source_id, title, description?, valid_from?, valid_until?}` | 201. 마트 실효 비활성 422 `store_id` type `inactive`. 출처는 같은 마트 것이나 공유 출처(아니면 422 `source_id` type `source_store_mismatch`, 없으면 `missing`). `title` 1~200자, `description` 1~1000자 |
-| `PATCH /admin/promotions/{id}` | `{title?, description?, active?}` | `description: null`이면 지운다. `store_id`·`source_id`·`valid_from`·`valid_until`은 불변(보내면 422). 기간 확정으로 대체된 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `replaced`). 행사 행을 잠근 뒤 판정하고 DB 트리거도 막으므로 기간 확정과 동시에 와도 대체된 행사는 비활성으로 남는다 |
+| `PATCH /admin/promotions/{id}` | `{title?, description?, active?}` | `description: null`이면 지운다. `store_id`·`source_id`·`valid_from`·`valid_until`은 불변(보내면 422). 기간 확정으로 대체된 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `replaced`). 행사 행을 잠근 뒤 판정하고 DB 트리거도 막으므로 기간 확정과 동시에 와도 대체된 행사는 비활성으로 남는다. 이관된 행사 중 기간이 범위(2000~2099년) 밖인 비활성 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `range`) |
 | `POST /admin/promotions/{id}/confirm-period` | `{valid_from, valid_until, idempotency_key}` 모두 필수 | 아래 기간 확정 |
 
 응답: `{id, store_id, store_name, source_id, source_type, source_label, title, description, valid_from, valid_until, active, replaces_id, replaced_by_id, current_price_count, created_at, updated_at}`. `current_price_count`는 이 행사에 연결된 현재 가격(철회·정정되지 않은 것) 수

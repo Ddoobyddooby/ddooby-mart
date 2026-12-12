@@ -17,7 +17,8 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
 
-from tests.db.conftest import Connect
+from tests.db.conftest import ApiLogin, Connect
+from tests.db.test_price_api import client_for
 
 MIGRATIONS = Path(__file__).resolve().parents[4] / "supabase" / "migrations"
 BEFORE = [
@@ -41,6 +42,29 @@ def _check_queries() -> list[str]:
     start = text.index("```sql", text.index("### T08 이관 전 확인")) + len("```sql")
     block = text[start : text.index("```", start)]
     return [q.strip() for q in block.split(";") if q.strip()]
+
+
+def _procedure() -> dict[str, str]:
+    """문서 "이관 전 정리 절차" 블록의 문(A~D)을 psycopg 매개변수 형태로."""
+    text = SCHEMA_DOC.read_text(encoding="utf-8")
+    start = text.index("```sql", text.index("**이관 전 정리 절차**")) + len("```sql")
+    block = text[start : text.index("```", start)]
+    statements: dict[str, str] = {}
+    for chunk in block.split(";"):
+        body = chunk.strip()
+        if not body:
+            continue
+        label = body.split(")", 1)[0].removeprefix("-- ")
+        for name in ("admin", "bad", "promotion"):
+            body = body.replace(f":'{name}'", f"%({name})s")
+        statements[label] = body
+    assert sorted(statements) == ["A", "B", "C", "D"], statements
+    return statements
+
+
+def _apply(url: str, label: str, **params: object) -> None:
+    with psycopg.connect(url) as conn:
+        conn.execute(sql.SQL(_procedure()[label]), params)  # pyright: ignore[reportArgumentType]
 
 
 def _found(url: str) -> list[int]:
@@ -119,6 +143,7 @@ def _world(conn: psycopg.Connection[tuple[Any, ...]]) -> dict[str, Any]:
         (store, source, " 주말  특가 ", IDEO),
     )
     return {
+        "user": user,
         "admin": admin,
         "store": store,
         "sp": sp,
@@ -156,7 +181,7 @@ def test_t08_normalizes_text_and_keeps_valid_prices(t07_db: str) -> None:
         _price(conn, w)
         _price(conn, w, observed_at="2026-12-12T09:00:00+09:00")  # 다른 관측일
         _price(conn, w, price_type="MEMBER", conditions=Jsonb({"description": "회원"}))
-    assert _found(t07_db) == [0, 0, 0, 0]
+    assert _found(t07_db) == [0] * 6
     _run(t07_db, T08)
     with psycopg.connect(t07_db) as conn:
         label = conn.execute(
@@ -178,7 +203,7 @@ def test_t08_normalizes_text_and_keeps_valid_prices(t07_db: str) -> None:
         ("duplicate", 3, "price_records_duplicate_current"),
         ("conditions", 2, "price_records_conditions_by_type"),
         ("pack_count", 1, "price_records_pack_count_range"),
-        ("promotion_link", 1, "price_records_promotion_iff_type"),
+        ("promotion_link", 4, "price_records_promotion_iff_type"),
     ],
 )
 def test_t08_fails_on_data_it_cannot_fix(
@@ -206,3 +231,111 @@ def test_t08_fails_on_data_it_cannot_fix(
             " and table_name = 'promotions' and column_name = 'replaces_id'"
         ).fetchone()
     assert column is None
+
+
+OUT_OF_RANGE_END = "2100-01-01T03:00:00Z"
+
+
+@pytest.mark.parametrize("kind", ["promotion_link", "period_range"])
+@pytest.mark.parametrize("action", ["correct", "revoke", "none"])
+def test_t08_current_record_rules_after_documented_cleanup(
+    t07_db: str, kind: str, action: str
+) -> None:
+    """현재 기록만 보는 규칙(재리뷰 1 claude-main 결정).
+    문서 절차로 정정하거나 철회하면 위반 행은 과거가 되어 그대로 남고 migration이 통과한다.
+    그대로 두면 이름 붙은 제약으로 실패한다."""
+    with psycopg.connect(t07_db) as conn:
+        w = _world(conn)
+        values: dict[str, object] = (
+            {"promotion_id": w["promotion"]}
+            if kind == "promotion_link"
+            else {"valid_until": OUT_OF_RANGE_END}
+        )
+        bad = _price(conn, w, **values)
+    assert _found(t07_db) == [0, 0, 0, 0, 1, 0]
+    if action == "none":
+        with pytest.raises(psycopg.Error) as caught:
+            _run(t07_db, T08)
+        expected = (
+            "price_records_promotion_iff_type"
+            if kind == "promotion_link"
+            else "price_records_period_range"
+        )
+        assert caught.value.diag.constraint_name == expected
+        return
+    if action == "correct":
+        _apply(t07_db, "A" if kind == "promotion_link" else "B", bad=bad, admin=w["admin"])
+    else:
+        _apply(t07_db, "C", bad=bad, admin=w["admin"])
+    assert _found(t07_db) == [0] * 6
+    _run(t07_db, T08)
+    with psycopg.connect(t07_db) as conn:
+        row = conn.execute(
+            "select promotion_id, valid_until, superseded_at is not null, revoked_at is not null"
+            " from app.price_records where id = %s",
+            (bad,),
+        ).fetchone()
+        current = conn.execute(
+            "select promotion_id, valid_until from app.price_records"
+            " where superseded_at is null and revoked_at is null"
+        ).fetchall()
+    assert row is not None
+    # 과거 행은 원래 모양 그대로
+    assert (row[0] is not None) == (kind == "promotion_link")
+    assert (row[1] is not None) == (kind == "period_range")
+    assert (row[2], row[3]) == ((True, False) if action == "correct" else (False, True))
+    assert current == ([(None, None)] if action == "correct" else [])
+
+
+@pytest.mark.parametrize("deactivate", [True, False])
+def test_t08_active_promotion_out_of_range(t07_db: str, deactivate: bool) -> None:
+    with psycopg.connect(t07_db) as conn:
+        w = _world(conn)
+        promo = conn.execute(
+            "insert into app.promotions (store_id, source_id, title, valid_until)"
+            " values (%s, %s, '긴 행사', %s) returning id",
+            (w["store"], w["source"], OUT_OF_RANGE_END),
+        ).fetchone()
+    assert promo
+    assert _found(t07_db) == [0, 0, 0, 0, 0, 1]
+    if not deactivate:
+        with pytest.raises(psycopg.Error) as caught:
+            _run(t07_db, T08)
+        assert caught.value.diag.constraint_name == "promotions_period_range"
+        return
+    _apply(t07_db, "D", promotion=promo[0])
+    _run(t07_db, T08)
+    with psycopg.connect(t07_db) as conn:
+        assert conn.execute(
+            "select active from app.promotions where id = %s", (promo[0],)
+        ).fetchone() == (False,)
+
+
+def test_migrated_boundary_period_can_be_resent_in_correction(
+    t07_db: str, api_login: ApiLogin
+) -> None:
+    """이관된 경계 값(2000-01-01Z 시작, 2099-12-31T23:59:59.999999Z 끝)을 그대로 다시 보내는 정정이
+    통과한다(재리뷰 1 S2-R3)."""
+    start, end = "2000-01-01T00:00:00Z", "2099-12-31T23:59:59.999999Z"
+    with psycopg.connect(t07_db) as conn:
+        w = _world(conn)
+        original = _price(conn, w, valid_from=start, valid_until=end)
+    _run(t07_db, T08)
+    params = conninfo_to_dict(api_login.url)
+    params["dbname"] = str(conninfo_to_dict(t07_db)["dbname"])
+    login = ApiLogin(role=api_login.role, url=make_conninfo(**params))  # pyright: ignore[reportArgumentType]
+    with client_for(login, w["user"]) as client:
+        stored = client.get(f"/api/v1/admin/prices/{original}").json()
+        assert (stored["valid_from"], stored["valid_until"]) == ("2000-01-01T00:00:00Z", end)
+        body = {
+            "price_type": "REGULAR",
+            "sale_price": "1190",
+            "source_id": str(w["source"]),
+            "observed_at": stored["observed_at"],
+            "valid_from": stored["valid_from"],
+            "valid_until": stored["valid_until"],
+            "idempotency_key": f"t08-up:{uuid.uuid4().hex}",
+        }
+        r = client.post(f"/api/v1/admin/prices/{original}/correct", json=body)
+        assert r.status_code == 201, r.text
+        assert (r.json()["valid_from"], r.json()["valid_until"]) == (stored["valid_from"], end)
