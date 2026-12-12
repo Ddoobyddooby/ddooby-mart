@@ -580,3 +580,25 @@ describe("timestamp_format (계약 5.3, 리뷰 1차)", () => {
     for (const value of [kstStartOf("2026-12-14"), kstEndAfterLastDay("2026-12-31"), kstLocalToOffset("2026-12-12T09:05"), kstLocalToOffset(kstLocalNow())]) expect(value).toMatch(API);
   });
 });
+
+describe("마이크로초 자정 판정 (T08 리뷰 S3-R1)", () => {
+  it("정확한 자정은 날짜, 자정 + 1µs는 시각", () => {
+    expect(lastDayOf("2026-12-15T15:00:00.000000Z")).toBe("2026-12-15");
+    expect(lastDayOf("2026-12-15T15:00:00Z")).toBe("2026-12-15");
+    expect(lastDayOf("2026-12-15T15:00:00.000001Z")).toBeNull();
+    expect(startDayOf("2026-12-13T15:00:00.000001Z")).toBeNull();
+    expect(startDayOf("2026-12-13T15:00:00.000000Z")).toBe("2026-12-14");
+    expect(formatPeriod(null, "2026-12-15T15:00:00.000001Z")).toBe("시작일 미상 ~ 2026년 12월 16일 00:00 전까지");
+    expect(formatPeriod(null, "2026-12-15T15:00:00.000000Z")).toBe("시작일 미상 ~ 2026년 12월 15일까지");
+  });
+});
+
+describe("정정 원본 시각의 오프셋 범위", () => {
+  it("+08:60·+24:00 같은 오프셋은 원본으로 받지 않는다", () => {
+    const correct = (value: string) => validatePriceInput({ ...base, observed_at: value }, { mode: "correct", needsQuantity: false }).ok;
+    expect(correct("2026-12-12T08:35:00+09:00")).toBe(true);
+    expect(correct("2026-12-12T08:35:00-23:59")).toBe(true);
+    expect(correct("2026-12-12T08:35:00+08:60")).toBe(false);
+    expect(correct("2026-12-12T08:35:00+24:00")).toBe(false);
+  });
+});

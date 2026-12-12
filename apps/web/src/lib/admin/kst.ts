@@ -66,16 +66,24 @@ function isKstMidnight(kst: Date): boolean {
  * 종료 시각(제외) → "마지막 날(포함)" 날짜. KST 자정이면 그 전날, 자정이 아니면(시각까지 정한 종료) null.
  * 정정 폼을 원본 값으로 채울 때 쓴다.
  */
+/**
+ * 소수초가 모두 0인지. JS Date는 밀리초 아래(마이크로초)를 버리므로 원본 문자열로 따로 본다(T08 리뷰 S3-R1).
+ * 예: "…T15:00:00.000001Z"는 Date로는 자정이지만 실제로는 자정이 아니다.
+ */
+function wholeSeconds(iso: string): boolean {
+  const fraction = /T\d{2}:\d{2}:\d{2}\.(\d+)/.exec(iso)?.[1];
+  return fraction === undefined || /^0+$/.test(fraction);
+}
 export function lastDayOf(untilIso: string): string | null {
   const kst = toKstDate(untilIso);
-  if (!kst || !isKstMidnight(kst)) return null;
+  if (!kst || !isKstMidnight(kst) || !wholeSeconds(untilIso)) return null;
   return ymdString(new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate() - 1)));
 }
 
 /** 시작 시각 → 시작일. KST 자정이 아니면 null. */
 export function startDayOf(fromIso: string): string | null {
   const kst = toKstDate(fromIso);
-  return kst && isKstMidnight(kst) ? ymdString(kst) : null;
+  return kst && isKstMidnight(kst) && wholeSeconds(fromIso) ? ymdString(kst) : null;
 }
 
 /** datetime-local 입력값 "YYYY-MM-DDTHH:mm"(KST로 읽음) → "YYYY-MM-DDTHH:mm:00+09:00". 형식이 틀리면 null. */

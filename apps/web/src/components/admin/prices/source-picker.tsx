@@ -34,6 +34,8 @@ export function SourcePicker({
   disabled,
   onChange,
   onCreated,
+  onCreateStart,
+  onCreateEnd,
 }: {
   id: string;
   storeId: string;
@@ -44,6 +46,10 @@ export function SourcePicker({
   disabled: boolean;
   onChange: (id: string) => void;
   onCreated: (source: PriceSource) => void;
+  /** 새 출처 요청을 보내기 직전(T08 리뷰 S1-R1: 진행 중에는 가격 폼이 확인을 열지 않는다) */
+  onCreateStart?: () => void;
+  /** 새 출처 요청이 끝남. 실패면 null */
+  onCreateEnd?: (created: PriceSource | null) => void;
 }) {
   const formId = useId();
   const [open, setOpen] = useState(false);
@@ -66,14 +72,21 @@ export function SourcePicker({
       setFormError(message ?? null);
       return;
     }
+    onCreateStart?.();
     startTransition(async () => {
-      const result = await createSourceAction(input);
-      if (!result.ok) {
-        setErrors(result.failure.fieldErrors);
-        setFormError(result.failure.formError);
-        return;
+      let created: PriceSource | null = null;
+      try {
+        const result = await createSourceAction(input);
+        if (!result.ok) {
+          setErrors(result.failure.fieldErrors);
+          setFormError(result.failure.formError);
+          return;
+        }
+        created = result.value;
+      } finally {
+        onCreateEnd?.(created);
       }
-      onCreated(result.value);
+      onCreated(created);
       setOpen(false);
       setDraft({ source_type: "FLYER", label: "", shared: "false" });
       setErrors({});

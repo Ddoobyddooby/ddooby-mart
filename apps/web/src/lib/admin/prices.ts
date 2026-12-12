@@ -472,7 +472,8 @@ function won(raw: string, field: string, required: boolean, errors: FieldErrors)
 }
 
 /** 원본 시각(RFC3339, 오프셋 필수). 정정에서 손대지 않은 값을 바이트 그대로 돌려보낼 때만 받는다. */
-const RFC3339_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+// 오프셋은 시 00~23·분 00~59만(API 규칙과 같게, 리뷰 1차 S2-R1)
+const RFC3339_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
 const isExactTime = (value: string) => RFC3339_OFFSET.test(value) && !Number.isNaN(Date.parse(value));
 
 /**

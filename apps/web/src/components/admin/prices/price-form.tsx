@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useRef, useState, useTransition } from "react";
+import { Fragment, useEffect, useId, useReducer, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LoaderCircle } from "lucide-react";
@@ -30,10 +30,10 @@ import {
   priceLabels,
   priceSummary,
   validatePriceInput,
-  type PriceBody,
   type PriceRecord,
   type PriceType,
 } from "@/lib/admin/prices";
+import { INITIAL_CONFIRM, confirmReducer, inputToSave } from "@/lib/admin/price-confirm";
 import { QUANTITY_UNIT_LABELS, formatSpec, unitsFor, type Product } from "@/lib/admin/products";
 import { cn } from "@/lib/utils";
 
@@ -133,11 +133,11 @@ export function PriceForm(props: Props) {
   const [contextError, setContextError] = useState<string | null>(null);
   const [product, setProduct] = useState<Product | null>(correcting ? props.product : (props.initialProduct ?? null));
   const [productError, setProductError] = useState<string | null>(null);
-  const [step, setStep] = useState<"edit" | "confirm">("edit");
+  /** 확인 단계: 확인 때 고정한 스냅숏으로만 요약·저장한다(T08 리뷰 S1-R1) */
+  const [confirm, dispatch] = useReducer(confirmReducer, INITIAL_CONFIRM);
+  const step = confirm.step;
   /** 정정: 원본에 기간이 있으면 처음엔 원본 시각을 그대로 유지한다. 바꾸기·지우기는 명시적 조작으로만(T08 리뷰 S1-2). */
   const [keepPeriod, setKeepPeriod] = useState(() => correcting && Boolean(props.original.validFrom || props.original.validUntil));
-  /** 확인 단계 요약의 근거: 검증이 끝난 실제 제출 본문(T08 리뷰 S2-3) */
-  const [checked, setChecked] = useState<PriceBody | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [links, setLinks] = useState<{ existing?: string; latest?: string }>({});
@@ -194,7 +194,6 @@ export function PriceForm(props: Props) {
   const needsQuantity = product !== null && product.productType === "FRESH" && product.quantity === null;
   const storeProduct = context?.storeProducts.find((item) => item.id === values.store_product_id);
   const promotion = context?.promotions.find((item) => item.id === values.promotion_id);
-  const source = context?.sources.find((item) => item.id === values.source_id);
   const storeId = correcting ? original!.storeId : values.store_id;
   const storeName = correcting ? original!.storeName : props.mode === "create" ? props.stores.find((store) => store.id === values.store_id)?.name : undefined;
   const ready = correcting || (Boolean(context) && Boolean(values.store_product_id) && product !== null);
@@ -213,7 +212,7 @@ export function PriceForm(props: Props) {
   function fail(errors: FieldErrors, message: string | null) {
     setFieldErrors(errors);
     setFormError(message);
-    setStep("edit");
+    dispatch({ type: "edit" });
     focusAfter.current = "invalid";
     setFocusTick((n) => n + 1);
   }
@@ -230,26 +229,29 @@ export function PriceForm(props: Props) {
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (confirm.sourceCreating > 0) return;
     setLinks({});
-    const validated = validatePriceInput(payload(), { mode: props.mode, needsQuantity });
+    const input = payload();
+    const validated = validatePriceInput(input, { mode: props.mode, needsQuantity });
     if (!validated.ok) {
       const { _form: message, ...rest } = validated.fieldErrors;
       return fail(rest, message ?? null);
     }
     setFormError(null);
     setFieldErrors({});
-    setChecked(validated.value);
-    setStep("confirm");
+    // 요약(검증된 본문)과 저장(같은 입력)을 이 시점의 값으로 고정한다
+    dispatch({ type: "open", snapshot: { input, body: validated.value } });
     focusAfter.current = "confirm";
     setFocusTick((n) => n + 1);
   }
 
   function save() {
-    if (pending) return;
+    const input = inputToSave(confirm);
+    if (pending || !input) return;
     startSubmit(async () => {
       const result = correcting
-        ? await correctPriceAction(original!.id, payload(), needsQuantity)
-        : await createPriceAction(payload(), needsQuantity);
+        ? await correctPriceAction(original!.id, input, needsQuantity)
+        : await createPriceAction(input, needsQuantity);
       if (result.ok) {
         setIdempotencyKey(newIdempotencyKey());
         router.push(`/admin/prices/${result.value.id}?${correcting ? "corrected" : "created"}=1`);
@@ -294,6 +296,10 @@ export function PriceForm(props: Props) {
     values.valid_until ? kstEndAfterLastDay(values.valid_until) : null,
   );
   const typeHintId = `${formId}-type-hint`;
+  // 요약의 출처·행사는 스냅숏 본문의 id로 찾는다(현재 선택값이 아니라)
+  const snapshot = confirm.snapshot;
+  const snapshotSource = snapshot ? context?.sources.find((item) => item.id === snapshot.body.source_id) : undefined;
+  const snapshotPromotion = snapshot?.body.promotion_id ? context?.promotions.find((item) => item.id === snapshot.body.promotion_id) : undefined;
 
   return (
     <form ref={formRef} onSubmit={onSubmit} noValidate aria-labelledby={`${formId}-title`} className="flex flex-col gap-5">
@@ -520,6 +526,11 @@ export function PriceForm(props: Props) {
                 error={fieldErrors.source_id}
                 disabled={pending || step === "confirm"}
                 onChange={(id) => set("source_id", id)}
+                onCreateStart={() => dispatch({ type: "sourceStart" })}
+                onCreateEnd={(created) => {
+                  // 새 출처는 선택 출처를 바꾼다. 확인 단계였다면 닫고 다시 확인하게 한다
+                  dispatch({ type: "sourceDone", changed: created !== null });
+                }}
                 onCreated={(created) => {
                   setContext((current) => (current ? { ...current, sources: [created, ...current.sources] } : current));
                   set("source_id", created.id);
@@ -528,6 +539,11 @@ export function PriceForm(props: Props) {
             ) : null}
           </fieldset>
 
+          {step === "edit" && confirm.notice ? (
+            <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-900">
+              {confirm.notice}
+            </p>
+          ) : null}
           {step === "edit" ? (
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               {correcting ? (
@@ -535,8 +551,17 @@ export function PriceForm(props: Props) {
                   <Link href={`/admin/prices/${original!.id}`}>취소</Link>
                 </Button>
               ) : null}
-              <Button type="submit" disabled={pending}>
-                {correcting ? "정정 내용 확인" : "입력 내용 확인"}
+              <Button type="submit" disabled={pending || confirm.sourceCreating > 0} aria-busy={confirm.sourceCreating > 0}>
+                {confirm.sourceCreating > 0 ? (
+                  <>
+                    <LoaderCircle aria-hidden className="animate-spin" />
+                    출처 만드는 중…
+                  </>
+                ) : correcting ? (
+                  "정정 내용 확인"
+                ) : (
+                  "입력 내용 확인"
+                )}
               </Button>
             </div>
           ) : (
@@ -552,7 +577,7 @@ export function PriceForm(props: Props) {
                 <dd className="font-medium [overflow-wrap:anywhere]">
                   {storeName} · {correcting ? original!.productName : storeProduct?.productName}
                 </dd>
-                {(checked ? priceSummary(checked, { promotion, source }) : []).map((row) => (
+                {(snapshot ? priceSummary(snapshot.body, { promotion: snapshotPromotion, source: snapshotSource }) : []).map((row) => (
                   <Fragment key={row.label}>
                     <dt className="text-muted-foreground">{row.label}</dt>
                     <dd className="font-medium [overflow-wrap:anywhere]">{row.value}</dd>
@@ -565,14 +590,14 @@ export function PriceForm(props: Props) {
                   variant="outline"
                   disabled={pending}
                   onClick={() => {
-                    setStep("edit");
+                    dispatch({ type: "edit" });
                     focusAfter.current = "first";
                     setFocusTick((n) => n + 1);
                   }}
                 >
                   고치기
                 </Button>
-                <Button type="button" onClick={save} disabled={pending} aria-busy={pending}>
+                <Button type="button" onClick={save} disabled={pending || !snapshot} aria-busy={pending}>
                   {pending ? (
                     <>
                       <LoaderCircle aria-hidden className="animate-spin" />
