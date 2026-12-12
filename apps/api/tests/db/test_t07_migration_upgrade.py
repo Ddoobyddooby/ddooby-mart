@@ -147,8 +147,9 @@ def test_t07_normalizes_existing_text_and_api_reads_it(t06_db: str, api_login: A
 
 
 def test_t07_fails_instead_of_merging_products_that_collide(t06_db: str) -> None:
-    # U+001C는 Python 공백이라 정규화가 1칸으로 접지만 이름 키는 접지 않는다(T06과 같은 예외).
-    # 정규화 뒤 같은 상품이 되면 합치지 않고 migration이 실패해야 한다
+    # 상품 키는 공백 문자(U+001C 포함)를 모두 지우고 비교한다(리뷰 수정 1차).
+    # T04에서는 원문 기준이라 함께 들어갈 수 있던 두 행이 같은 상품이 되면,
+    # 합치지 않고 migration이 실패해야 한다
     with psycopg.connect(t06_db) as conn:
         _, group, _ = _base_rows(conn)
         _product(conn, group, name="A B")
@@ -194,3 +195,75 @@ def test_t07_fails_on_existing_restricted_barcode(t06_db: str) -> None:
     with pytest.raises(psycopg.errors.CheckViolation) as caught:
         _run(t06_db, T07)
     assert caught.value.diag.constraint_name == "product_barcodes_not_restricted"
+
+
+@pytest.mark.parametrize(
+    ("names", "constraint"),
+    [
+        (("신라면 멀티팩", "신라면멀티팩"), "products_identity_key"),
+        (("QA 신라면", "qa 신 라 면"), "products_identity_key"),
+    ],
+)
+def test_t07_fails_on_products_differing_only_in_spacing(
+    t06_db: str, names: tuple[str, str], constraint: str
+) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        for name in names:
+            _product(conn, group, name=name)
+    with pytest.raises(psycopg.errors.UniqueViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == constraint
+
+
+def test_t07_fails_on_groups_differing_only_in_spacing(t06_db: str) -> None:
+    with psycopg.connect(t06_db) as conn:
+        category, _, _ = _base_rows(conn)
+        for name in ("돼지 고기", "돼지고기"):
+            conn.execute(
+                "insert into app.product_groups (category_id, name) values (%s, %s)",
+                (category, name),
+            )
+    with pytest.raises(psycopg.errors.UniqueViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == "product_groups_category_id_name_key"
+
+
+# 기존 행 단위 호환(리뷰 수정 1차): 트리거는 INSERT만 보므로 migration이 직접 확인하고 실패한다
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"quantity": 500, "quantity_unit": "mL"},  # g 카테고리
+        {"quantity": 10, "quantity_unit": "ea"},
+        {"quantity": 1, "quantity_unit": "kg", "base_quantity": 1, "base_unit": "ea"},
+    ],
+)
+def test_t07_fails_on_existing_unit_mismatch(t06_db: str, values: dict[str, object]) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        _product(conn, group, **values)
+    with pytest.raises(psycopg.errors.CheckViolation) as caught:
+        _run(t06_db, T07)
+    assert caught.value.diag.constraint_name == "products_unit_compatible"
+    assert _rows(t06_db, "select count(*) from pg_proc where proname = 'product_text_key'") == [
+        (0,)
+    ]
+
+
+def test_t07_accepts_compatible_existing_units(t06_db: str) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        _product(conn, group, name="a", quantity=1, quantity_unit="kg")
+        _product(
+            conn,
+            group,
+            name="b",
+            quantity=500,
+            quantity_unit="mL",
+            base_quantity=100,
+            base_unit="mL",
+        )
+        _product(conn, group, name="c", product_type="FRESH", quantity=1, quantity_unit="bunch")
+        _product(conn, group, name="d", product_type="FRESH", quantity=None, quantity_unit=None)
+    _run(t06_db, T07)
+    assert _rows(t06_db, "select count(*) from app.products") == [(4,)]

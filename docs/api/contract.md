@@ -55,7 +55,7 @@
 |---|---|
 | `code` | 클라이언트가 분기에 쓰는 값. 대문자 스네이크. **공개한 뒤 의미를 바꾸지 않는다** |
 | `message` | 사람이 읽는 한국어 설명. 문구는 바뀔 수 있으니 분기에 쓰지 않는다 |
-| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1). 다른 오류에는 이 키가 없다 |
+| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). 다른 오류에는 이 키가 없다 |
 | `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
 
 - **5xx 응답의 `message`는 항상 status별 기본 문구**다. `HTTPException(500, detail=...)`의 detail, `AppError` 5xx의 message·details는 응답에 싣지 않는다(내부 문자열이 섞일 수 있음). `AppError` 5xx의 `code`는 **등록된 공개 코드**(아래 표)일 때만 유지하고, 등록되지 않은 값은 형식이 맞아도 상태별 기본 코드로 바꾼다. 로그에도 등록된 코드만 남긴다(미등록이면 `code_registered=False`와 대체 코드). 4xx `AppError`의 `code`는 형식(`[A-Z][A-Z0-9_]{0,63}`)만 본다.
@@ -250,7 +250,7 @@
 | `GET /admin/product-groups?category_id&active&limit&cursor` | — | 이름·id |
 | `POST /admin/product-groups` | `{category_id, name}` | 201. 없는·비활성 카테고리 422 `category_id` |
 | `PATCH /admin/product-groups/{id}` | `{name?, active?}` | `category_id` 불변(보내면 422) |
-| `GET /admin/products?category_id&group_id&active&q&limit&cursor` | — | 이름·id. `q`: 이름·브랜드의 정규화 키 부분 일치(1~100자, 공백뿐·제어 문자는 422 `["query","q"]`) |
+| `GET /admin/products?category_id&group_id&active&q&limit&cursor` | — | 이름·id. `q`: 이름·브랜드의 비교 키 부분 일치(공백 유무·개수·대소문자·전각 무시. "신라면멀티"로 "신라면 멀티팩"을 찾는다. 1~100자, 공백뿐·제어 문자는 422 `["query","q"]`) |
 | `POST /admin/products` | 아래 상품 필드 | 201 |
 | `GET /admin/products/{id}` | — | 상품 항목 + `barcodes[{id, raw_code, gtin, created_at}]`·`aliases[{id, alias, created_at}]`(생성순) |
 | `PATCH /admin/products/{id}` | `{name?, brand?, manufacturer?, group_id?, active?}` | 200, 상세와 같은 응답. `brand`·`manufacturer`는 null로 지운다. 불변 필드는 422 `extra_forbidden` |
@@ -283,14 +283,18 @@
 - 총 내용량 = `quantity` × `pack_count`. 라면 120 g 5개 → `"120"` g × 5. 계란 30구 → `"30"` ea × 1(같은 상품이 30×1과 1×30으로 갈리지 않게)
 - **불변**(사용자 결정 + claude-main): `product_type`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `origin`, `attributes`. 바뀌면 이미 붙은 가격이 다른 상품의 가격이 된다. 잘못 넣었으면 새 상품을 등록하고 기존 상품을 비활성화한다
 - **단위 호환**(SPEC F-08): 실효 기준 단위가 `g`이면 `g`·`kg`, `mL`이면 `mL`·`L`, `ea`이면 `ea`만. 아니면 422 `["body","quantity_unit"]` type `incompatible_unit`. 단·망·팩과 수량 없음은 환산할 수 없어 검사하지 않는다(단위가격은 T09). DB 트리거도 같은 규칙
-- **중복(바코드 없는 상품)**: 같은 상품군에서 이름·브랜드·환산 수량과 단위(kg→g, L→mL ×1000)·입수·원산지·등급·품종·보관이 모두 같으면 409 `["body","name"]`. 텍스트는 마트 이름과 같은 키(띄어쓰기 연속·대소문자·전각 무시), null끼리는 같다, 비활성 포함. 제조사·기준 재정의는 보지 않는다. 이름 수정·상품군 이동으로 같아져도 409
+- **중복(바코드 없는 상품)**: 같은 상품군에서 이름·브랜드·환산 수량과 단위(kg→g, L→mL ×1000)·입수·원산지·등급·품종·보관이 모두 같으면 409 `["body","name"]`. 텍스트는 상품 비교 키(공백 유무·개수·대소문자·전각 무시. "신라면 멀티팩" = "신라면멀티팩", 등급 "1++" = "1 + +", 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"), null끼리는 같다, 비활성 포함. 제조사·기준 재정의는 보지 않는다. 이름 수정·상품군 이동으로 같아져도 409
+- 식별 키가 같으면 바코드가 달라도 같은 상품이다(409). 한 상품에 바코드를 여러 개 붙일 수 있으므로 같은 상품의 다른 바코드는 그 상품에 추가한다
+- 상품군 이름도 같은 비교 키로 카테고리 안 중복을 막는다("돼지 고기" = "돼지고기" → 409 `["body","name"]`). 상품군이 갈리면 상품 중복 판정도 갈리기 때문이다(claude-main 결정). 마트·지역·카테고리 이름 키(T06, 공백 1칸 유지)는 그대로
 
 **바코드**
 - 정리: 앞뒤 공백 제거 → 안쪽 공백·하이픈 제거. ASCII 숫자 8·12·13·14자리가 아니면 422(type `value_error`), GTIN-14 체크 숫자가 틀리면 422 type `invalid_check_digit`
-- 매장 내·쿠폰 범위는 422 type `restricted_barcode`(사용자 결정). 범위와 근거는 docs/db/schema.md 5절. 소비자 화면은 "매장 내 바코드는 상품명으로 검색" 안내
+- 매장 내·회사 내부용·쿠폰 범위는 422 type `restricted_barcode`(사용자 결정). 회사 내부용 RCN-12(`001000000052` 같은 U.P.C. Company Prefix 001000~007999)도 포함. 범위와 근거는 docs/db/schema.md 5절. 소비자 화면은 "매장 내 바코드는 상품명으로 검색" 안내
+- UPC-E(0으로 시작하는 8자리)는 EAN-8과 구분할 수 없어 8자리는 EAN-8로 판정한다(0·2로 시작하면 RCN-8이라 422). 스캐너(T24)는 UPC-E를 UPC-A(12자리)로 펼쳐 보낸다
 - 저장: `raw_code`(정리한 원문), `gtin`(GTIN-14). UPC-A `012345678905`와 EAN-13 `0012345678905`는 같은 GTIN → 409 `["body","code"]`, `details[0].product_id`에 이미 연결된 상품 id
+- 409 직후 충돌한 연결이 다른 요청의 삭제로 사라지면 서버가 INSERT를 최대 2회 다시 시도한다. 그래도 연결 상품을 찾지 못하면 409 type `conflict_retry`("잠시 후 다시 시도")이고 `product_id`는 없다. `product_id`는 실제로 찾았을 때만 준다
 
-**별칭**: 정리 규칙 1~200자. 같은 상품 안 키 중복 409 `["body","alias"]`, 상품 이름과 키가 같으면 422 type `same_as_name`. 검색 활용은 T22
+**별칭**: 정리 규칙 1~200자. 같은 상품 안 비교 키(공백 유무·개수 무시) 중복 409 `["body","alias"]`, 상품 이름과 키가 같으면 422 type `same_as_name`. 반대로 상품 이름을 기존 별칭과 같게 PATCH하는 것은 허용한다(검색 결과 중복은 T22가 상품 ID 단위로 합친다). 검색 활용은 T22
 
 **오류**
 
@@ -298,7 +302,7 @@
 |---|---|---|
 | 상품군 이름 중복(같은 카테고리, 비활성 포함) | 409 `CONFLICT` | `["body","name"]` |
 | 상품 중복(위 키) | 409 `CONFLICT` | `["body","name"]` |
-| 바코드 GTIN 중복 | 409 `CONFLICT` | `["body","code"]`, `product_id` 포함 |
+| 바코드 GTIN 중복 | 409 `CONFLICT` | `["body","code"]`, `product_id` 포함. 연결 상품을 찾지 못하는 경합이면 type `conflict_retry`, `product_id` 없음 |
 | 별칭 중복 | 409 `CONFLICT` | `["body","alias"]` |
 | 마트별 상품 중복(비활성 포함 — 재활성화 사용) | 409 `CONFLICT` | `["body","product_id"]` |
 | 부모가 없거나 실효 비활성 | 422 `VALIDATION_ERROR` | `category_id`·`group_id`·`store_id`·`product_id`, type `inactive_*` |

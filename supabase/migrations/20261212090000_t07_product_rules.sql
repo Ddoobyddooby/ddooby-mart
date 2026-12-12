@@ -47,9 +47,35 @@ $$;
 comment on function app.is_canonical_text(text, integer) is
   '정리된 텍스트(app.clean_text 결과와 같음)이고 1~max_length자인지. NULL은 NULL (T07)';
 
+-- 상품 텍스트 비교 키(T07 리뷰 1차, 2026-12-12 사용자 결정 "띄어쓰기 차이는 같은 것"): NFKC → 공백 문자 **모두 제거** →
+-- lower. 마트 이름 키(app.store_name_key, 공백 1칸 유지)와 달리 공백 유무·개수를 무시한다("신라면 멀티팩" = "신라면멀티팩").
+-- 공백 집합은 API(Python `\s`)와 같은 명시 목록이라 collation과 무관하게 U+001C~001F도 지운다. lower의 대소문자 표는
+-- T06과 같이 pg_c_utf8(PostgreSQL 내장 유니코드 표)로 고정한다. 표는 메이저 업그레이드 때만 바뀌므로 IMMUTABLE로 두고
+-- 업그레이드 절차(REINDEX)는 docs/db/schema.md "마트 이름 중복 판정"과 같다. 상품군·상품·별칭 키와 관리자 검색(q)에 쓴다
+create function app.product_text_key(value text)
+returns text
+language sql
+immutable
+strict
+parallel safe
+set search_path = ''
+as $$
+  select pg_catalog.lower(
+    pg_catalog.regexp_replace(
+      normalize(value, nfkc) collate pg_catalog.pg_c_utf8,
+      '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]', '', 'g')
+  )
+$$;
+comment on function app.product_text_key(text) is
+  '상품군·상품·별칭 비교 키: NFKC → 공백 문자 모두 제거 → lower, collation pg_c_utf8 (T07 리뷰 1차)';
+
 -- 매장 내 유통·쿠폰 번호 판정(2026-12-12 사용자 결정). GTIN-14 정규화 값(app.normalize_gtin) 기준이라 원문 길이와
--- 무관하게 같은 gtin은 같은 판정이다. 근거(GS1 General Specifications 1.4.2 GS1 Prefix 표·RCN)는 schema.md 5절.
--- - GTIN-8(gtin이 000000으로 시작): 첫 자리 0·2 = RCN-8(매장·지역 내 번호)
+-- 무관하게 같은 gtin은 같은 판정이다. 근거(GS1 General Specifications 26.0 §2.1.11 RCN, §2.1.11.3 Figure 2-1,
+-- GS1 Prefix 목록)와 범위 표는 schema.md 5절.
+-- - GTIN-8(gtin이 000000으로 시작): 첫 자리 0·2 = RCN-8(회사 내부용, §2.1.11.1)
+-- - GTIN-12 부분(2번째 자리가 0)의 U.P.C. Company Prefix(3~8번째 자리)가 001000~007999 = 회사 내부용 RCN-12
+--   (LAC·RZSC, §2.1.11.3 "U.P.C. Company Prefixes 000000 and 001000 to 007999 are used in this feature". 000000은
+--   gtin이 000000으로 시작해 위 GTIN-8 규칙에서 함께 걸린다. T07 리뷰 1차 codex S1-1)
 -- - 그 밖: 2~4자리(GTIN-13의 GS1 Prefix 세 자리. 지시 숫자 1~9인 묶음 코드도 같은 부분)가
 --   020~029(지역 내 RCN: 저울 라벨 등), 040~049(회사 내 RCN), 050~059(쿠폰), 200~299(지역 내 RCN),
 --   980(환불 영수증), 981~984(공통 통화 쿠폰), 99x(쿠폰)
@@ -64,6 +90,8 @@ set search_path = ''
 as $$
   select case
     when pg_catalog.substr(gtin, 1, 6) = '000000' then pg_catalog.substr(gtin, 7, 1) in ('0', '2')
+    when pg_catalog.substr(gtin, 2, 1) = '0'
+      and pg_catalog.substr(gtin, 3, 6) between '001000' and '007999' then true
     else pg_catalog.substr(gtin, 2, 3) ~ '^(02|04|05|2|99)'
       or pg_catalog.substr(gtin, 2, 3) between '980' and '984'
   end
@@ -72,17 +100,18 @@ comment on function app.gtin_is_restricted(text) is
   '매장 내 유통(RCN)·쿠폰 GTIN 범위인지(GTIN-14 정규화 값 기준). 범위 근거는 docs/db/schema.md 5절 (T07)';
 
 revoke all on function app.clean_text(text), app.is_canonical_text(text, integer),
-  app.gtin_is_restricted(text) from public;
--- CHECK 식에 쓰이므로 행을 쓰는 실행 역할에도 준다(T06 store_name_key와 같은 이유)
+  app.gtin_is_restricted(text), app.product_text_key(text) from public;
+-- CHECK·고유 인덱스 식과 검색에 쓰이므로 행을 쓰는 실행 역할에도 준다(T06 store_name_key와 같은 이유)
 grant execute on function app.clean_text(text), app.is_canonical_text(text, integer),
-  app.gtin_is_restricted(text) to app_api;
+  app.gtin_is_restricted(text), app.product_text_key(text) to app_api;
 
 -- ───────────────────────────── 기존 행 정규화 ─────────────────────────────
 -- T06과 같이 정규형 제약 전에 기존 행을 API 정리 규칙대로 고친다. 값이 바뀌는 행만 UPDATE한다.
 -- 필수 텍스트가 정리 뒤 비면 원문을 두어 아래 정규형 제약이 이름을 달고 실패하게 한다(조용히 지우지 않는다).
 -- 선택 텍스트는 정리 뒤 비면 NULL(API에서 공백뿐인 값은 422, 비우기는 null).
--- 이름 키 고유 인덱스는 NFKC 뒤 공백을 접어 계산하므로 정규화로 새 충돌은 거의 생기지 않는다. 충돌하면(T06의
--- U+001C~001F 예외 등) 이 migration 전체가 실패한다(합치지 않는다). 속성·규격·바코드 위반은 고치지 않고 실패한다.
+-- 이름 키(app.product_text_key)는 공백 문자를 모두 지우고 계산하므로 공백 정규화로 키가 바뀌지 않는다(U+001C~001F
+-- 포함). 다만 원래부터 공백 유무만 다른 행(T04에서는 원문 기준이라 들어갈 수 있었다)은 키 고유 인덱스에서 이
+-- migration 전체가 실패한다(합치지 않는다). 속성·규격·바코드·단위 위반도 고치지 않고 실패한다.
 update app.product_groups set name = coalesce(app.clean_text(name), name)
   where name is distinct from coalesce(app.clean_text(name), name);
 update app.products
@@ -100,11 +129,12 @@ update app.store_products set store_label = app.clean_text(store_label)
   where store_label is distinct from app.clean_text(store_label);
 
 -- ───────────────────────────── 상품군 ─────────────────────────────
--- 같은 카테고리 안 이름 중복 금지(비활성 포함). 판정 키는 마트 이름과 같은 app.store_name_key
--- (NFKC·공백·소문자, T06). T04의 원문 UNIQUE를 같은 이름의 키 기반 고유 인덱스로 바꾼다(API 오류 매핑 이름 유지).
+-- 같은 카테고리 안 이름 중복 금지(비활성 포함). 판정 키는 app.product_text_key(공백 유무·개수·대소문자·전각 무시,
+-- T07 리뷰 1차 claude-main 결정: 상품군이 "돼지 고기"·"돼지고기"로 갈리면 상품도 갈린다).
+-- T04의 원문 UNIQUE를 같은 이름의 키 기반 고유 인덱스로 바꾼다(API 오류 매핑 이름 유지).
 alter table app.product_groups drop constraint product_groups_category_id_name_key;
 create unique index product_groups_category_id_name_key
-  on app.product_groups (category_id, app.store_name_key(name));
+  on app.product_groups (category_id, app.product_text_key(name));
 
 alter table app.product_groups
   add constraint product_groups_name_canonical check (app.is_canonical_text(name, 100));
@@ -146,19 +176,19 @@ alter table app.products
 
 -- 바코드 없는 상품의 중복 판정(2026-12-12 사용자 결정). 같은 상품군 안에서 아래가 모두 같으면 같은 상품이다
 -- (비활성 포함, NULL끼리 같은 값).
--- 이름·브랜드·원산지·등급·품종은 마트 이름과 같은 키(띄어쓰기 연속·대소문자·전각 차이 무시), 규격은 kg→g·L→mL 환산
+-- 이름·브랜드·원산지·등급·품종은 app.product_text_key(공백 유무·개수·대소문자·전각 차이 무시), 규격은 kg→g·L→mL 환산
 -- 수량과 단위, 입수, 보관 방식. 제조사와 기준 단위 재정의는 넣지 않는다.
 -- numeric 비교는 자릿수와 무관하다(1.5 kg → 1500.000 = 1500 g)
 create unique index products_identity_key on app.products (
   group_id,
-  app.store_name_key(name),
-  app.store_name_key(brand),
+  app.product_text_key(name),
+  app.product_text_key(brand),
   (case quantity_unit when 'kg' then quantity * 1000 when 'L' then quantity * 1000 else quantity end),
   (case quantity_unit when 'kg' then 'g' when 'L' then 'mL' else quantity_unit end),
   pack_count,
-  app.store_name_key(origin),
-  app.store_name_key(attributes ->> 'grade'),
-  app.store_name_key(attributes ->> 'variety'),
+  app.product_text_key(origin),
+  app.product_text_key(attributes ->> 'grade'),
+  app.product_text_key(attributes ->> 'variety'),
   (attributes ->> 'storage')
 ) nulls not distinct;
 
@@ -231,6 +261,31 @@ create trigger products_group_same_category
   for each row when (new.group_id is distinct from old.group_id)
   execute function app.products_check_group_move();
 
+-- 기존 행 단위 호환(T07 리뷰 1차 codex 추가 관찰): 트리거는 INSERT만 보므로 이관 데이터의 위반을 여기서 확인한다.
+-- 고칠 수 없는 값(단위는 불변 규격)이라 정규화하지 않고 이름 붙은 오류로 migration 전체를 실패시킨다(T06 방식).
+-- 확인 쿼리는 docs/db/schema.md "T07 이관 전 확인" 3)
+do $$
+declare
+  bad bigint;
+begin
+  select pg_catalog.count(*) into bad
+    from app.products p
+    join app.product_groups g on g.id = p.group_id
+    join app.categories c on c.id = g.category_id
+    where case p.quantity_unit
+            when 'g' then 'g' when 'kg' then 'g'
+            when 'mL' then 'mL' when 'L' then 'mL'
+            when 'ea' then 'ea'
+          end <> coalesce(p.base_unit, c.base_unit);
+  if bad > 0 then
+    raise exception '% existing products have a quantity unit incompatible with their base unit', bad
+      using errcode = 'check_violation',
+            constraint = 'products_unit_compatible',
+            hint = 'docs/db/schema.md "T07 이관 전 확인" 3)';
+  end if;
+end
+$$;
+
 -- 유형·규격·원산지·속성 불변: 바뀌면 이미 붙은 가격이 다른 상품의 가격이 된다(오매칭). 잘못 넣었으면 새 상품을
 -- 등록하고 기존 상품을 비활성화한다
 create trigger products_immutable_columns
@@ -243,10 +298,10 @@ create trigger products_immutable_columns
 alter table app.product_barcodes
   add constraint product_barcodes_not_restricted check (not app.gtin_is_restricted(gtin));
 
--- 같은 상품 안 별칭 중복 금지(키 기준). T04 원문 UNIQUE를 같은 이름의 키 기반 고유 인덱스로 바꾼다
+-- 같은 상품 안 별칭 중복 금지(app.product_text_key 기준). T04 원문 UNIQUE를 같은 이름의 키 기반 고유 인덱스로 바꾼다
 alter table app.product_aliases drop constraint product_aliases_product_id_alias_key;
 create unique index product_aliases_product_id_alias_key
-  on app.product_aliases (product_id, app.store_name_key(alias));
+  on app.product_aliases (product_id, app.product_text_key(alias));
 alter table app.product_aliases
   add constraint product_aliases_alias_canonical check (app.is_canonical_text(alias, 200));
 

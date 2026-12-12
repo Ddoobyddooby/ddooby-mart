@@ -33,8 +33,17 @@ def check_digit_valid(gtin: str) -> bool:
 
 
 def is_restricted(gtin: str) -> bool:
-    if gtin.startswith("000000"):  # GTIN-8: RCN-8은 첫 자리 0·2
+    """GS1 General Specifications 26.0 §2.1.11(RCN)·GS1 Prefix 목록 기준.
+
+    범위 표는 docs/db/schema.md 5절.
+    """
+    if gtin.startswith("000000"):  # GTIN-8: RCN-8은 첫 자리 0·2(§2.1.11.1)
         return gtin[6] in "02"
+    # GTIN-12 부분의 U.P.C. Company Prefix 001000~007999 = 회사 내부용 RCN-12
+    # (LAC·RZSC, §2.1.11.3 Figure 2-1).
+    # 000000은 위 GTIN-8 규칙에서 함께 걸린다
+    if gtin[1] == "0" and "001000" <= gtin[2:8] <= "007999":
+        return True
     prefix = gtin[1:4]  # GTIN-13의 GS1 Prefix(지시 숫자 다음 세 자리)
     return prefix.startswith(("02", "04", "05", "2", "99")) or "980" <= prefix <= "984"
 

@@ -36,14 +36,15 @@ def list_admin(
     after: tuple[str, uuid.UUID] | None,
     limit: int,
 ) -> list[Row]:
-    # q: 이름·브랜드의 정규화 키(마트 이름과 같은 app.store_name_key) 부분 일치. 관리자 찾기용
+    # q: 이름·브랜드의 비교 키(app.product_text_key, 공백 유무·대소문자·전각 무시) 부분 일치.
+    # 관리자 찾기용
     query = sql.SQL(
         "{select} where (%(active)s::boolean is null or p.active = %(active)s)"
         " and (%(category_id)s::uuid is null or g.category_id = %(category_id)s)"
         " and (%(group_id)s::uuid is null or p.group_id = %(group_id)s)"
         " and (%(q)s::text is null"
-        "      or strpos(app.store_name_key(p.name), app.store_name_key(%(q)s)) > 0"
-        "      or strpos(app.store_name_key(p.brand), app.store_name_key(%(q)s)) > 0)"
+        "      or strpos(app.product_text_key(p.name), app.product_text_key(%(q)s)) > 0"
+        "      or strpos(app.product_text_key(p.brand), app.product_text_key(%(q)s)) > 0)"
         " and (%(after_name)s::text is null or (p.name, p.id) > (%(after_name)s, %(after_id)s))"
         " order by p.name, p.id limit %(limit)s"
     ).format(select=ADMIN_SELECT)
@@ -146,7 +147,7 @@ def update(conn: Conn, product_id: uuid.UUID, changes: dict[str, object]) -> boo
 def name_key_matches(conn: Conn, product_id: uuid.UUID, text: str) -> bool | None:
     """상품이 없으면 None. 있으면 이름 키가 text의 키와 같은지. 상품 행을 FOR SHARE로 잠근다."""
     row = conn.execute(
-        "select app.store_name_key(name) = app.store_name_key(%s) as same"
+        "select app.product_text_key(name) = app.product_text_key(%s) as same"
         " from app.products where id = %s for share",
         (text, product_id),
     ).fetchone()

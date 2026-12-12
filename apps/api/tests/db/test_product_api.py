@@ -1315,7 +1315,206 @@ def test_gtin8_first_digit_and_same_gtin_in_longer_forms(
 
 def test_gtin8_rule_does_not_hit_other_leading_zero_numbers(api: Api) -> None:
     # 앞자리 0이 6개 미만이면 GTIN-8 규칙이 아니라 GTIN-13 접두 규칙으로 본다(000 접두는 허용)
-    # 14자리로 채웠을 때 앞 0이 4개(13자리 원문)·5개(12자리 원문). 6개부터가 GTIN-8
-    for code in (with_check_digit("000123456789"), with_check_digit("00012345678")):
+    # 14자리로 채웠을 때 앞 0이 4개(13자리 원문)·5개(12자리 원문). 6개부터가 GTIN-8.
+    # 회사 내부용 RCN-12 띠(U.P.C. Company Prefix 001000~007999) 밖의 값을 쓴다
+    for code in (with_check_digit("000912345678"), with_check_digit("00012345678")):
         assert not is_restricted(code.zfill(14)), code
         assert api.barcode(api.ok_product()["id"], code).status_code == 201, code
+
+
+# ══ 리뷰 수정 1차: 공백 유무·개수 무시 ══
+# 사용자 결정 "띄어쓰기 차이는 같은 것"(codex S1-2·claude S1-1)
+
+SPACING_PAIRS = [
+    ({"name": "신라면 멀티팩"}, {"name": "신라면멀티팩"}),
+    ({"name": "QA 신라면"}, {"name": "QA 신 라면"}),
+    ({"brand": "농 심"}, {"brand": "농심"}),
+    ({"origin": "국내 산"}, {"origin": "국내산"}),
+    ({"attributes": {"grade": "1++"}}, {"attributes": {"grade": "1 + +"}}),
+    ({"attributes": {"variety": "부 사"}}, {"attributes": {"variety": "부사"}}),
+]
+
+
+@pytest.mark.parametrize(("first", "second"), SPACING_PAIRS)
+def test_spacing_difference_is_the_same_product_on_create(
+    api: Api, first: dict[str, object], second: dict[str, object]
+) -> None:
+    group = api.group()
+    base: dict[str, object] = {"product_type": "FRESH", "name": "상품"}
+    api.ok_product(group["id"], **{**base, **first})
+    r = api.product(group["id"], **{**base, **second})
+    assert error_of(r) == (409, "CONFLICT", [["body", "name"]]), r.text
+
+
+@pytest.mark.parametrize(
+    ("existing", "renamed"), [("신라면멀티팩", "신라면 멀티팩"), ("QA 신 라면", "QA신라면")]
+)
+def test_spacing_difference_conflicts_on_rename_and_move(
+    api: Api, existing: str, renamed: str
+) -> None:
+    category = api.category()
+    group_a, group_b = api.group(category["id"], "a"), api.group(category["id"], "b")
+    api.ok_product(group_a["id"], name=existing)
+    other = api.ok_product(group_a["id"], name="다른 이름")
+    assert error_of(api.patch("products", other["id"], {"name": renamed}))[0] == 409
+    in_b = api.ok_product(group_b["id"], name=renamed)
+    r = api.patch("products", in_b["id"], {"group_id": group_a["id"]})
+    assert error_of(r) == (409, "CONFLICT", [["body", "name"]])
+
+
+def test_spacing_difference_in_group_and_alias(api: Api) -> None:
+    category = api.category()
+    api.group(category["id"], name="돼지 고기")
+    r = api.client.post(
+        f"{ADMIN}/product-groups", json={"category_id": category["id"], "name": "돼지고기"}
+    )
+    assert error_of(r) == (409, "CONFLICT", [["body", "name"]])
+    product = api.ok_product(name="신라면 블랙")
+    url = f"{ADMIN}/products/{product['id']}/aliases"
+    assert api.client.post(url, json={"alias": "블랙 신라면"}).status_code == 201
+    assert error_of(api.client.post(url, json={"alias": "블랙신라면"}))[0] == 409
+    assert error_of(api.client.post(url, json={"alias": "신라면블랙"}))[:2] == (
+        422,
+        "VALIDATION_ERROR",
+    )
+
+
+def test_search_ignores_spacing(api: Api) -> None:
+    group = api.group()
+    spaced = api.ok_product(group["id"], name="신라면 멀티팩", brand="농 심")
+    joined = api.ok_product(group["id"], name="진라면멀티팩")
+    for q, expected in (
+        ("신라면멀티", [spaced["id"]]),
+        ("신 라 면", [spaced["id"]]),
+        ("라면 멀티", [spaced["id"], joined["id"]]),
+        ("농심", [spaced["id"]]),
+    ):
+        items = walk(api.client, f"{ADMIN}/products", {"group_id": group["id"], "q": q})
+        assert sorted(i["id"] for i in items) == sorted(expected), q
+
+
+def test_db_keys_ignore_spacing(mdb: Conn) -> None:
+    group = _group_row(mdb, "g")
+    _insert_product(mdb, group, name="신라면 멀티팩", brand="농 심")
+    with violates(mdb, "23505", "products_identity_key"):
+        _insert_product(mdb, group, name="신라면멀티팩", brand="농심")
+    row = mdb.execute(
+        "select category_id from app.product_groups where id = %s", (group,)
+    ).fetchone()
+    assert row
+    insert_group = "insert into app.product_groups (category_id, name) values (%s, %s)"
+    mdb.execute(insert_group, (row[0], "돼지 고기"))
+    with violates(mdb, "23505", "product_groups_category_id_name_key"):
+        mdb.execute(insert_group, (row[0], "돼지고기"))
+
+
+# ══ 리뷰 수정 1차: 회사 내부용 RCN-12 ══
+# LAC·RZSC, GS1 General Specifications 26.0 §2.1.11.3 Figure 2-1(codex S1-1)
+
+RCN12_REJECTED = [
+    "001000000052",  # Figure 2-1 LAC 첫 값
+    "007999000097",  # Figure 2-1 LAC 끝 값
+    "001000001004",  # Figure 2-1 RZSC 첫 값
+    "005000009992",  # Figure 2-1 RZSC 끝 값
+    with_check_digit("00100012345"),  # U.P.C. Company Prefix 001000(경계)
+    with_check_digit("00799912345"),  # 007999(경계)
+    with_check_digit("00450067890"),
+]
+RCN12_ALLOWED = [
+    "036000291452",  # 일반 회사 접두
+    with_check_digit("00099912345"),  # 000999(경계 아래)
+    with_check_digit("00800012345"),  # 008000(경계 위)
+    with_check_digit("01234567890"),
+]
+
+
+@pytest.mark.parametrize("code", RCN12_REJECTED)
+def test_company_internal_rcn12_rejected_in_every_length(api: Api, code: str) -> None:
+    assert with_check_digit(code[:11]) == code  # 체크 숫자가 맞는 값
+    product = api.ok_product()
+    for form in (code, code.zfill(13), code.zfill(14)):
+        r = api.barcode(product["id"], form)
+        assert error_of(r) == (422, "VALIDATION_ERROR", [["body", "code"]]), form
+        assert detail_types(r) == ["restricted_barcode"]
+        lookup = api.client.get(f"{PUBLIC}/products/barcode/{form}")
+        assert error_of(lookup) == (422, "VALIDATION_ERROR", [["path", "code"]]), form
+        assert detail_types(lookup) == ["restricted_barcode"]
+
+
+@pytest.mark.parametrize("code", RCN12_REJECTED[:2])
+def test_db_rejects_company_internal_rcn12(api: Api, mdb: Conn, code: str) -> None:
+    product = api.ok_product()
+    with violates(mdb, "23514", "product_barcodes_not_restricted"):
+        mdb.execute(
+            "insert into app.product_barcodes (product_id, raw_code) values (%s, %s)",
+            (product["id"], code),
+        )
+
+
+@pytest.mark.parametrize("code", RCN12_ALLOWED)
+def test_regular_upc_still_accepted(api: Api, code: str) -> None:
+    assert api.barcode(api.ok_product()["id"], code).status_code == 201, code
+
+
+def test_python_and_db_agree_on_rcn12_band(mdb: Conn) -> None:
+    samples = [with_check_digit(f"00{p:04d}" + "12345") for p in range(0, 10000, 7)]
+    samples += [with_check_digit(f"00{p}" + "12345") for p in ("0999", "1000", "7999", "8000")]
+    samples += [with_check_digit(f"10{p}" + "123456") for p in ("0999", "1000", "7999", "8000")]
+    samples += RCN12_REJECTED + RCN12_ALLOWED
+    rows = mdb.execute(
+        "select x, app.gtin_is_restricted(app.normalize_gtin(x)) from unnest(%s::text[]) x",
+        (samples,),
+    ).fetchall()
+    mismatched = [x for x, db_says in rows if is_restricted(str(x).zfill(14)) is not db_says]
+    assert mismatched == []
+    assert [is_restricted(c.zfill(14)) for c in RCN12_REJECTED] == [True] * len(RCN12_REJECTED)
+    assert [is_restricted(c.zfill(14)) for c in RCN12_ALLOWED] == [False] * len(RCN12_ALLOWED)
+
+
+# ══ 리뷰 수정 1차: 바코드 409 직후 충돌 행이 지워지는 경합(codex S2-2) ══
+
+
+def test_barcode_conflict_row_deleted_before_lookup_retries_and_succeeds(
+    api: Api, migration_connect: Connect, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.product import repository
+
+    first, second = api.ok_product(name="A 상품"), api.ok_product(name="B 상품")
+    barcode = api.barcode(first["id"], "8801043014809").json()
+    original = repository.barcode_owner
+    calls: list[str] = []
+
+    def delete_then_lookup(conn: Any, gtin: str) -> Any:
+        # UNIQUE 위반 직후 조회 지점에서 다른 요청의 DELETE가 커밋된 상황을 결정적으로 만든다
+        calls.append(gtin)
+        if len(calls) == 1:
+            with migration_connect() as other:
+                other.execute("delete from app.product_barcodes where id = %s", (barcode["id"],))
+        return original(conn, gtin)
+
+    monkeypatch.setattr(repository, "barcode_owner", delete_then_lookup)
+    r = api.barcode(second["id"], "8801043014809")
+    assert r.status_code == 201, r.text
+    assert calls == ["08801043014809"]
+    assert api.client.get(f"{PUBLIC}/products/barcode/8801043014809").json()["id"] == second["id"]
+
+
+def test_barcode_conflict_that_keeps_vanishing_is_409_without_product_id(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.product import repository
+    from app.modules.product.service import BARCODE_INSERT_ATTEMPTS
+
+    first, second = api.ok_product(name="A 상품"), api.ok_product(name="B 상품")
+    api.barcode(first["id"], "8801043014809")
+    calls: list[str] = []
+
+    def never_found(conn: Any, gtin: str) -> None:
+        calls.append(gtin)
+
+    monkeypatch.setattr(repository, "barcode_owner", never_found)
+    r = api.barcode(second["id"], "8801043014809")
+    assert error_of(r) == (409, "CONFLICT", [["body", "code"]])
+    detail = r.json()["error"]["details"][0]
+    assert detail["type"] == "conflict_retry" and "product_id" not in detail
+    assert len(calls) == BARCODE_INSERT_ATTEMPTS == 3

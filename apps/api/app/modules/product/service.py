@@ -24,6 +24,9 @@ from app.modules.product.schemas import (
 from app.modules.region.service import not_found
 
 ADMIN_CURSOR = "admin-products"
+# 바코드 INSERT 시도 횟수(처음 + 재시도 2회).
+# 충돌한 행이 조회 전에 지워지는 경합용(T07 리뷰 1차 codex S2-2)
+BARCODE_INSERT_ATTEMPTS = 3
 _VALIDATION_MESSAGE = "입력값이 올바르지 않습니다."
 
 # 환산 가능한 단위 → 요구되는 기준 단위. 단·망·팩은 환산할 수 없어 검사하지 않는다(T09)
@@ -153,20 +156,35 @@ def update(conn: Conn, product_id: uuid.UUID, body: ProductUpdate) -> dict[str, 
 def add_barcode(conn: Conn, product_id: uuid.UUID, body: BarcodeCreate) -> Row:
     if not repository.product_exists(conn, product_id):
         raise not_found()
+    gtin = to_gtin(body.code)
+    rule = RULES["product_barcodes_gtin_key"]
     with integrity_errors():
-        try:
-            # 세이브포인트: 중복이면 이 문장만 되돌리고 같은 트랜잭션에서 기존 연결을 찾는다
-            with conn.transaction():
-                return repository.insert_barcode(conn, product_id, body.code)
-        except psycopg.errors.UniqueViolation as exc:
-            if exc.diag.constraint_name != "product_barcodes_gtin_key":
-                raise
-            owner = repository.barcode_owner(conn, to_gtin(body.code))
-            rule = RULES["product_barcodes_gtin_key"]
-            detail = ErrorDetail(
-                loc=["body", rule.field], message=rule.message, type=rule.type, product_id=owner
-            )
-            raise AppError(409, rule.code, DEFAULT_MESSAGES[409], [detail]) from None
+        for _ in range(BARCODE_INSERT_ATTEMPTS):
+            try:
+                # 세이브포인트: 중복이면 이 문장만 되돌리고 같은 트랜잭션에서 기존 연결을 찾는다
+                with conn.transaction():
+                    return repository.insert_barcode(conn, product_id, body.code)
+            except psycopg.errors.UniqueViolation as exc:
+                if exc.diag.constraint_name != "product_barcodes_gtin_key":
+                    raise
+            owner = repository.barcode_owner(conn, gtin)
+            if owner is not None:
+                detail = ErrorDetail(
+                    loc=["body", rule.field],
+                    message=rule.message,
+                    type=rule.type,
+                    product_id=owner,
+                )
+                raise AppError(409, rule.code, DEFAULT_MESSAGES[409], [detail])
+            # 충돌한 연결이 조회 전에 지워졌다(다른 요청의 DELETE 커밋). 다시 시도한다
+    # 재시도 중에도 계속 붙었다 떨어지는 경우.
+    # 연결 상품을 확인하지 못했으므로 product_id는 넣지 않는다(계약)
+    detail = ErrorDetail(
+        loc=["body", rule.field],
+        message="바코드 연결이 동시에 바뀌고 있습니다. 잠시 후 다시 시도해 주세요.",
+        type="conflict_retry",
+    )
+    raise AppError(409, rule.code, DEFAULT_MESSAGES[409], [detail])
 
 
 def remove_barcode(conn: Conn, product_id: uuid.UUID, barcode_id: uuid.UUID) -> None:

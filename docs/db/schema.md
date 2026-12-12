@@ -53,10 +53,10 @@ erDiagram
 | `regions` | `code`, `name`, `active` | `code` UNIQUE, `^[a-z0-9][a-z0-9-]{0,63}$`. `code` 불변(`regions_immutable_columns`), 이름 정규형(`regions_name_canonical`) (T06) |
 | `stores` | `region_id`, `name`, `address`, `active` | FK regions. 같은 지역 안 이름 중복 금지(비활성 포함, `stores_region_name_key` = `(region_id, app.store_name_key(name))` 고유 인덱스). `region_id` 불변(`stores_immutable_columns`). 이름·주소 정규형(`stores_name_canonical`, `stores_address_canonical`) (T06) |
 | `categories` | `code`, `name`, `base_quantity`, `base_unit`, `sort_order`, `active` | 기준 단위 `g`·`mL`·`ea`, 기준량 > 0 (NaN 거부). `code`·`base_unit` 불변(`categories_immutable_columns`), `sort_order` 0~9999(`categories_sort_order_range`), 이름 정규형(`categories_name_canonical`) (T06) |
-| `product_groups` | `category_id`, `name`, `active` | 같은 카테고리 안 이름 중복 금지(비활성 포함, `product_groups_category_id_name_key` = `(category_id, app.store_name_key(name))` 고유 인덱스, T04 원문 UNIQUE를 같은 이름으로 교체). `category_id` 불변(`product_groups_immutable_columns`), 이름 정규형 1~100자(`product_groups_name_canonical`) (T07) |
+| `product_groups` | `category_id`, `name`, `active` | 같은 카테고리 안 이름 중복 금지(비활성 포함, `product_groups_category_id_name_key` = `(category_id, app.product_text_key(name))` 고유 인덱스, T04 원문 UNIQUE를 같은 이름으로 교체). `category_id` 불변(`product_groups_immutable_columns`), 이름 정규형 1~100자(`product_groups_name_canonical`) (T07) |
 | `products` | `group_id`, `product_type`, `name`, `brand`, `manufacturer`, `origin`, `quantity`, `quantity_unit`, `pack_count`, `base_quantity`, `base_unit`, `attributes`, `active` | `product_type` STANDARD·FRESH. STANDARD는 수량 필수, FRESH는 생략 가능. 수량·단위 짝, 기준 단위 재정의 짝, `attributes`는 JSON 객체. T07: 아래 "상품 규칙(T07)" |
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
-| `product_aliases` | `product_id`, `alias` | 같은 상품 안 키 중복 금지(`product_aliases_product_id_alias_key` = `(product_id, app.store_name_key(alias))` 고유 인덱스, T04 원문 UNIQUE 교체), 정규형 1~200자(`product_aliases_alias_canonical`) (T07). 검색 인덱스는 T22 |
+| `product_aliases` | `product_id`, `alias` | 같은 상품 안 키 중복 금지(`product_aliases_product_id_alias_key` = `(product_id, app.product_text_key(alias))` 고유 인덱스, T04 원문 UNIQUE 교체), 정규형 1~200자(`product_aliases_alias_canonical`) (T07). 검색 인덱스는 T22 |
 | `store_products` | `store_id`, `product_id`, `store_label`, `active` | `(store_id, product_id)` UNIQUE, `(id, store_id)` UNIQUE(복합 FK 대상). **`store_id`·`product_id` 불변**(트리거 `store_products_immutable_columns`, 실행 역할은 `store_label`·`active`만 UPDATE). 다른 상품이면 새 매핑을 만들고 기존 매핑을 비활성화한다. `store_label` 정규형 1~200자(`store_products_store_label_canonical`, T07) |
 | `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래 |
 | `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE. **`store_id`·`source_id`·`valid_from`·`valid_until` 항상 불변**(트리거 `promotions_immutable_columns`, 실행 역할은 `title`·`description`·`active`만 UPDATE). 기간·출처를 고치려면 새 행사를 만들고 기존 행사를 비활성화한다 |
@@ -79,8 +79,8 @@ migration `20261212090000_t07_product_rules.sql`. API(`app/modules/product`)가 
 | `products_ea_single_pack` | `ea`이면 입수 1(계란 30구 = 30 ea × 1) |
 | `products_fresh_only_units` | 단·망·팩은 FRESH만 |
 | `products_attributes_allowed` | 키는 `grade`·`variety`(정규형 1~50자 문자열)·`storage`(`REFRIGERATED`·`FROZEN`·`ROOM_TEMPERATURE`)만 |
-| `products_identity_key` | 바코드 없는 상품 중복 판정. 고유 인덱스 `(group_id, 이름 키, 브랜드 키, 환산 수량, 환산 단위, pack_count, 원산지 키, 등급 키, 품종 키, storage) NULLS NOT DISTINCT`. 키 = `app.store_name_key`(NFKC·공백·소문자, T06). 환산 = kg→g·L→mL ×1000(numeric 비교는 자릿수 무관). 비활성 포함. 제조사·기준 재정의는 넣지 않는다 |
-| 트리거 `products_unit_compatible` (BEFORE INSERT, 23000) | 실효 기준 단위(상품 `base_unit` 또는 카테고리)와 단위 호환: g·kg→g, mL·L→mL, ea→ea. 단·망·팩·수량 없음은 검사 제외 |
+| `products_identity_key` | 바코드 없는 상품 중복 판정. 고유 인덱스 `(group_id, 이름 키, 브랜드 키, 환산 수량, 환산 단위, pack_count, 원산지 키, 등급 키, 품종 키, storage) NULLS NOT DISTINCT`. 키 = `app.product_text_key`(NFKC → 공백 문자 모두 제거 → lower. 공백 유무·개수 무시, T07 리뷰 1차). 환산 = kg→g·L→mL ×1000(numeric 비교는 자릿수 무관). 비활성 포함. 제조사·기준 재정의는 넣지 않는다 |
+| 트리거 `products_unit_compatible` (BEFORE INSERT, 23000) | 실효 기준 단위(상품 `base_unit` 또는 카테고리)와 단위 호환: g·kg→g, mL·L→mL, ea→ea. 단·망·팩·수량 없음은 검사 제외. 기존 행은 migration이 같은 규칙으로 검사해 위반이 있으면 같은 이름(`products_unit_compatible`, 23514)으로 실패한다 |
 | 트리거 `products_group_same_category` (BEFORE UPDATE OF group_id, 23000) | 같은 카테고리의 상품군으로만 이동 |
 | 트리거 `products_immutable_columns` | `product_type`·`quantity`·`quantity_unit`·`pack_count`·`base_quantity`·`base_unit`·`origin`·`attributes` 불변(소유자 포함). 실행 역할은 `name`·`brand`·`manufacturer`·`group_id`·`active`만 UPDATE |
 
@@ -120,33 +120,35 @@ where pack_count not between 1 and 999
        or char_length(attributes ->> 'variety') not between 1 and 50))
    or (attributes ? 'storage' and attributes ->> 'storage' not in ('REFRIGERATED', 'FROZEN', 'ROOM_TEMPERATURE'));
 
--- 3) 단위 호환. 트리거는 INSERT만 보므로 기존 행은 migration이 막지 않는다. 결과가 있으면 이관 전에 새 상품으로 바꾼다
+-- 3) 단위 호환. 결과가 있으면 migration이 products_unit_compatible(23514)로 실패한다. 이관 전에 새 상품으로 바꾼다
 select p.id, p.quantity_unit, coalesce(p.base_unit, c.base_unit) as effective_base_unit
 from app.products p join app.product_groups g on g.id = p.group_id join app.categories c on c.id = g.category_id
 where case p.quantity_unit when 'g' then 'g' when 'kg' then 'g' when 'mL' then 'mL' when 'L' then 'mL' when 'ea' then 'ea' end
       <> coalesce(p.base_unit, c.base_unit);
 
--- 4) 키 중복(상품군·상품·별칭). 결과가 있으면 고유 인덱스 생성에서 실패한다. 공백 정리 뒤 키라 정규화 결과와 같다
-select 'product_groups' as tbl, category_id::text as scope, app.store_name_key(name) as k, count(*)
+-- 4) 키 중복(상품군·상품·별칭). 결과가 있으면 고유 인덱스 생성에서 실패한다. 키가 공백을 모두 지우므로 정규화와 무관하다.
+--    app.product_text_key는 이 migration이 만드므로, 적용 전 DB에서는 아래 식을 먼저 만들거나 lower(regexp_replace(normalize(x, nfkc), '\s', '', 'g'))로 바꿔 쓴다
+select 'product_groups' as tbl, category_id::text as scope, app.product_text_key(name) as k, count(*)
   from app.product_groups group by 1, 2, 3 having count(*) > 1
 union all
-select 'products', group_id::text, concat_ws('|', app.store_name_key(name), app.store_name_key(brand),
+select 'products', group_id::text, concat_ws('|', app.product_text_key(name), app.product_text_key(brand),
     case quantity_unit when 'kg' then quantity * 1000 when 'L' then quantity * 1000 else quantity end,
     case quantity_unit when 'kg' then 'g' when 'L' then 'mL' else quantity_unit end, pack_count,
-    app.store_name_key(origin), app.store_name_key(attributes ->> 'grade'),
-    app.store_name_key(attributes ->> 'variety'), attributes ->> 'storage'), count(*)
+    app.product_text_key(origin), app.product_text_key(attributes ->> 'grade'),
+    app.product_text_key(attributes ->> 'variety'), attributes ->> 'storage'), count(*)
   from app.products group by 1, 2, 3 having count(*) > 1
 union all
-select 'product_aliases', product_id::text, app.store_name_key(alias), count(*)
+select 'product_aliases', product_id::text, app.product_text_key(alias), count(*)
   from app.product_aliases group by 1, 2, 3 having count(*) > 1;
 
--- 5) 매장 내·쿠폰 바코드. 결과가 있으면 product_barcodes_not_restricted에서 실패한다
+-- 5) 매장 내·회사 내부용·쿠폰 바코드. 결과가 있으면 product_barcodes_not_restricted에서 실패한다(app.gtin_is_restricted와 같은 판정)
 select id, product_id, raw_code, gtin from app.product_barcodes
 where case when substr(gtin, 1, 6) = '000000' then substr(gtin, 7, 1) in ('0', '2')
+           when substr(gtin, 2, 1) = '0' and substr(gtin, 3, 6) between '001000' and '007999' then true
            else substr(gtin, 2, 3) ~ '^(02|04|05|2|99)' or substr(gtin, 2, 3) between '980' and '984' end;
 ```
 
-- 1)의 공백 집합은 API(Python `\s`)와 같다(T06 "이름·주소 정규형"). U+001C~001F는 정리로 1칸이 되지만 이름 키(PG 정규식 공백)는 접지 않으므로, 4)가 0행이어도 정규화 뒤 충돌하면 migration이 `products_identity_key` 등에서 실패한다(T06과 같은 예외)
+- 1)의 공백 집합은 API(Python `\s`)와 같다(T06 "이름·주소 정규형"). `app.product_text_key`도 같은 명시 목록을 지우므로(U+001C~001F 포함) 공백 정리로 키가 바뀌지 않는다. 4)의 대체 식(`\s`)은 U+001C~001F를 지우지 않아 그런 행이 있으면 0행이어도 migration이 실패할 수 있다
 
 단위 코드: `g`, `kg`, `mL`, `L`, `ea`(개·봉 등 낱개), `bunch`(단), `net`(망), `pack`(팩). kg→g, L→mL 환산, 단·망·팩은 실제 내용량을 확인했을 때만 환산한다(환산은 T09).
 
@@ -209,8 +211,19 @@ where case when substr(gtin, 1, 6) = '000000' then substr(gtin, 7, 1) in ('0', '
 - 입력 정리(T07 API): 앞뒤 공백 제거 → 안쪽 공백(U+0020)·하이픈 제거 → 8·12·13·14자리 ASCII 숫자. 전각 숫자·탭·밑줄은 422
 - **매장 내 유통·쿠폰 번호 거부**(2026-12-12 사용자 결정, `product_barcodes_not_restricted` = `not app.gtin_is_restricted(gtin)`, API type `restricted_barcode`). 저울 라벨처럼 마트마다 같은 번호가 다른 상품이라 전역 UNIQUE 바코드로 받으면 오매칭이 된다. 판정은 GTIN-14 정규화 값 기준이라 같은 GTIN은 원문 길이와 관계없이 같은 판정이다
   - GTIN-14의 앞 6자리가 0이면 GTIN-8이다(GTIN-8을 14자리로 채우면 `000000` + 8자리. GS1 Prefix 표에서 GTIN-13의 `00000`으로 시작하는 범위는 GTIN-8과 겹치지 않게 비워 두었다). 이때 GTIN-8 첫 자리(14자리 중 **7번째**)가 `0`·`2`이면 RCN-8(회사·지역 내 번호)이라 거부한다
+  - GTIN-12 부분(14자리 중 2번째가 `0`)의 **U.P.C. Company Prefix(3~8번째 자리)가 `001000`~`007999`**이면 회사 내부용 RCN-12(LAC·RZSC)라 거부한다. `000000`은 앞 6자리가 0이라 위 GTIN-8 규칙에서 함께 걸린다
   - 그 밖에는 2~4번째 자리(GTIN-13의 GS1 Prefix 세 자리. 지시 숫자 1~9인 묶음 코드도 같은 자리)로 판정한다: `020`~`029`(지역 내 RCN, 저울 라벨 등), `040`~`049`(회사 내 RCN), `050`~`059`(쿠폰), `200`~`299`(지역 내 RCN), `980`(환불 영수증), `981`~`984`(공통 통화 쿠폰), `99x`(쿠폰). UPC-A는 앞에 0이 붙어 number system 2·4·5가 `02x`·`04x`·`05x`로 걸린다. ISBN·ISSN(`977`~`979`)과 `985`~`989`는 허용한다
-  - 근거: GS1 General Specifications의 GS1 Prefix 목록과 Restricted Circulation Number(RCN) 절. 절 번호는 판마다 달라 여기 적지 않는다(확인 필요: 운영 전 최신판 표와 대조). 경계값·Python↔DB 판정 일치는 `tests/db/test_product_api.py`
+  - 근거: **GS1 General Specifications Release 26.0(2026-01 승인)** §2.1.11 "Fixed measure trade items – restricted distribution applications"(p.113~117)와 GS1 Prefix 목록. T07 리뷰 1차에서 원문을 직접 읽고 대조했다(codex S1-1)
+
+    | GTIN-14 판정 위치 | 거부 범위 | 원문 근거 | 용도 |
+    |---|---|---|---|
+    | 앞 6자리 `000000` + 7번째 | `0`·`2` (GTIN-8 `0xxxxxxx`·`2xxxxxxx`) | §2.1.11.1 "RCN-8 Prefix 0 or 2", Table 2-27 | 회사 내부용 |
+    | 2번째 `0` + 3~8번째 | `001000`~`007999` (RCN-12 `0 01000 …`~`0 07999 …`) | §2.1.11.3 "U.P.C. Company Prefixes 000000 and 001000 to 007999 are used in this feature", Figure 2-1(p.115) | 회사 내부용 LAC·RZSC(UPC-E로 표시) |
+    | 2~4번째 | `040`~`049` (RCN-13 `04`, RCN-12 U.P.C. Prefix 4) | §2.1.11.2, Table 2-28 | 회사 내부용 |
+    | 2~4번째 | `020`~`029`, `200`~`299` (RCN-13 `02`·`20`~`29`, RCN-12 Prefix 2) | §2.1.11.4 | 지역 내(저울 라벨 등) |
+    | 2~4번째 | `050`~`059`, `99x`, `981`~`984`, `980` | GS1 Prefix 목록 | 쿠폰·환불 영수증 |
+
+    Figure 2-1의 예시 값(LAC `001000000052`~`007999000097`, RZSC `001000001004`~`005000009992`, Velocity `000000000000`~`000000009997`)은 모두 거부된다. 경계값(`000999`·`001000`·`007999`·`008000`)·Python↔DB 판정 일치는 `tests/db/test_product_api.py`
 - 한 상품에 바코드 여러 개 허용
 
 ## 6. 역할과 권한
@@ -293,7 +306,9 @@ group by region_id, k having count(*) > 1;
 | 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08 |
 | 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07: **처리**(거부, 5절) |
 | 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07: **처리**(유형·규격·원산지·속성 불변, 상품군은 같은 카테고리 안에서만, 3절 "상품 규칙") |
-| 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07: **처리**(5절, `products_identity_key`, 별칭 키 고유 인덱스) |
+| 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07: **처리**(5절, `products_identity_key`, 별칭 키 고유 인덱스. 키는 공백 유무·개수 무시, 리뷰 1차) |
+| 상품 이름을 같은 상품의 기존 별칭과 같게 바꾸는 것은 허용한다(별칭 등록 때만 `same_as_name` 422). 검색 결과에 같은 상품이 이름·별칭으로 두 번 걸리면 상품 ID 단위로 합친다(T07 리뷰 1차 codex 관찰) | T22 |
+| UPC-E(0으로 시작하는 8자리)는 EAN-8과 구분할 수 없어 API는 8자리를 EAN-8로 판정한다(0·2로 시작하면 RCN-8 422). 스캐너는 UPC-E를 UPC-A 12자리로 펼쳐 보낸다(GS1 §2.1.11.3 Figure 2-1 아래 설명·§7.10의 확장 규칙) | T24 |
 | 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08 |
 | **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08·T09 |
 | 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T07·T09 |
@@ -310,4 +325,4 @@ group by region_id, k having count(*) > 1;
 - Supabase CLI 3.6.0이 migration 파일을 한 트랜잭션으로 실행하는지. 그래서 운영 인덱스 추가에 `CREATE INDEX CONCURRENTLY`를 쓸 수 있는지(현재 표는 비어 있어 해당 없음)
 - 연결 풀러(Supavisor) 사용 시 로그인 역할 이름 형식
 - ~~상품 중복 기준(정규화 키 열)은 두지 않았다~~ → T07이 식 고유 인덱스(`products_identity_key`)로 정했다. 열은 더하지 않았다
-- 매장 내 바코드 범위의 GS1 문서 절 번호(5절). 운영 전 최신판 GS1 General Specifications 표와 대조
+- ~~매장 내 바코드 범위의 GS1 문서 절 번호~~ → GS1 General Specifications 26.0 §2.1.11로 확인(5절, T07 리뷰 1차). GS1 Member Organisation(국가별)이 `02`·`20`~`29` 일부를 다르게 배정할 수 있으나 모두 거부 범위라 영향 없음
