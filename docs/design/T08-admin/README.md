@@ -95,3 +95,23 @@
 | `promotion-confirm-inactive-390` | 422 `inactive` 문제 가격 목록 |
 | `price-sources-*` | 출처 목록 |
 | `product-detail-price-links-390` | 상품 상세 '가격 입력·가격 보기' |
+
+## 통합 확인 (2026-12-13, 실제 API)
+
+API는 claude-2 `ad7a12e`(PR #19), 웹은 `268b7d6`, 공유 로컬 DB(T08 migration, seed만)로 확인했다. 마트 2개·상품군 2개(흰우유·돼지고기)·상품 2개(규격 상품 `T08 흰우유` 900mL, 규격 없는 신선 상품 `T08 국산 삼겹살`)·마트별 상품 4개는 T06·T07 화면으로 만들었다. 끝난 뒤 만든 행을 모두 지웠다(가격 → 행사 → 출처 → 마트별 상품 → 상품 → 상품군 → 마트, 정정·대체 체인은 끝부터). 테스트 관리자, `ddooby_api` 역할, `apps/api/.env`도 지웠고 DB는 seed 상태(지역 1·카테고리 8, 나머지 0, `ddooby_api_me` 유지)로 돌아왔다.
+
+| # | 확인 | 결과 |
+|---|---|---|
+| 1 | 출처 | 가격 폼에서 마트 출처(가격표)·공유 출처(직접 확인)를 그 자리에서 만들었다. 선택지에는 그 마트와 공유 출처만 나오고 다른 마트 전단지는 빠진다. 다른 마트 출처를 옵션 주입으로 보내면 422 `source_store_mismatch`가 출처 옆에 나온다 |
+| 2 | 유형별 입력 | 일반가(정상가 포함) 저장 뒤 상세. 같은 날 같은 내용(출처만 다름)은 409 `duplicate_price`와 기존 기록 링크. 관측일만 다르면 201. N+M 1+1, 묶음 3개, 회원가(설명 없으면 웹이 거부, 넣으면 저장), 카드, 마감 할인(무규격 신선 600g) 저장. 신선 상품에 mL를 넣으면 422 `incompatible_unit` |
+| 3 | 금액 경계 | 99,999,999 저장, 100,000,000은 웹이 거부, 정상가 < 판매가는 422 `below_sale`(정상가 옆) |
+| 4 | 기간 | 12/14~12/20(마지막 날 포함) 입력이 DB에 `2026-12-14 00:00+09`~`2026-12-21 00:00+09`로 저장. 미래 관측은 422 `future` |
+| 5 | 행사 | 기간 있는 행사(12/13~12/19)의 행사가는 기간 칸이 숨고 DB에 행사 기간이 복사된다. 기간 모름 행사 + 행사가 2개 → 기간 확정 시 "연결된 현재 가격 2개" 확인, 새 행사·정정 2건(12/13~12/16 00:00 KST)·기존 비활성, 대체 링크 양방향. 다른 탭(다른 키)에서 다시 확정하면 409 `already_confirmed` + 새 행사 링크. 대체된 행사 다시 활성화는 422 `replaced` 문구 |
+| 6 | 정정·철회 | 출처만 바꾼 정정 성공(이력 2건). 그대로 제출은 409 `no_change`. 원본 정정은 409 `superseded` + 최신 정정본 링크. 최신 철회 후 상세에 사유·철회됨. 다시 철회는 409 `already_revoked`, 철회된 기록 정정은 409 `revoked` |
+| 7 | 입력 차단 | 마트 비활성화 뒤 가격 폼 마트 선택지에서 빠지고, 미리 열어 둔 폼으로 저장하면 422 `inactive`(상품 옆). 비활성 마트 가격 철회는 성공 |
+| 8 | 목록 | 마트 필터 20건 → 더 보기 21건, 전체(현재·정정됨·철회됨), 유형 필터(N+M만), 상품 상세 '가격 입력'(활성 마트만)·'가격 보기', 링크로 마트·상품이 미리 선택된다 |
+| 9 | 멱등·세션 | 저장한 서버 액션 요청을 같은 키로 다시 보내면 API 200, 같은 id, DB 1행. 로그아웃 후 저장은 로그인 화면으로(저장 안 됨) |
+
+API·웹·관리자 생성 로그에 토큰·비밀번호·secret key가 없다. API 5xx는 없다(200·201·409·422만). 웹 로그의 `AuthApiError: Refresh token is not valid`(400) 2건은 로그아웃 뒤 남은 세션 쿠키로 다시 불렀을 때 Supabase 클라이언트가 남긴 것이고 토큰 값은 없다. 390·1280에서 가로 넘침이 없다.
+
+캡처(`impl/integration-*`): `sources-options`, `source-mismatch`, `regular-created`, `duplicate`, `clearance-fresh-created`, `incompatible-unit`, `below-sale`, `future`, `promotion-price`, `confirm-period`, `confirmed`, `already-confirmed`, `replaced`, `corrected-chain`, `superseded`, `no-change`, `revoked`, `already-revoked`, `revoked-correct`, `inactive-store`, `prices-390/1280`, `prices-all`, `product-links`, `logout-login`
