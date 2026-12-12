@@ -493,7 +493,7 @@ group by region_id, k having count(*) > 1;
 | 금액 상한 `MAX_PRICE_WON`(`app/db/schema.py`)을 가격 입력 검증에 적용. API `Won`은 40자리까지 받으므로 상한을 넘는 값은 DB가 아니라 API에서 422로 막는다 | T08: **처리**(`PriceWon`, 1~99,999,999) |
 | 소수 금액: `integer` 열은 `1290.5`를 **오류 없이 1291로 반올림**한다(테스트로 기록). 소수 거부는 `Won` 타입이 한다 | T08: **처리**(소수·JSON 숫자 422, 테스트 `test_sale_price_rejected`) |
 | "13일까지" → `14일 00:00+09:00` 변환 | T08: **처리**(API는 오프셋 있는 종료 제외 시각만 받는다. 계약 5.3절 예시. 날짜 입력을 시각으로 바꾸는 것은 관리자 웹) |
-| 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08: **처리**(`POST /admin/promotions/{id}/confirm-period`, 기간 불명 행사만, 비활성 매핑 가격이 있으면 전체 422). 비활성 행사 가격의 해석 → T09 |
+| 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08: **처리**(`POST /admin/promotions/{id}/confirm-period`, 기간 불명 행사만, 비활성 매핑 가격이 있으면 전체 422). 비활성 행사 가격의 해석 → T09: **처리**(비활성·대체 행사에 붙은 가격은 통계 제외 `inactive_promotion`, contract 5.4절) |
 | 출처를 찾지 못한 23503(`*_source_id_fkey`)은 "출처 없음 또는 아직 커밋 안 됨"이다. 출처 등록과 가격 등록을 같은 트랜잭션에서 하면 생기지 않는다 | T08: **처리**(API가 출처를 먼저 조회해 422 `missing`. 출처는 별도 요청으로 먼저 만든다) |
 | 전역 함수 기본 권한 때문에 `postgres`가 만드는 함수(`public` 포함)에 PUBLIC EXECUTE가 없다. Supabase 내부 역할(`supabase_auth_admin`·`authenticator`·`supabase_storage_admin`)이 함수를 부르게 하려면(예: Auth hook) EXECUTE를 명시한다. anon·authenticated·service_role은 `public` 스키마 단위 기본 권한으로 영향 없음(재리뷰 1 R1) | T05: **해당 없음**(2026-12-11). T05는 Auth hook·DB 함수를 만들지 않는다. 관리자 판정은 API가 `admin_users`를 조회한다. 이후 hook을 쓰면 그 태스크에서 EXECUTE를 명시한다 |
 | 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08: **처리**(40001·40P01 → 409 `retry`, 자동 재시도 없음) |
@@ -504,14 +504,14 @@ group by region_id, k having count(*) > 1;
 | 상품 이름을 같은 상품의 기존 별칭과 같게 바꾸는 것은 허용한다(별칭 등록 때만 `same_as_name` 422). 검색 결과에 같은 상품이 이름·별칭으로 두 번 걸리면 상품 ID 단위로 합친다(T07 리뷰 1차 codex 관찰) | T22 |
 | UPC-E(0으로 시작하는 8자리)는 EAN-8과 구분할 수 없어 API는 8자리를 EAN-8로 판정한다(0·2로 시작하면 RCN-8 422). 스캐너는 UPC-E를 UPC-A 12자리로 펼쳐 보낸다(GS1 §2.1.11.3 Figure 2-1 아래 설명·§7.10의 확장 규칙) | T24 |
 | 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08: **처리**(실효 활성 전부를 잠금 뒤 판정, 422 `inactive`) |
-| **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08: **처리**(입력 차단). 비교 대상 → T09 |
-| 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T07·T09 |
+| **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08: **처리**(입력 차단). T09: **처리**(비교 로더가 매핑·마트·지역·상품·상품군·카테고리 모두로 판정, 아니면 `inactive_mapping`) |
+| 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T09: **처리**(단위가격을 저장하지 않고 매번 실효 기준량으로 계산. 캐시를 두는 태스크는 함께 무효화) |
 | 비활성 카테고리는 공개 목록에서 빠진다. 그 카테고리 상품을 어떻게 보일지 | T07: **처리**(상품 실효 활성 = 상품·상품군·카테고리 모두 활성. 아니면 공개 상세·바코드 404) |
 | **마트별 상품의 실효 활성 = `store_products.active AND stores.active AND regions.active AND products.active AND product_groups.active AND categories.active`**. 관리자 API는 `effective_active`로 준다. 비활성 부모 아래에서도 각 행은 `active=true`로 되돌릴 수 있으므로, 가격 입력 차단은 반드시 전부를 본다(마트별 상품 행을 `FOR SHARE`로 잠근 뒤 판정, T07 생성 경로와 같은 방식) | T08: **처리**(잠금 순서 지역 → 마트 → 카테고리 → 상품군 → 상품 → 마트별 상품 → 행사, 경합 테스트 `test_deactivation_racing_price_insert`) |
-| 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
-| `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09·F-11(T21~) |
-| 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |
-| T08 → T09 넘김: 기간 상태(UPCOMING/ACTIVE/EXPIRED/STALE) 파생, 대표가 선정(같은 날 다른 출처·다른 금액의 현재 기록은 T08이 모두 받는다), 정정 체인 최신 판정(관리자 상세 `chain`의 마지막), 철회·정정·비활성 행사 가격의 통계 제외, BULK·MULTIBUY 받는 양으로 단위가격 계산("가격 규칙 (T08)") | T09 |
+| 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09: **처리**(contract 5.4절, `app/modules/comparison`) |
+| `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09: **해당 없음**(대표가 정렬에도 쓰지 않는다, KST 관측일 기준). F-11(T21~) |
+| 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09: **처리**(로더가 최신본만 읽고 철회 최신본은 `revoked`로 제외) |
+| T08 → T09 넘김: 기간 상태(UPCOMING/ACTIVE/EXPIRED/STALE) 파생, 대표가 선정(같은 날 다른 출처·다른 금액의 현재 기록은 T08이 모두 받는다), 정정 체인 최신 판정(관리자 상세 `chain`의 마지막), 철회·정정·비활성 행사 가격의 통계 제외, BULK·MULTIBUY 받는 양으로 단위가격 계산("가격 규칙 (T08)") | T09: **처리**(contract 5.4절. 비활성·대체 행사에 붙은 가격은 `inactive_promotion`으로 제외) |
 
 ## 8. 미확인
 

@@ -1,0 +1,345 @@
+"""T09 비교 입력 로더(읽기 전용) — 실제 DB, API 실행 역할(app_api) 로그인.
+
+codex 사전 전략 4절 L01~L06. 기대값은 손계산(기준 100g, 120g 1팩).
+"""
+
+import uuid
+from collections.abc import Callable
+from datetime import timedelta
+from decimal import Decimal
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from app.modules.comparison.engine import compare
+from app.modules.comparison.loader import load_comparison_input
+from app.modules.comparison.model import (
+    Bucket,
+    ComparisonResult,
+    ComparisonType,
+    Exclusion,
+)
+from app.modules.comparison.output import decimal2
+from tests.comparison.factories import N
+from tests.db.conftest import Connect
+from tests.db.helpers import (
+    Conn,
+    World,
+    build_world,
+    cleanup,
+    insert,
+    insert_price,
+    new_key,
+    product_values,
+    revoke,
+)
+
+EXACT, UNIT, SIMILAR = ComparisonType.EXACT, ComparisonType.UNIT, ComparisonType.SIMILAR
+OBSERVED = N - timedelta(hours=1)
+
+
+def price(conn: Conn, w: World, sale: int, *, store: str = "a", **kw: object) -> uuid.UUID:
+    sp, store_id = (w.sp_a, w.store_a) if store == "a" else (w.sp_b, w.store_b)
+    values: dict[str, object] = {
+        "store_id": store_id,
+        "store_product_id": sp,
+        "sale_price": sale,
+        "quantity": Decimal(120),
+        "quantity_unit": "g",
+        "observed_at": OBSERVED,
+    }
+    values.update(kw)
+    return insert_price(conn, w, **values)
+
+
+def result_of(conn: Conn, w: World, product: uuid.UUID | None = None) -> ComparisonResult:
+    data = load_comparison_input(conn, product or w.product, w.region)
+    assert data is not None
+    return compare(data, N)
+
+
+def s2(value: Any) -> str:
+    return format(decimal2(value), "f")
+
+
+def test_loads_and_computes(adb: Conn, aworld: World) -> None:
+    w = aworld
+    price(adb, w, 1200)  # 100g당 1000
+    price(adb, w, 1800, store="b")  # 1500
+    result = result_of(adb, w)
+    g = result.group(EXACT, Bucket.REGULAR)
+    assert (s2(g.lowest), s2(g.highest), s2(g.average)) == ("1000.00", "1500.00", "1250.00")
+    assert result.base_unit == "g" and result.base_quantity == Decimal(100)
+
+
+def test_missing_product_or_region(adb: Conn, aworld: World) -> None:
+    assert load_comparison_input(adb, uuid.uuid4(), aworld.region) is None
+    data = load_comparison_input(adb, aworld.product, uuid.uuid4())
+    assert data is not None and data.records == ()
+
+
+# ── L01 실효 활성·지역·상품군 ──
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["regions", "stores", "categories", "product_groups", "products", "store_products"],
+)
+def test_l01_effective_active(adb: Conn, aworld: World, target: str) -> None:
+    w = aworld
+    cheap = price(adb, w, 100)  # 오염된 싼 가격(마트 A)
+    price(adb, w, 1800, store="b")
+    row_id = {
+        "regions": w.region,
+        "stores": w.store_a,
+        "categories": w.category,
+        "product_groups": w.group,
+        "products": w.product,
+        "store_products": w.sp_a,
+    }[target]
+    adb.execute(
+        sql.SQL("update app.{} set active = false where id = %s").format(sql.Identifier(target)),
+        (row_id,),
+    )
+    result = result_of(adb, w)
+    assert result.record(cheap).excluded == Exclusion.INACTIVE_MAPPING
+    exact = result.group(EXACT, Bucket.REGULAR)
+    if target in ("stores", "store_products"):
+        assert exact.store_count == 1 and exact.single is not None and s2(exact.single) == "1500.00"
+    else:  # 지역·카테고리·상품군·상품 비활성은 두 마트 모두에 걸린다
+        assert exact.store_count == 0
+
+
+def test_l01_other_region_and_group_not_loaded(adb: Conn, aworld: World) -> None:
+    w = aworld
+    region2 = insert(adb, "regions", {"code": f"t09-{uuid.uuid4().hex[:10]}", "name": "다른 지역"})
+    store2 = insert(adb, "stores", {"region_id": region2, "name": "다른 지역 마트"})
+    sp2 = insert(adb, "store_products", {"store_id": store2, "product_id": w.product})
+    other_region = price(adb, w, 100, store_id=store2, store_product_id=sp2)
+    group2 = insert(adb, "product_groups", {"category_id": w.category, "name": "진라면"})
+    p2 = insert(adb, "products", product_values(group2))
+    sp3 = insert(adb, "store_products", {"store_id": w.store_a, "product_id": p2})
+    other_group = price(adb, w, 100, store_product_id=sp3)
+    data = load_comparison_input(adb, w.product, w.region)
+    assert data is not None
+    ids = {r.id for r in data.records}
+    assert other_region not in ids and other_group not in ids
+    assert {p.id for p in data.products} == {w.product, w.product2}
+
+
+# ── L02 정정 체인 ──
+
+
+def test_l02_chain_latest_only_and_revoked_latest(adb: Conn, aworld: World) -> None:
+    w = aworld
+    a0 = price(adb, w, 120, observed_at=OBSERVED)
+    a1 = price(adb, w, 960, supersedes_id=a0, observed_at=OBSERVED - timedelta(hours=2))
+    a2 = price(adb, w, 1440, supersedes_id=a1, observed_at=OBSERVED - timedelta(hours=4))
+    price(adb, w, 1560, store="b")
+    data = load_comparison_input(adb, w.product, w.region)
+    assert data is not None
+    assert {r.id for r in data.records if r.store_id == w.store_a} == {
+        a2
+    }  # 정정된 원본은 읽지 않는다
+    assert s2(compare(data, N).group(EXACT, Bucket.REGULAR).average) == "1250.00"
+    revoke(adb, w, a2)
+    result = result_of(adb, w)
+    assert result.record(a2).excluded == Exclusion.REVOKED  # 철회된 최신본은 사유와 함께
+    g = result.group(EXACT, Bucket.REGULAR)
+    assert g.store_count == 1  # 과거 정정본은 되살아나지 않는다
+    a3 = price(adb, w, 1500)
+    g = result_of(adb, w).group(EXACT, Bucket.REGULAR)
+    assert a3 in g.representatives and s2(g.average) == "1275.00"
+
+
+def test_l02_unit_variant_same_store_counts_once(adb: Conn, aworld: World) -> None:
+    w = aworld
+    big = insert(
+        adb,
+        "products",
+        product_values(w.group, quantity=Decimal(1), quantity_unit="kg", name="신라면 대용량"),
+    )
+    sp_big = insert(adb, "store_products", {"store_id": w.store_a, "product_id": big})
+    price(adb, w, 1200)  # P: 1000
+    small = price(adb, w, 9000, store_product_id=sp_big, quantity=Decimal(1), quantity_unit="kg")
+    result = result_of(adb, w)
+    assert result.record(small).comparison_type == UNIT
+    unit = result.group(UNIT, Bucket.REGULAR)
+    assert unit.store_count == 1 and s2(unit.single) == "900.00"
+
+
+# ── L03 행사 ──
+
+
+def test_l03_promotions(adb: Conn, aworld: World) -> None:
+    w = aworld
+    start, end = N - timedelta(days=1), N + timedelta(days=1)
+    confirmed = insert(
+        adb,
+        "promotions",
+        {
+            "store_id": w.store_a,
+            "source_id": w.source,
+            "title": "확정 행사",
+            "valid_from": start,
+            "valid_until": end,
+        },
+    )
+    old_obs = N - timedelta(days=10)
+    ok = price(
+        adb,
+        w,
+        960,
+        price_type="PROMOTION",
+        promotion_id=confirmed,
+        valid_from=start,
+        valid_until=end,
+        observed_at=old_obs,
+    )
+    unknown = price(adb, w, 840, price_type="PROMOTION", promotion_id=w.promo_a)
+    result = result_of(adb, w)
+    assert result.record(ok).excluded is None  # 관측 10일 전이어도 행사 기간 안
+    assert result.record(unknown).excluded == Exclusion.PERIOD_UNKNOWN
+    assert s2(result.group(EXACT, Bucket.PROMOTION).single) == "800.00"
+    adb.execute("update app.promotions set active = false where id = %s", (confirmed,))
+    result = result_of(adb, w)
+    assert result.record(ok).excluded == Exclusion.INACTIVE_PROMOTION
+    assert result.group(EXACT, Bucket.PROMOTION).store_count == 0
+
+
+# ── L04 기준량·정규화 키 ──
+
+
+def test_l04_base_quantity_and_override(adb: Conn, aworld: World) -> None:
+    w = aworld
+    p500 = insert(
+        adb, "products", product_values(w.group, quantity=Decimal(500), name="신라면 500")
+    )
+    p_kg = insert(
+        adb,
+        "products",
+        product_values(
+            w.group,
+            quantity=Decimal(500),
+            name="신라면 500 kg기준",
+            base_quantity=Decimal(1000),
+            base_unit="g",
+        ),
+    )
+    sp1 = insert(adb, "store_products", {"store_id": w.store_a, "product_id": p500})
+    sp2 = insert(adb, "store_products", {"store_id": w.store_b, "product_id": p_kg})
+    r1 = price(adb, w, 1000, store_product_id=sp1, quantity=Decimal(500))
+    r2 = price(adb, w, 1000, store="b", store_product_id=sp2, quantity=Decimal(500))
+    assert s2(result_of(adb, w, p500).record(r1).value) == "200.00"
+    assert s2(result_of(adb, w, p_kg).record(r2).value) == "2000.00"
+    adb.execute("update app.categories set base_quantity = 200 where id = %s", (w.category,))
+    assert s2(result_of(adb, w, p500).record(r1).value) == "400.00"
+    assert s2(result_of(adb, w, p_kg).record(r2).value) == "2000.00"  # 상품 재정의는 그대로
+
+
+def test_l04_text_key_normalization(adb: Conn, aworld: World) -> None:
+    """T07 키: 공백·전각·분해형 한글 무시. 키가 같으면 UNIT, 다르면 SIMILAR."""
+    w = aworld
+    base = insert(
+        adb, "products", product_values(w.group, brand="신라면", origin="국내", name="기준")
+    )
+    same = insert(
+        adb,
+        "products",
+        product_values(
+            w.group,
+            brand="ᄉ ᅵᆫ라면",
+            origin="국 내",
+            quantity=Decimal(1),
+            quantity_unit="kg",
+            name="같은 키",
+        ),
+    )
+    other = insert(
+        adb,
+        "products",
+        product_values(w.group, brand="신라면", origin="호주", quantity=Decimal(500), name="다른"),
+    )
+    data = load_comparison_input(adb, base, w.region)
+    assert data is not None
+    kinds = {p.id: p for p in data.products}
+    assert kinds[same].brand_key == kinds[base].brand_key
+    result = compare(data, N)
+    differs = {d.product_id: d.differs for d in result.similar}
+    assert same not in differs and differs[other] == ("origin",)
+
+
+# ── L05·L06 한 문장 스냅숏, 읽기 전용 ──
+
+
+def test_l06_single_statement_read_only(
+    adb: Conn, aworld: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    price(adb, aworld, 1200)
+    statements: list[object] = []
+    original: Callable[..., Any] = psycopg.Cursor.execute
+
+    def counting(self: Any, query: Any, *args: Any, **kwargs: Any) -> Any:
+        statements.append(query)
+        return original(self, query, *args, **kwargs)
+
+    adb.execute("set transaction read only")  # 쓰기·잠금(FOR SHARE 등)이면 실패한다
+    monkeypatch.setattr(psycopg.Cursor, "execute", counting)
+    data = load_comparison_input(adb, aworld.product, aworld.region)
+    monkeypatch.undo()
+    assert data is not None and len(data.records) == 1
+    assert len(statements) == 1
+
+
+def test_l05_one_generation_per_call(
+    migration_connect: Connect, committed_admin: uuid.UUID, api_connect: Connect
+) -> None:
+    """R(app_api, READ COMMITTED 한 트랜잭션)의 첫 호출 뒤 W가 한 트랜잭션에서 기준량 100→200g과
+    가격 정정(600→720원, 500g)을 커밋한다. 각 호출은 한 세대만 본다: 120.00(구: 600/500x100) 또는
+    288.00(신: 720/500x200). 섞이면 144.00·240.00이 나온다."""
+    with migration_connect() as setup:
+        w = build_world(setup, committed_admin)
+        p500 = insert(
+            setup, "products", product_values(w.group, quantity=Decimal(500), name="스냅숏 500")
+        )
+        sp = insert(setup, "store_products", {"store_id": w.store_a, "product_id": p500})
+        original = insert_price(
+            setup,
+            w,
+            store_product_id=sp,
+            sale_price=600,
+            quantity=Decimal(500),
+            quantity_unit="g",
+            observed_at=OBSERVED,
+        )
+        setup.commit()
+    try:
+        with api_connect() as reader:
+            first = load_comparison_input(reader, p500, w.region)
+            with migration_connect() as writer, writer.transaction():
+                writer.execute(
+                    "update app.categories set base_quantity = 200 where id = %s", (w.category,)
+                )
+                fixed = insert_price(
+                    writer,
+                    w,
+                    store_product_id=sp,
+                    sale_price=720,
+                    quantity=Decimal(500),
+                    quantity_unit="g",
+                    observed_at=OBSERVED,
+                    supersedes_id=original,
+                    idempotency_key=new_key(),
+                )
+            second = load_comparison_input(reader, p500, w.region)
+            reader.rollback()
+        assert first is not None and second is not None
+        old = compare(first, N).group(EXACT, Bucket.REGULAR)
+        new = compare(second, N).group(EXACT, Bucket.REGULAR)
+        assert (old.representatives, s2(old.single)) == ((original,), "120.00")
+        assert (new.representatives, s2(new.single)) == ((fixed,), "288.00")
+    finally:
+        with migration_connect() as conn:
+            cleanup(conn, w)
