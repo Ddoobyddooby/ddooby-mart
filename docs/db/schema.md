@@ -244,6 +244,8 @@ migration `20261213090000_t08_price_rules.sql`. T04 이력 트리거(불변·정
 | `price_records_pack_count_range`, `price_records_quantity_range` | 입수 1~999, 내용량 < 10^9(상품과 같은 형식) |
 | `price_records_conditions_allowed` | 키는 `description`(정규형 문자열 ≤200)·`card_issuer`(≤50)·`bundle_quantity`(정수 2~99)·`purchase_limit`(정수 1~99)만 |
 | `price_records_conditions_by_type` | `MEMBER`·`CARD`는 `description` 필수, `REGULAR`는 `description` 금지, `card_issuer`는 `CARD`만, `bundle_quantity`는 `BULK`와 필요충분 |
+| `price_records_promotion_iff_type` | `(price_type = 'PROMOTION') = (promotion_id IS NOT NULL)`(리뷰 1차 codex S2-2). T04는 행사가 → 행사 필수만 막아 비행사가에 행사가 붙을 수 있었고, 기간 확정이 그런 행을 행사 가격처럼 정정했다. 이제 행사에 연결된 현재 가격은 모두 행사가다. CHECK는 이름순으로 평가되어 행사 없는 행사가도 T04 `price_records_promotion_type_requires_promotion`보다 이 이름으로 먼저 잡힌다 |
+| 트리거 `promotions_replaced_stays_inactive` (BEFORE UPDATE, `new.active`일 때) | 기간 확정으로 대체된 행사(다른 행사의 `replaces_id`가 가리킴)는 활성화할 수 없다. 23000, DETAIL `new_promotion_id`(리뷰 1차 codex S1-1). 재활성화가 기간 확정의 행 잠금을 기다린 뒤 실행되면 트리거의 조회는 READ COMMITTED 문장 단위 새 스냅숏이라 막 커밋된 새 행사를 본다(테스트 `test_reactivation_waiting_on_confirm_sees_replacement`). API PATCH도 행사 행을 `FOR UPDATE`로 잠근 뒤 대체 관계를 본다 |
 | 트리거 `price_records_duplicate_current` (AFTER INSERT) | 같은 관측일·같은 내용의 현재 가격 거부. 23505, 제약 이름 `price_records_duplicate_current`, DETAIL `existing_price_id=<uuid>` |
 | 인덱스 `price_records_current_observed_day_idx` | `(store_product_id, KST 관측일)`, 현재 기록만. 위 트리거 조회용(고유 아님) |
 
@@ -271,9 +273,10 @@ union all select 'promotions.title', id from app.promotions
 union all select 'promotions.description', id from app.promotions
   where app.clean_text(description) is not null
     and not app.is_canonical_text(app.clean_text(description), 1000);
--- 2) 정규형이 아닌 철회 사유, 범위 밖 값
+-- 2) 정규형이 아닌 철회 사유, 범위 밖 값, 행사가가 아닌데 행사에 연결된 가격
 select id from app.price_records
   where (revoke_reason is not null and not app.is_canonical_text(revoke_reason, 500))
+     or (price_type = 'PROMOTION') <> (promotion_id is not null)
      or observed_at < timestamptz '2020-01-01 00:00:00+09'
      or buy_count > 99 or free_count > 99
      or pack_count not between 1 and 999
@@ -306,7 +309,7 @@ select store_product_id, (observed_at at time zone interval '+09:00')::date d, c
   having count(*) > 1;
 ```
 
-4)가 행을 내면 관리자가 같은 묶음에서 하나만 남기고 나머지를 철회한 뒤 적용한다(T04 철회는 migration 전에도 가능). 1)~3)은 값을 직접 고쳐야 하며 철회된 행의 사유처럼 고칠 수 없는 값이면 claude-main과 상의한다.
+4)가 행을 내면 관리자가 같은 묶음에서 하나만 남기고 나머지를 철회한 뒤 적용한다(T04 철회는 migration 전에도 가능). 1)~3)은 값을 직접 고쳐야 하며 철회된 행의 사유처럼 고칠 수 없는 값이면 claude-main과 상의한다. 2)의 행사 연결 위반(비행사가에 붙은 행사)은 가격 행이 불변이라 고칠 수 없으므로, 올바른 유형·연결로 정정 기록을 만드는 방법을 claude-main과 정한다.
 
 ## 5. 바코드
 
@@ -348,7 +351,7 @@ select store_product_id, (observed_at at time zone interval '+09:00')::date d, c
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
-| 함수 `price_records_reject_duplicate_current()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |
+| 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |
 | TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
 | `auth`·`storage` 스키마 | (Supabase 기본) | 없음 |
 

@@ -435,6 +435,52 @@ def test_offset_is_required(api: Api) -> None:
         assert error_of(r)[2] == [["body", name]], name
 
 
+BAD_TIMESTAMPS = [
+    1767193200,
+    "1767193200",
+    "2026-12-13T00:00:00",
+    "2026-12-13 00:00:00+09:00",
+    "0001-01-01T00:00:00+14:00",
+    "9999-12-31T23:59:59-12:00",
+    "1999-12-31T23:59:59Z",
+    "2100-01-01T00:00:00Z",
+]
+
+
+@pytest.mark.parametrize("value", BAD_TIMESTAMPS)
+def test_timestamps_must_be_rfc3339_in_range(api: Api, value: object) -> None:
+    """가격·행사·기간 확정의 모든 시각: 문자열 RFC 3339 + 오프셋, UTC 2000~2100(리뷰 1차 S2-1)."""
+    w = api.world()
+    for name in ("observed_at", "valid_from", "valid_until"):
+        r = api.price(w, **{name: value})
+        assert error_of(r) == (422, "VALIDATION_ERROR", [["body", name]]), (name, r.text)
+    for name in ("valid_from", "valid_until"):
+        body = {"store_id": w.store, "source_id": w.source, "title": "행사", name: value}
+        assert error_of(api.post("promotions", body))[2] == [["body", name]], name
+    promo = api.promotion(w)
+    for name in ("valid_from", "valid_until"):
+        body: dict[str, Any] = {
+            "valid_from": "2026-12-08T00:00:00+09:00",
+            "valid_until": "2026-12-14T00:00:00+09:00",
+            "idempotency_key": f"confirm:{uuid.uuid4().hex}",
+            name: value,
+        }
+        r = api.post(f"promotions/{promo['id']}/confirm-period", body)
+        assert error_of(r)[2] == [["body", name]], name
+    out_of_range = isinstance(value, str) and value[:4] in ("0001", "9999", "1999", "2100")
+    assert types_of(api.price(w, valid_until=value)) == (
+        ["range"] if out_of_range else ["timestamp_format"]
+    )
+
+
+def test_timestamp_range_edges_accepted(api: Api) -> None:
+    w = api.world()
+    r = api.ok_price(
+        w, valid_from="2000-01-01T00:00:00Z", valid_until="2099-12-31T23:59:59.999999Z"
+    )
+    assert r["valid_until"] == "2099-12-31T23:59:59.999999Z"
+
+
 def test_observed_at_bounds(api: Api) -> None:
     w = api.world()
     r = api.price(w, observed_at=iso(now_kst() + timedelta(minutes=10)))
@@ -486,17 +532,19 @@ def test_unknown_store_product_rejected(api: Api) -> None:
     assert error_of(r)[2] == [["body", "store_product_id"]]
 
 
-def wait_for_lock_wait(conn: psycopg.Connection[tuple[object, ...]], role: str) -> None:
+def wait_for_lock_wait(
+    conn: psycopg.Connection[tuple[object, ...]], role: str, waiting: int = 1
+) -> None:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         row = conn.execute(
             "select count(*) from pg_stat_activity where usename = %s and wait_event_type = 'Lock'",
             (role,),
         ).fetchone()
-        if row and row[0]:
+        if row and isinstance(row[0], int) and row[0] >= waiting:
             return
         time.sleep(0.02)
-    raise AssertionError("price insert did not wait for the lock")
+    raise AssertionError(f"{waiting} request(s) did not wait for the lock")
 
 
 @pytest.mark.parametrize("target", ["store", "product", "sp"])
@@ -674,6 +722,48 @@ def test_idempotency_key_format(api: Api) -> None:
     w = api.world()
     for key in ("short", "a" * 129, "has space1", "키" * 8):
         assert error_of(api.price(w, idempotency_key=key))[2] == [["body", "idempotency_key"]]
+
+
+@pytest.mark.parametrize("path", ["create", "correct"])
+def test_idempotency_compares_period_of_non_promotion(api: Api, path: str) -> None:
+    """비행사가의 기간은 요청 값 그대로다. 생략·null·변경은 다른 요청(리뷰 1차 codex S1-3)."""
+    w = api.world()
+    body = api.price_body(w, valid_until="2026-12-14T00:00:00+09:00", price_type="CLEARANCE")
+    if path == "create":
+        url = "prices"
+    else:
+        original = api.ok_price(w, sale_price="5000")
+        url = f"prices/{original['id']}/correct"
+        body.pop("store_product_id")
+    first = api.ok(api.post(url, body))
+    assert api.ok(api.post(url, body), 200)["id"] == first["id"]
+    omitted = {k: v for k, v in body.items() if k != "valid_until"}
+    for changed in (
+        omitted,
+        {**body, "valid_until": None},
+        {**body, "valid_until": "2026-12-15T00:00:00+09:00"},
+    ):
+        r = api.post(url, changed)
+        assert error_of(r) == (409, "CONFLICT", [["body", "idempotency_key"]]), r.text
+        assert types_of(r) == ["idempotency_mismatch"]
+
+
+@pytest.mark.parametrize("path", ["create", "correct"])
+def test_idempotency_promotion_period_may_be_omitted(api: Api, path: str) -> None:
+    w = api.world()
+    start, end = "2026-12-08T00:00:00+09:00", "2026-12-14T00:00:00+09:00"
+    promo = api.promotion(w, valid_from=start, valid_until=end)
+    body = api.price_body(w, price_type="PROMOTION", promotion_id=promo["id"], sale_price="990")
+    if path == "create":
+        url = "prices"
+    else:
+        original = api.ok_price(w, sale_price="5000")
+        url = f"prices/{original['id']}/correct"
+        body.pop("store_product_id")
+    first = api.ok(api.post(url, body))
+    assert first["valid_until"] == "2026-12-13T15:00:00Z"
+    for same in (body, {**body, "valid_from": start, "valid_until": end}):
+        assert api.ok(api.post(url, same), 200)["id"] == first["id"]
 
 
 def test_concurrent_same_key_creates_once(
@@ -941,6 +1031,96 @@ def test_confirm_period_failure_midway_rolls_back(
         assert api.ok(api.client.get(f"{ADMIN}/prices/{price_id}"), 200)["state"] == "CURRENT"
     listed = api.ok(api.client.get(f"{ADMIN}/promotions", params={"store_id": w.store}), 200)
     assert [p["id"] for p in listed["items"]] == [promo["id"]]
+
+
+@pytest.mark.parametrize("first", ["confirm", "patch"])
+def test_confirm_and_reactivate_race(
+    api: Api,
+    api_login: ApiLogin,
+    migration_connect: Connect,
+    price_admin: uuid.UUID,
+    first: str,
+) -> None:
+    """기간 확정과 재활성화 PATCH가 겹쳐도 대체된 원본은 비활성으로 남는다(리뷰 1차 codex S1-1).
+    두 요청이 행사 행 잠금에서 정해진 순서로 기다리게 한 뒤 잠금을 푼다."""
+    w = api.world()
+    promo = api.promotion(w)
+    two_linked_prices(api, w, promo)
+    confirm_body = {
+        "valid_from": "2026-12-08T00:00:00+09:00",
+        "valid_until": "2026-12-14T00:00:00+09:00",
+        "idempotency_key": f"confirm:{uuid.uuid4().hex}",
+    }
+    confirm_path = f"{ADMIN}/promotions/{promo['id']}/confirm-period"
+    patch_path = f"{ADMIN}/promotions/{promo['id']}"
+    clients = {name: client_for(api_login, price_admin) for name in ("confirm", "patch")}
+    for client in clients.values():
+        client.__enter__()
+    # 부작용 없는 예열(본문 검증 422)
+    assert clients["confirm"].post(confirm_path, json={}).status_code == 422
+    assert clients["patch"].patch(patch_path, json={"title": 1}).status_code == 422
+    results: dict[str, Response] = {}
+
+    def send(name: str) -> None:
+        if name == "confirm":
+            results[name] = clients[name].post(confirm_path, json=confirm_body)
+        else:
+            results[name] = clients[name].patch(patch_path, json={"active": True})
+
+    order = [first, "patch" if first == "confirm" else "confirm"]
+    threads: list[threading.Thread] = []
+    try:
+        with migration_connect() as blocker, migration_connect() as observer:
+            observer.autocommit = True
+            blocker.execute("select 1 from app.promotions where id = %s for update", (promo["id"],))
+            for waiting, name in enumerate(order, start=1):
+                thread = threading.Thread(target=send, args=(name,))
+                thread.start()
+                threads.append(thread)
+                wait_for_lock_wait(observer, api_login.role, waiting)
+            blocker.rollback()
+            for thread in threads:
+                thread.join(timeout=20)
+    finally:
+        for client in clients.values():
+            client.__exit__(None, None, None)
+    assert results["confirm"].status_code == 201, results["confirm"].text
+    if first == "confirm":
+        r = results["patch"]
+        assert error_of(r) == (422, "VALIDATION_ERROR", [["body", "active"]]) and types_of(r) == [
+            "replaced"
+        ]
+    else:
+        assert results["patch"].status_code == 200, results["patch"].text
+    old = api.ok(api.client.get(f"{ADMIN}/promotions/{promo['id']}"), 200)
+    assert old["active"] is False and old["replaced_by_id"] is not None
+    r = api.price(w, price_type="PROMOTION", promotion_id=promo["id"], sale_price="970")
+    assert error_of(r)[2] == [["body", "promotion_id"]] and types_of(r) == ["inactive"]
+
+
+def test_db_rejects_reactivating_replaced_promotion(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """API 확인을 건너뛰어도 DB 트리거가 막고 같은 422로 바뀐다."""
+    from app.modules.promotion import repository as promotion_repository
+
+    w = api.world()
+    promo = api.promotion(w)
+    body = {
+        "valid_from": "2026-12-08T00:00:00+09:00",
+        "valid_until": "2026-12-14T00:00:00+09:00",
+        "idempotency_key": f"confirm:{uuid.uuid4().hex}",
+    }
+    api.ok(api.post(f"promotions/{promo['id']}/confirm-period", body))
+
+    def never_replaced(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(promotion_repository, "replaced_by", never_replaced)
+    r = api.patch("promotions", promo["id"], {"active": True})
+    assert error_of(r) == (422, "VALIDATION_ERROR", [["body", "active"]]) and types_of(r) == [
+        "replaced"
+    ]
 
 
 def test_concurrent_confirm_same_key(api: Api, api_login: ApiLogin, price_admin: uuid.UUID) -> None:

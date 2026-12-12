@@ -3,12 +3,17 @@
 API 동작은 test_price_api.py가 본다. 여기서는 API 밖 쓰기(직접 SQL)도 같은 규칙에 막히는지 본다.
 """
 
+import threading
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
 
+import psycopg
 import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+from tests.db.conftest import Connect
 from tests.db.helpers import (
     CHECK,
     INTEGRITY,
@@ -16,6 +21,8 @@ from tests.db.helpers import (
     Conn,
     World,
     accepted,
+    build_world,
+    cleanup,
     insert,
     insert_price,
     revoke,
@@ -244,3 +251,106 @@ def test_api_role_cannot_call_duplicate_function_directly(adb: Conn) -> None:
         "select has_function_privilege('app.price_records_reject_duplicate_current()', 'execute')",
     )
     assert allowed is False
+
+
+# ── 리뷰 1차 ──
+
+
+def test_replaced_promotion_cannot_be_reactivated(mdb: Conn, mworld: World) -> None:
+    base: dict[str, object] = {
+        "store_id": mworld.store_a,
+        "source_id": mworld.source,
+        "title": "확정 행사",
+        "valid_from": datetime(2026, 12, 8, tzinfo=KST),
+        "valid_until": datetime(2026, 12, 14, tzinfo=KST),
+    }
+    insert(mdb, "promotions", {**base, "replaces_id": mworld.promo_a, "confirm_key": "confirm-r1"})
+    mdb.execute("update app.promotions set active = false where id = %s", (mworld.promo_a,))
+    with violates(mdb, INTEGRITY, "promotions_replaced_stays_inactive"):
+        mdb.execute("update app.promotions set active = true where id = %s", (mworld.promo_a,))
+    with accepted(mdb):  # 비활성인 채로 제목 수정은 된다
+        mdb.execute("update app.promotions set title = '새 제목' where id = %s", (mworld.promo_a,))
+
+
+def test_reactivation_waiting_on_confirm_sees_replacement(
+    migration_connect: Connect, api_connect: Connect, committed_admin: uuid.UUID
+) -> None:
+    """READ COMMITTED: 재활성화 UPDATE가 기간 확정의 행 잠금을 기다린 뒤 실행되면, BEFORE 트리거의
+    조회는 새 스냅숏으로 막 커밋된 새 행사를 보고 거부한다(리뷰 1차 codex S1-1)."""
+    mconn = migration_connect()
+    with mconn.transaction():
+        world = build_world(mconn, committed_admin)
+    confirm, patch, observer = api_connect(), api_connect(), api_connect()
+    observer.autocommit = True
+    outcome: list[BaseException | None] = [None]
+    replacement: object = None
+    try:
+        replacement = insert(
+            confirm,
+            "promotions",
+            {
+                "store_id": world.store_a,
+                "source_id": world.source,
+                "title": "확정 행사",
+                "valid_from": datetime(2026, 12, 8, tzinfo=KST),
+                "valid_until": datetime(2026, 12, 14, tzinfo=KST),
+                "replaces_id": world.promo_a,
+                "confirm_key": f"confirm-{uuid.uuid4().hex}",
+            },
+        )
+        confirm.execute("update app.promotions set active = false where id = %s", (world.promo_a,))
+
+        def reactivate() -> None:
+            try:
+                with patch.transaction():
+                    patch.execute(
+                        "update app.promotions set active = true where id = %s", (world.promo_a,)
+                    )
+            except psycopg.Error as err:
+                outcome[0] = err
+
+        thread = threading.Thread(target=reactivate)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            row = observer.execute(
+                "select wait_event_type from pg_stat_activity where pid = %s",
+                (patch.info.backend_pid,),
+            ).fetchone()
+            if row is not None and row[0] == "Lock":
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("재활성화가 행 잠금을 기다리지 않았다")
+        confirm.commit()
+        thread.join(timeout=10)
+        err = outcome[0]
+        assert isinstance(err, psycopg.Error), err
+        assert err.diag.constraint_name == "promotions_replaced_stays_inactive"
+        active = scalar(mconn, "select active from app.promotions where id = %s", (world.promo_a,))
+        assert active is False
+    finally:
+        for conn in (confirm, patch, observer):
+            conn.close()
+        with mconn.transaction():
+            if replacement is not None:
+                mconn.execute("delete from app.promotions where id = %s", (replacement,))
+        cleanup(mconn, world)
+        mconn.close()
+
+
+def test_non_promotion_price_cannot_link_promotion(db: Conn, world: World) -> None:
+    """기간 확정은 행사에 연결된 현재 가격을 정정한다.
+    비행사가는 행사에 연결될 수 없으므로 만날 일이 없다(리뷰 1차 codex S2-2)."""
+    for price_type in ("REGULAR", "MEMBER", "CLEARANCE"):
+        extra: dict[str, object] = {}
+        if price_type == "MEMBER":
+            extra["conditions"] = Jsonb({"description": "회원"})
+        with violates(db, CHECK, "price_records_promotion_iff_type"):
+            insert_price(db, world, price_type=price_type, promotion_id=world.promo_a, **extra)
+    linked = insert_price(db, world, price_type="PROMOTION", promotion_id=world.promo_a)
+    types = db.execute(
+        "select distinct price_type from app.price_records where promotion_id = %s",
+        (world.promo_a,),
+    ).fetchall()
+    assert types == [("PROMOTION",)] and linked

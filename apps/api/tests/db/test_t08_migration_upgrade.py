@@ -178,6 +178,7 @@ def test_t08_normalizes_text_and_keeps_valid_prices(t07_db: str) -> None:
         ("duplicate", 3, "price_records_duplicate_current"),
         ("conditions", 2, "price_records_conditions_by_type"),
         ("pack_count", 1, "price_records_pack_count_range"),
+        ("promotion_link", 1, "price_records_promotion_iff_type"),
     ],
 )
 def test_t08_fails_on_data_it_cannot_fix(
@@ -188,6 +189,8 @@ def test_t08_fails_on_data_it_cannot_fix(
         _price(conn, w)
         if bad == "duplicate":
             _price(conn, w, observed_at="2026-12-11T22:00:00+09:00", source_id=w["source"])
+        elif bad == "promotion_link":  # T04는 비행사가의 행사 연결을 막지 않았다
+            _price(conn, w, promotion_id=w["promotion"], sale_price=1000)
         elif bad == "conditions":
             _price(conn, w, price_type="CARD", sale_price=1000)
         else:

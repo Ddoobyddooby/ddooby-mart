@@ -176,6 +176,9 @@ RULES.update(
         "promotions_immutable_columns": _invalid(
             "store_id", "행사의 마트·출처·기간은 바꿀 수 없습니다.", "immutable"
         ),
+        "promotions_replaced_stays_inactive": _invalid(
+            "active", "기간 확정으로 대체된 행사는 다시 활성화할 수 없습니다.", "replaced"
+        ),
         "promotions_replaces_id_key": ConstraintRule(
             409, "body", "이미 기간을 확정한 행사입니다.", "already_confirmed"
         ),
@@ -237,6 +240,9 @@ RULES.update(
         "price_records_buy_free_max": _invalid("buy_count", "구매 수·증정 수는 1~99입니다."),
         "price_records_promotion_type_requires_promotion": _invalid(
             "promotion_id", "행사가는 행사가 필요합니다.", "missing"
+        ),
+        "price_records_promotion_iff_type": _invalid(
+            "promotion_id", "행사는 행사가(PROMOTION)에만 연결합니다.", "not_allowed"
         ),
         "price_records_conditions_object": _invalid("conditions", "조건은 객체여야 합니다."),
         "price_records_conditions_allowed": _invalid(

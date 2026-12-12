@@ -53,6 +53,35 @@ create trigger promotions_immutable_columns
     'promotions_immutable_columns', 'store_id', 'source_id', 'valid_from', 'valid_until',
     'replaces_id', 'confirm_key');
 
+-- 대체된 행사는 다시 활성화할 수 없다(리뷰 1차 codex S1-1·claude S2-1). 기간 확정과 재활성화가 겹치면
+-- 재활성화 UPDATE는 기간 확정의 행 잠금을 기다린 뒤 실행되고, 이 BEFORE 트리거의 조회는 READ COMMITTED에서
+-- 문장마다 새 스냅숏이라 막 커밋된 새 행사(replaces_id)를 본다. 그래서 API가 확인을 건너뛰어도 거부된다.
+create function app.promotions_reject_replaced_active()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  newer uuid;
+begin
+  select p.id into newer from app.promotions p where p.replaces_id = new.id;
+  if found then
+    raise exception 'promotion % was replaced by %', new.id, newer
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'promotions_replaced_stays_inactive',
+            detail = 'new_promotion_id=' || newer::text;
+  end if;
+  return new;
+end
+$$;
+comment on function app.promotions_reject_replaced_active() is
+  '기간 확정으로 대체된 행사의 활성화 거부 (T08 리뷰 1차)';
+
+create trigger promotions_replaced_stays_inactive
+  before update on app.promotions
+  for each row when (new.active)
+  execute function app.promotions_reject_replaced_active();
+
 -- ───────────────────────────── 가격 기록 ─────────────────────────────
 alter table app.price_records
   add constraint price_records_revoke_reason_canonical
@@ -90,7 +119,11 @@ alter table app.price_records
     (price_type not in ('MEMBER', 'CARD') or conditions ? 'description')
     and (price_type <> 'REGULAR' or not conditions ? 'description')
     and (price_type = 'CARD' or not conditions ? 'card_issuer')
-    and ((price_type = 'BULK') = (conditions ? 'bundle_quantity')));
+    and ((price_type = 'BULK') = (conditions ? 'bundle_quantity'))),
+  -- 행사 연결은 PROMOTION만(리뷰 1차 codex S2-2). T04는 PROMOTION → 행사 필수만 막아서 비행사가에 행사가
+  -- 붙을 수 있었고, 기간 확정이 그런 행을 행사 가격처럼 정정했다. 기존 위반 행이 있으면 이 제약으로 실패한다
+  add constraint price_records_promotion_iff_type
+    check ((price_type = 'PROMOTION') = (promotion_id is not null));
 
 -- ───────────────────────────── 같은 관측의 중복 가격 ─────────────────────────────
 -- 사용자 결정(2026-12-12): 같은 마트별 상품에 유형·금액·조건·규격·기간이 같은 가격이 같은 관측일(KST)에 다시
@@ -185,3 +218,4 @@ end
 $$;
 
 revoke all on function app.price_records_reject_duplicate_current() from public;
+revoke all on function app.promotions_reject_replaced_active() from public;

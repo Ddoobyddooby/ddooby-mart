@@ -99,6 +99,11 @@ def create(conn: Conn, body: PromotionCreate) -> Row:
 
 def update(conn: Conn, promotion_id: uuid.UUID, body: PromotionUpdate) -> Row:
     changes = body.changes()
+    # 행사 행을 먼저 잠그고 대체 관계를 본다(리뷰 1차 codex S1-1).
+    # 기간 확정이 먼저 잡았으면 그 커밋을 기다린 뒤 새 행사를 본다.
+    # 확인을 놓쳐도 DB 트리거 promotions_replaced_stays_inactive가 막는다
+    if lock_promotion(conn, promotion_id, for_update=True) is None:
+        raise not_found()
     if changes.get("active") is True and repository.replaced_by(conn, promotion_id) is not None:
         raise invalid(
             [

@@ -52,8 +52,11 @@ CONTENT_KEYS = (
     "quantity_unit",
     "pack_count",
 )
-# 요청에서 생략하면 서버가 채우는 열(규격 복사·행사 기간 복사). 멱등 비교에서는 보낸 경우만 본다
-_SERVER_FILLED = ("valid_from", "valid_until", "quantity", "quantity_unit", "pack_count")
+# 요청에서 생략하면 서버가 채우는 열. 멱등 비교에서는 보낸 경우만 본다.
+# 규격은 늘 상품에서 복사하고, 기간은 PROMOTION만 행사에서 복사한다(리뷰 1차 codex S1-3:
+# 다른 유형의 기간은 요청 값 그대로이므로 생략·null도 내용이다)
+_SPEC_FILLED = ("quantity", "quantity_unit", "pack_count")
+_PERIOD = ("valid_from", "valid_until")
 
 
 def detail(loc: list[str | int], message: str, kind: str, **extra: Any) -> ErrorDetail:
@@ -301,9 +304,13 @@ def _matches_request(
         "conditions": body.conditions.stored(),
         "observed_at": body.observed_at,
     }
-    for field in _SERVER_FILLED:
+    for field in _SPEC_FILLED:
         given = getattr(body, field)
         if given is not None:
+            requested[field] = given
+    for field in _PERIOD:
+        given = getattr(body, field)
+        if given is not None or body.price_type != "PROMOTION":
             requested[field] = given
     return all(_same_value(stored[k], v) for k, v in requested.items())
 
