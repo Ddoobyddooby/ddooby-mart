@@ -328,15 +328,37 @@ select id, observed_at from app.price_records
   where revoked_at is null and superseded_at is null
     and (observed_at >= timestamptz '2100-01-01 00:00:00+00'
          or observed_at > now() + interval '5 minutes');
+-- 8) 모든 행(정정·철회·비활성 포함)의 시각 중 API(Python datetime)가 읽을 수 없는 값.
+--    ±infinity와 연도 1 미만·9999 초과. 세션 시간대 오프셋(최대 ±24시간)을 고려해 양쪽에 하루 여유를 둔다.
+--    시각 값 자체는 꺼내지 않는다(꺼내는 쪽 드라이버가 같은 이유로 실패한다)
+select 'price_records' as table_name, r.id, v.col from app.price_records r
+  cross join lateral (values ('observed_at', r.observed_at), ('valid_from', r.valid_from),
+    ('valid_until', r.valid_until), ('published_at', r.published_at),
+    ('created_at', r.created_at), ('superseded_at', r.superseded_at),
+    ('revoked_at', r.revoked_at)) v(col, t)
+  where not isfinite(v.t)
+     or v.t < timestamptz '0001-01-02 00:00:00+00'
+     or v.t >= timestamptz '9999-12-31 00:00:00+00'
+union all
+select 'promotions', p.id, v.col from app.promotions p
+  cross join lateral (values ('valid_from', p.valid_from), ('valid_until', p.valid_until),
+    ('created_at', p.created_at), ('updated_at', p.updated_at)) v(col, t)
+  where not isfinite(v.t)
+     or v.t < timestamptz '0001-01-02 00:00:00+00'
+     or v.t >= timestamptz '9999-12-31 00:00:00+00';
 ```
+
+**8)이 1행이라도 내면 이관을 멈추고 claude-main에 보고한다.** 아래 B·C 정리로 끝내지 않는다: 정정·철회해도 원본 행은 이력으로 남고, 가격 상세·`state=all` 목록·정정본 상세가 정정 체인의 원본 시각을 읽다가 500이 된다(재리뷰 3 codex S2-R4). 원본을 보존하면서 읽히게 하는 표현 방식은 그때 정한다. 8)은 1)~7)과 달리 현재 기록으로 한정하지 않는다.
 
 **5)·6) 범위를 현재 기록으로 한정한 이유**(재리뷰 1, claude-main 결정): 가격 기록은 불변 이력이라 정정·철회된 과거 행은 원래 모양 그대로 둔다. 그래서 `price_records_promotion_iff_type`·`price_records_period_range`·`price_records_observed_at_max`는 정정·철회되지 않은 행에만 적용하고, 5)·7)도 같은 범위만 본다. 기간 범위는 비어 있지 않은 **각 끝값마다** 하한·상한을 모두 본다(재리뷰 2 codex S1-R2: 시작만 2100년이거나 종료만 1999년인 한쪽 기간을 놓쳤다). 위반한 현재 기록은 아래 절차로 정정하거나 철회하면 과거 행이 되어 migration이 통과한다. 정정·철회 UPDATE(`superseded_at`·`revoked_at` 설정)는 행을 과거로 만들 뿐이라 이 CHECK에 걸리지 않는다. 행사는 정정 이력이 없고 기간이 불변(`promotions_immutable_columns`, 소유자에게도 적용)이라 "현재" = 활성 행사로 본다. 범위 밖 기간의 활성 행사는 비활성화하고, 필요하면 올바른 기간으로 새 행사를 등록한다.
 
 처리 방법(아래 SQL 블록과 같은 순서)
 - 5) 비행사가에 붙은 행사 → A(행사 연결을 뗀 정정) 또는 C(철회)
 - 5) 비행사가의 범위 밖 기간 → B(범위 밖 끝값을 모름으로 바꾼 정정) 또는 C. **B는 비행사가 전용**이다(SQL이 `price_type <> 'PROMOTION'`인 행만 정정한다)
+- 5) 행사 연결과 범위 밖 기간을 **함께** 가진 비행사가 → A를 적용한 뒤, A가 만든 새 기록 id로 B를 이어서 적용한다(재리뷰 3 claude-review 참고)
 - 5)·6) **범위 밖 행사와 거기 연결된 현재 행사가** → 행사가를 C(철회)한 뒤 행사를 D(비활성화). 필요하면 API로 올바른 기간의 새 행사를 등록하고 새 행사가를 다시 입력한다. 행사가에 B를 쓰지 않는 이유: 비활성 행사에 연결된 채 행사와 다른 기간을 갖게 되어 "행사가 기간 = 행사 기간" 불변식이 깨진다(재리뷰 2 claude S3-R2-1)
 - 7) 관측 시각 → C(철회)한 뒤 실제 관측 시각으로 API에서 다시 입력한다(올바른 시각을 서버가 알 수 없다)
+- 8) → 정리하지 않고 이관을 멈춘다(위 굵은 글씨)
 
 **이관 전 정리 절차**(소유자 연결, psql 변수 `bad`=문제 가격 id, `admin`=처리하는 관리자의 `admin_users.id`, `promotion`=문제 행사 id. 문 하나씩 필요한 것만 실행한다)
 

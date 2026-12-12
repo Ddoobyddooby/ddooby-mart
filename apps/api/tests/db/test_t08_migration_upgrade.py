@@ -16,6 +16,7 @@ import pytest
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from psycopg.types.json import Jsonb
+from psycopg.types.string import TextLoader
 
 from tests.db.conftest import ApiLogin, Connect
 from tests.db.test_price_api import client_for
@@ -68,8 +69,10 @@ def _apply(url: str, label: str, **params: object) -> None:
 
 
 def _found(url: str) -> list[int]:
-    """문서의 확인 쿼리 1)~4) 각각의 행 수."""
+    """문서의 확인 쿼리 1)~8) 각각의 행 수. 8)이 찾는 ±infinity·10000년 값은 Python datetime으로
+    읽을 수 없으므로 시각을 문자열로 받는다(행 수만 센다)."""
     with psycopg.connect(url) as conn:
+        conn.adapters.register_loader("timestamptz", TextLoader)
         return [
             len(conn.execute(sql.SQL(q)).fetchall())  # pyright: ignore[reportArgumentType]
             for q in _check_queries()
@@ -181,7 +184,7 @@ def test_t08_normalizes_text_and_keeps_valid_prices(t07_db: str) -> None:
         _price(conn, w)
         _price(conn, w, observed_at="2026-12-12T09:00:00+09:00")  # 다른 관측일
         _price(conn, w, price_type="MEMBER", conditions=Jsonb({"description": "회원"}))
-    assert _found(t07_db) == [0] * 7
+    assert _found(t07_db) == [0] * 8
     _run(t07_db, T08)
     with psycopg.connect(t07_db) as conn:
         label = conn.execute(
@@ -279,7 +282,7 @@ def test_t08_current_record_rules_after_documented_cleanup(
         bad = _price(conn, w, **values)
     shape = "select promotion_id, valid_from, valid_until from app.price_records where id = %s"
     original_shape = _row(t07_db, shape, (bad,))
-    assert _found(t07_db) == [0, 0, 0, 0, 1, 0, 0]
+    assert _found(t07_db) == [0, 0, 0, 0, 1, 0, 0, 0]
     if action == "none":
         with pytest.raises(psycopg.Error) as caught:
             _run(t07_db, T08)
@@ -294,7 +297,7 @@ def test_t08_current_record_rules_after_documented_cleanup(
         _apply(t07_db, "A" if kind == "promotion_link" else "B", bad=bad, admin=w["admin"])
     else:
         _apply(t07_db, "C", bad=bad, admin=w["admin"])
-    assert _found(t07_db) == [0] * 7
+    assert _found(t07_db) == [0] * 8
     _run(t07_db, T08)
     # 과거 행은 원래 모양 그대로
     assert _row(t07_db, shape, (bad,)) == original_shape
@@ -336,7 +339,7 @@ def test_t08_out_of_range_promotion(
             if with_price
             else None
         )
-    assert _found(t07_db) == [0, 0, 0, 0, 1 if with_price else 0, 1, 0]
+    assert _found(t07_db) == [0, 0, 0, 0, 1 if with_price else 0, 1, 0, 0]
     if not cleanup:
         with pytest.raises(psycopg.Error) as caught:
             _run(t07_db, T08)
@@ -350,7 +353,7 @@ def test_t08_out_of_range_promotion(
         assert _price_count(t07_db) == before
         _apply(t07_db, "C", bad=price, admin=w["admin"])
     _apply(t07_db, "D", promotion=promo)
-    assert _found(t07_db) == [0] * 7
+    assert _found(t07_db) == [0] * 8
     _run(t07_db, T08)
     with _api_client(t07_db, api_login, w["user"]) as client:
         r = client.patch(f"/api/v1/admin/promotions/{promo}", json={"active": True})
@@ -379,14 +382,14 @@ def test_t08_current_observed_at_after_2100(t07_db: str, cleanup: bool) -> None:
     with psycopg.connect(t07_db) as conn:
         w = _world(conn)
         bad = _price(conn, w, observed_at=HI_EXCLUDED)
-    assert _found(t07_db) == [0, 0, 0, 0, 0, 0, 1]
+    assert _found(t07_db) == [0, 0, 0, 0, 0, 0, 1, 0]
     if not cleanup:
         with pytest.raises(psycopg.Error) as caught:
             _run(t07_db, T08)
         assert caught.value.diag.constraint_name == "price_records_observed_at_max"
         return
     _apply(t07_db, "C", bad=bad, admin=w["admin"])
-    assert _found(t07_db) == [0] * 7
+    assert _found(t07_db) == [0] * 8
     _run(t07_db, T08)
 
 
@@ -406,7 +409,7 @@ def test_migrated_boundary_period_can_be_resent_in_correction(
     with psycopg.connect(t07_db) as conn:
         w = _world(conn)
         original = _price(conn, w, **period)
-    assert _found(t07_db) == [0] * 7
+    assert _found(t07_db) == [0] * 8
     _run(t07_db, T08)
     with _api_client(t07_db, api_login, w["user"]) as client:
         stored = client.get(f"/api/v1/admin/prices/{original}").json()
@@ -428,3 +431,56 @@ def test_migrated_boundary_period_can_be_resent_in_correction(
             stored["valid_from"],
             stored["valid_until"],
         )
+
+
+@pytest.mark.parametrize(
+    ("case", "column"),
+    [
+        ("observed_at_infinity_revoked", "observed_at"),
+        ("valid_from_minus_infinity_corrected", "valid_from"),
+        ("observed_at_year_10000_current", "observed_at"),
+        ("inactive_promotion_year_10000", "valid_until"),
+    ],
+)
+def test_t08_check_8_finds_unreadable_timestamps(t07_db: str, case: str, column: str) -> None:
+    """8)은 정정·철회·비활성 행까지 API가 읽을 수 없는 시각(±infinity, 10000년)을 찾는다
+    (재리뷰 3 codex S2-R4). 정상 데이터에서 0행인 것은 다른 테스트의 [0] * 8이 확인한다."""
+    with psycopg.connect(t07_db) as conn:
+        w = _world(conn)
+        _price(conn, w)  # 정상 행은 잡히지 않는다
+        if case == "inactive_promotion_year_10000":
+            row = conn.execute(
+                "insert into app.promotions (store_id, source_id, title, valid_until, active)"
+                " values (%s, %s, '먼 행사', '10000-01-01T00:00:00Z', false) returning id",
+                (w["store"], w["source"]),
+            ).fetchone()
+            assert row
+            target = row[0]
+        elif case == "observed_at_infinity_revoked":
+            target = _price(conn, w, observed_at="infinity", sale_price=990)
+        elif case == "valid_from_minus_infinity_corrected":
+            target = _price(conn, w, valid_from="-infinity", sale_price=990)
+        else:
+            target = _price(conn, w, observed_at="10000-01-01T00:00:00Z", sale_price=990)
+    if case == "observed_at_infinity_revoked":
+        _apply(t07_db, "C", bad=target, admin=w["admin"])
+    elif case == "valid_from_minus_infinity_corrected":
+        _apply(t07_db, "B", bad=target, admin=w["admin"])
+    with psycopg.connect(t07_db) as conn:
+        rows = conn.execute(sql.SQL(_check_queries()[7])).fetchall()  # pyright: ignore[reportArgumentType]
+    # 과거 행(철회·정정된 원본)과 비활성 행사도 잡는다. 정정본(기간 null)과 정상 행은 잡지 않는다
+    assert [(str(r[1]), r[2]) for r in rows] == [(str(target), column)]
+
+
+def test_documented_a_then_b_for_link_and_period(t07_db: str) -> None:
+    """행사 연결과 범위 밖 기간을 함께 가진 비행사가: A 다음 A가 만든 기록에 B(재리뷰 3 참고)."""
+    with psycopg.connect(t07_db) as conn:
+        w = _world(conn)
+        bad = _price(conn, w, promotion_id=w["promotion"], valid_until="2100-01-01T03:00:00Z")
+    _apply(t07_db, "A", bad=bad, admin=w["admin"])
+    assert _found(t07_db)[4] == 1  # A만으로는 기간이 남는다
+    row = _row(t07_db, "select id from app.price_records where supersedes_id = %s", (bad,))
+    assert row
+    _apply(t07_db, "B", bad=row[0], admin=w["admin"])
+    assert _found(t07_db) == [0] * 8
+    _run(t07_db, T08)
