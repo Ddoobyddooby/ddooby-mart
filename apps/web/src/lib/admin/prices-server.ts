@@ -115,11 +115,11 @@ export async function getPromotion(id: string): Promise<Fetched<Promotion>> {
 
 // ───────────────────────────── 출처·마트별 상품 ─────────────────────────────
 
-async function listSources(options: { storeId?: string; sourceType?: SourceType; cursor?: string; limit?: number }): Promise<Fetched<Page<PriceSource>>> {
+async function listSources(options: { storeId?: string; includeShared?: boolean; sourceType?: SourceType; cursor?: string; limit?: number }): Promise<Fetched<Page<PriceSource>>> {
   const result = await adminApi({
     method: "GET",
     path: "/api/v1/admin/price-sources",
-    query: { store_id: options.storeId, source_type: options.sourceType, limit: String(options.limit ?? 100), cursor: options.cursor },
+    query: { store_id: options.storeId, include_shared: options.includeShared ? "true" : undefined, source_type: options.sourceType, limit: String(options.limit ?? 100), cursor: options.cursor },
   });
   if (!result.ok) return { ok: false, status: result.status };
   const page = parsePage(result.data, parsePriceSource);
@@ -127,18 +127,16 @@ async function listSources(options: { storeId?: string; sourceType?: SourceType;
 }
 
 /** 출처 화면: 조건에 맞는 출처 전부(최대 1,000건). */
-export function listAllSources(options: { storeId?: string; sourceType?: SourceType }) {
+export function listAllSources(options: { storeId?: string; includeShared?: boolean; sourceType?: SourceType }) {
   return collectAll((cursor) => listSources({ ...options, cursor }));
 }
 
 /**
- * 한 마트에서 고를 수 있는 출처: 그 마트 출처 + 공유 출처(store_id 없음).
- * 공유 출처만 거르는 필터가 계약에 없어 전체를 받아 나눈다(관리자 수십~수백 건 규모).
+ * 한 마트에서 고를 수 있는 출처: 그 마트 출처 + 공유 출처(계약 보완 3: ?store_id&include_shared=true, 최신순).
+ * 가격 폼 선택지라 최대 1,000건까지 이어 받는다(넘으면 truncated).
  */
-export async function listSourcesForStore(storeId: string): Promise<Fetched<{ items: PriceSource[]; truncated: boolean }>> {
-  const all = await collectAll((cursor) => listSources({ cursor }));
-  if (!all.ok) return all;
-  return { ok: true, value: { items: all.value.items.filter((source) => source.storeId === null || source.storeId === storeId), truncated: all.value.truncated } };
+export function listSourcesForStore(storeId: string): Promise<Fetched<{ items: PriceSource[]; truncated: boolean }>> {
+  return collectAll((cursor) => listSources({ storeId, includeShared: true, cursor }));
 }
 
 async function listStoreProductsByStore(storeId: string, cursor?: string): Promise<Fetched<Page<StoreProduct>>> {

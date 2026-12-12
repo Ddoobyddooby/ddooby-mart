@@ -22,6 +22,8 @@ import {
   formatConditions,
   mapPriceFailure,
   mapPromotionFailure,
+  mapSourceFailure,
+  SOURCE_STORE_MISMATCH,
   newIdempotencyKey,
   parseConfirmPeriod,
   parsePriceDetail,
@@ -437,6 +439,13 @@ describe("오류 매핑(계약 보완 1·2)", () => {
     );
     expect(Object.keys(failure.fieldErrors).sort()).toEqual(["conditions", "description", "quantity", "regular_price", "store_product_id"]);
     expect(failure.fieldErrors.quantity).toContain("다른 규격이면 다른 상품");
+  });
+
+  it("422 source_store_mismatch(계약 보완 3) → 출처 옆", () => {
+    const mismatch = [{ loc: ["body", "source_id"], type: "source_store_mismatch", message: "" }];
+    expect(mapPriceFailure(failed(422, mismatch)).fieldErrors).toEqual({ source_id: SOURCE_STORE_MISMATCH });
+    expect(mapPromotionFailure(failed(422, mismatch)).fieldErrors.source_id).toBe(SOURCE_STORE_MISMATCH);
+    expect(mapSourceFailure(failed(422, [{ loc: ["body", "store_id"], type: "inactive", message: "" }])).fieldErrors.store_id).toContain("비활성 마트");
   });
 
   it("행사: already_confirmed·inactive 가격 목록", () => {

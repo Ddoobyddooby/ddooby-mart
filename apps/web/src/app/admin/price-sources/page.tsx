@@ -27,10 +27,12 @@ export default async function PriceSourcesPage({ searchParams }: PageProps<"/adm
   const params = await searchParams;
   const storeParam = first(params.store_id);
   const storeId = isUuid(storeParam) ? storeParam : undefined;
+  // "shared": 공유 출처만(계약 보완 3: store_id 없이 include_shared=true)
+  const sharedOnly = storeParam === "shared";
   const typeParam = first(params.source_type);
   const sourceType = (SOURCE_TYPES as readonly string[]).includes(typeParam ?? "") ? (typeParam as SourceType) : undefined;
 
-  const [sources, stores] = await Promise.all([listAllSources({ storeId, sourceType }), listAll("stores")]);
+  const [sources, stores] = await Promise.all([listAllSources({ storeId, includeShared: sharedOnly || undefined, sourceType }), listAll("stores")]);
   const failure = fetchFailureScreen(!sources.ok ? sources.status : !stores.ok ? stores.status : undefined, path);
   if (failure) return failure;
 
@@ -46,8 +48,9 @@ export default async function PriceSourcesPage({ searchParams }: PageProps<"/adm
         <form method="get" action={path} role="search" aria-label="출처 찾기" className="grid gap-3 rounded-xl border bg-surface p-4 sm:grid-cols-[1.5fr_1fr_auto] sm:items-end">
           <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="source-store-filter">마트</Label>
-            <NativeSelect id="source-store-filter" name="store_id" defaultValue={storeId ?? ""}>
+            <NativeSelect id="source-store-filter" name="store_id" defaultValue={sharedOnly ? "shared" : (storeId ?? "")}>
               <option value="">모든 출처</option>
+              <option value="shared">공유 출처만(모든 마트)</option>
               {(stores.ok ? stores.items : []).map((store) => (
                 <option key={store.id} value={store.id}>
                   {store.name} ({store.regionCode})

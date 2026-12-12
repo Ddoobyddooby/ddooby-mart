@@ -722,6 +722,16 @@ const PRICE_VALIDATION: FieldErrors = {
   idempotency_key: PRICE_CONFLICT.mismatch,
 };
 
+/** 422 source_store_mismatch(T04 출처-마트 일치 제약, 계약 보완 3) */
+export const SOURCE_STORE_MISMATCH = "이 마트의 출처나 공유 출처만 쓸 수 있어요.";
+
+/** 422 type별 문구(필드 공통 문구보다 우선). */
+function messageByType(field: string, type: string): string | undefined {
+  if (type === "inactive") return INACTIVE_BY_FIELD[field];
+  if (type === "source_store_mismatch") return SOURCE_STORE_MISMATCH;
+  return undefined;
+}
+
 const INACTIVE_BY_FIELD: FieldErrors = {
   store_product_id: PRICE_VALIDATION.store_product_id,
   promotion_id: "비활성 행사예요. 활성 행사를 골라 주세요.",
@@ -766,7 +776,7 @@ export function mapPriceFailure(result: Failed): PriceFailure {
     for (const detail of details) {
       const field = priceField(detail);
       if (!field || fieldErrors[field]) continue;
-      const message = detail.type === "inactive" ? (INACTIVE_BY_FIELD[field] ?? PRICE_VALIDATION[field]) : PRICE_VALIDATION[field];
+      const message = messageByType(field, detail.type) ?? PRICE_VALIDATION[field];
       if (message) fieldErrors[field] = message;
     }
     const hasField = Object.keys(fieldErrors).length > 0;
@@ -783,7 +793,7 @@ export function mapSourceFailure(result: Failed): FormFailure {
       label: PRICE_MESSAGES.labelRequired,
       store_id: PRICE_MESSAGES.sourceStoreRequired,
     },
-    validationByType: (field, type) => (type === "inactive" ? INACTIVE_BY_FIELD[field] : undefined),
+    validationByType: messageByType,
   });
 }
 
@@ -817,7 +827,7 @@ export function mapPromotionFailure(result: Failed): PriceFailure {
       valid_from: "시작일을 확인해 주세요.",
       valid_until: "마지막 날은 시작일과 같거나 뒤여야 해요.",
     },
-    validationByType: (field, type) => (type === "inactive" ? INACTIVE_BY_FIELD[field] : undefined),
+    validationByType: messageByType,
     notFound: "행사를 찾을 수 없어요. 목록을 새로 고친 뒤 다시 시도해 주세요.",
   });
 }
