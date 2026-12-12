@@ -24,6 +24,7 @@ import {
   type Region,
   type Resource,
   type Store,
+  categoryLabel,
 } from "@/lib/admin/catalog";
 import { cn } from "@/lib/utils";
 
@@ -212,7 +213,7 @@ export function ItemForm<R extends Resource>({ resource, item, regions = [], cat
         editing ? (
           <ReadOnly
             label="카테고리"
-            value={categories.find((category) => category.id === (item as ProductGroup).categoryId)?.name ?? (item as ProductGroup).categoryName}
+            value={categories.find((category) => category.id === (item as ProductGroup).categoryId)?.name ?? categoryLabel({ code: (item as ProductGroup).categoryCode, name: (item as ProductGroup).categoryName })}
             note="등록 후 바꿀 수 없어요"
           />
         ) : (

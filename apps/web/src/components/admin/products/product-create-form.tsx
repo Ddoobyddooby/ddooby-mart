@@ -232,7 +232,7 @@ export function ProductCreateForm({ groups, categories, groupsTruncated }: { gro
             <optgroup key={categoryId} label={entries[0]?.categoryName}>
               {entries.map((entry) => (
                 <option key={entry.id} value={entry.id}>
-                  {groupOptionLabel(entry, groups)}
+                  {groupOptionLabel(entry)}
                 </option>
               ))}
             </optgroup>

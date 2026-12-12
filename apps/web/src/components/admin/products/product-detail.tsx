@@ -86,7 +86,6 @@ export function ProductDetailView({ initialProduct, groups, storeProducts, store
 
       <AliasSection
         productId={product.id}
-        productName={product.name}
         aliases={product.aliases}
         onChange={(aliases, message) => {
           setProduct((current) => ({ ...current, aliases }));

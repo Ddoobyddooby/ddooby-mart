@@ -194,3 +194,32 @@ API·웹·관리자 생성 로그에 토큰·비밀번호·secret key가 없고 
 - 바코드: `barcode-rcn-390`
 - 비활성화 안내: `deactivate-note-390`
 - 검색: `q-space-390`
+
+## 리뷰 수정 2차 (2026-12-12, codex 재리뷰 1)
+
+1. 카테고리는 항상 "이름 (code)"로 보여 준다(S2-1 유지분)
+   - 1차는 이름이 겹칠 때만 code를 붙였다. 그래서 세 번째 카테고리의 실제 이름이 `라면 (ramen)`이면 생성 표시명과 같아졌다
+   - 이제 `categoryLabels`/`withCategoryLabels`는 항상 code를 붙인다
+   - code는 고유하고 공백·괄호를 쓰지 않는다. 따라서 끝의 `(code)`가 같으면 같은 카테고리이고, 표시명이 같으면 항상 같은 카테고리다
+   - 적용한 곳
+     - 등록 폼의 optgroup·힌트·확인 화면
+     - 상세의 카테고리
+     - 상품 목록의 카테고리·상품군 필터
+     - 상품군 관리의 목록 행·필터·등록 선택지·수정 화면 읽기 전용 값. 목록에 없는 카테고리는 상품군의 `category_code`로 대신 표시한다
+   - 상품군 선택지 글자도 항상 `상품군 · 이름 (code)`로 쓴다(등록 폼, 목록 필터). 상세의 상품군 이동 선택지는 같은 카테고리 것만 나오므로 상품군 이름만 쓴다
+2. 별칭이 상품 이름과 같은지 웹이 미리 판정하지 않는다(S2-R1)
+   - `ΟΣ`/`ο ς`처럼 JS `toLowerCase`와 PostgreSQL `lower`가 다르게 판정하는 입력이 있다. 그래서 판정은 API(DB 키) 한 곳에만 둔다
+   - 웹은 정리·필수·길이만 검사하고 요청을 보낸다. API 422 `same_as_name`은 별칭 칸 옆에 "상품 이름과 같은 별칭은 등록하지 않아도 돼요."로 보여 준다
+   - 판정에 쓰던 웹 `nameKey`·`compactKey`는 다른 쓰임이 없어 지웠다
+
+확인은 목 API로 했다(`면류`(noodle), `면류`(noodle_b), `면류 (noodle)`(x-noodle) 세 카테고리에 같은 이름의 상품군 `라면`). 결과는 다음과 같다.
+- 선택지: `라면 · 면류 (noodle)`, `라면 · 면류 (noodle_b)`, `라면 · 면류 (noodle) (x-noodle)`이 모두 다르다
+- 확인 화면은 `면류 (noodle) (x-noodle) · 라면`, 상세의 카테고리는 `면류 (noodle) (x-noodle)`이다
+- 별칭 `신 라면`(상품 `신라면`)은 POST가 실제로 나가고, 422가 칸 옆에 나오며 포커스도 그 칸으로 간다
+- 390·1280 모두 가로 넘침이 없다
+
+캡처(`impl/fix2-*`)
+- 등록: `create-category-label-390`, `create-confirm-category-label-390`
+- 상품 목록: `products-filter-390`
+- 상품군 관리: `product-groups-390`, `product-groups-1280`
+- 별칭: `alias-same-as-name-api-390`

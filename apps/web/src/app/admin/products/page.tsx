@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { activeQuery, isUuid, parseActiveFilter, withCategoryLabels, type Category, type ProductGroup } from "@/lib/admin/catalog";
 import { listAll } from "@/lib/admin/catalog-server";
-import { QUERY_MAX, parseQuery } from "@/lib/admin/products";
+import { QUERY_MAX, groupOptionLabel, parseQuery } from "@/lib/admin/products";
 import { listProducts } from "@/lib/admin/products-server";
 
 export const metadata: Metadata = { title: "상품 관리" };
@@ -122,7 +122,7 @@ function ProductFilters({
           <option value="">전체 상품군</option>
           {groups.map((group) => (
             <option key={group.id} value={group.id}>
-              {categoryId ? group.name : `${group.categoryName} · ${group.name}`}
+              {groupOptionLabel(group)}
               {group.active ? "" : " (비활성)"}
             </option>
           ))}

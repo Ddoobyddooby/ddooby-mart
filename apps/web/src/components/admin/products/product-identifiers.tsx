@@ -201,12 +201,10 @@ export function BarcodeSection({
 
 export function AliasSection({
   productId,
-  productName,
   aliases,
   onChange,
 }: {
   productId: string;
-  productName: string;
   aliases: Alias[];
   onChange: (aliases: Alias[], message: string) => void;
 }) {
@@ -238,14 +236,14 @@ export function AliasSection({
   function add(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (adding) return;
-    const validated = validateAlias(value, productName);
+    const validated = validateAlias(value);
     if (!validated.ok) {
       setError(validated.fieldErrors.alias ?? null);
       return focusLater("input");
     }
     setError(null);
     startAdding(async () => {
-      const result = await addAliasAction(productId, value, productName);
+      const result = await addAliasAction(productId, value);
       if (!result.ok) {
         setError(result.failure.fieldErrors.alias ?? result.failure.formError);
         return focusLater("input");

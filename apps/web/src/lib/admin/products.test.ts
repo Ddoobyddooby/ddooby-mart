@@ -17,7 +17,6 @@ import {
   mapBarcodeFailure,
   mapProductFailure,
   mapStoreProductFailure,
-  nameKey,
   parseItemsPage,
   parseProduct,
   parseProductDetail,
@@ -316,14 +315,15 @@ describe("상품 수정", () => {
 });
 
 describe("별칭·마트별 상품·검색어", () => {
-  it("별칭: 정리·필수·상품 이름 키와 같으면 거부(NFKC·대소문자·공백)", () => {
-    expect(validateAlias(" 辛라면 ", "신라면")).toEqual({ ok: true, value: { alias: "辛라면" } });
-    expect(validateAlias("  ", "신라면")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasRequired } });
-    expect(validateAlias("ＳＨＩＮ  Ramyun", "shin ramyun")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasSameAsName } });
-    expect(nameKey("Ｓｈｉｎ\u3000Ramyun")).toBe("shinramyun");
-    // 공백 유무 무시(T07 리뷰 수정, API 이름 키와 같음)
-    expect(nameKey("진라면 순한맛")).toBe(nameKey("진라면순한맛"));
-    expect(validateAlias("shinramyun", "Shin Ramyun")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasSameAsName } });
+  it("별칭: 정리·필수·길이만 검사, 상품 이름과 같은지는 API가 판정(codex 재리뷰 1 S2-R1)", () => {
+    expect(validateAlias(" 辛라면 ")).toEqual({ ok: true, value: { alias: "辛라면" } });
+    expect(validateAlias("  ")).toMatchObject({ ok: false, fieldErrors: { alias: PRODUCT_MESSAGES.aliasRequired } });
+    // 상품 이름 'ΟΣ'에 'ο ς': JS와 PostgreSQL의 소문자 변환이 달라 웹이 미리 거부하면 API(201)와 어긋난다 → 웹은 요청을 보낸다
+    expect(validateAlias("ο ς")).toEqual({ ok: true, value: { alias: "ο ς" } });
+    // 이름과 같은 키면 API 422 same_as_name → 별칭 칸 옆 문구
+    const same = mapAliasFailure(failed(422, [{ loc: ["body", "alias"], type: "same_as_name", message: "" }]));
+    expect(same).toMatchObject({ kind: "validation", fieldErrors: { alias: PRODUCT_MESSAGES.aliasSameAsName } });
+    expect(mapAliasFailure(failed(422, [{ loc: ["body", "alias"], type: "string_too_long", message: "" }])).fieldErrors.alias).toContain("1~");
   });
 
   it("마트별 상품 생성: 표기명 선택(빈 값 null)", () => {
@@ -394,8 +394,9 @@ describe("API 오류 → 화면", () => {
   });
 });
 
-describe("이름이 같은 카테고리 구분(codex S2-1)", () => {
+describe("카테고리 구분 표시(codex S2-1·재리뷰 1)", () => {
   const C2 = "33333333-3333-4333-8333-444444444444";
+  const C3 = "33333333-3333-4333-8333-555555555555";
   const category = (id: string, code: string, name: string): Category => ({
     id,
     code,
@@ -405,38 +406,41 @@ describe("이름이 같은 카테고리 구분(codex S2-1)", () => {
     sortOrder: 0,
     active: true,
   });
-  const group = (id: string, categoryId: string, categoryCode: string, name: string): ProductGroup => ({
+  const group = (id: string, cat: Category, name: string): ProductGroup => ({
     id,
-    categoryId,
-    categoryCode,
-    categoryName: "라면",
+    categoryId: cat.id,
+    categoryCode: cat.code,
+    categoryName: cat.name,
     name,
     active: true,
   });
 
-  it("표시명이 겹치면(공백·대소문자·전각 무시) 이름 (code)", () => {
-    const labels = categoryLabels([category(C, "ramen", "라면"), category(C2, "ramen_b", "라 면"), category(G, "milk", "우유")]);
+  it("항상 이름 (code)", () => {
+    const labels = categoryLabels([category(C, "ramen", "라면"), category(G, "milk", "우유")]);
     expect(labels.get(C)).toBe("라면 (ramen)");
-    expect(labels.get(C2)).toBe("라 면 (ramen_b)");
-    expect(labels.get(G)).toBe("우유");
+    expect(labels.get(G)).toBe("우유 (milk)");
   });
 
-  it("같은 이름·같은 기준 단위 카테고리 둘의 같은 이름 상품군 → 선택지·확인 글자가 다르다", () => {
+  it("'라면'(ramen)·'라면'(qa-ramen)·'라면 (ramen)'(x-ramen) 세 카테고리의 같은 이름 상품군 → 선택지·optgroup·확인 글자 모두 다르다", () => {
+    const ramen = category(C, "ramen", "라면");
+    const qa = category(C2, "qa-ramen", "라면");
+    const fake = category(C3, "x-ramen", "라면 (ramen)");
     const { categories, groups } = withCategoryLabels(
-      [category(C, "ramen", "라면"), category(C2, "ramen_b", "라면")],
-      [group(G, C, "ramen", "봉지라면"), group(G2, C2, "ramen_b", "봉지 라면"), group(OTHER, C, "ramen", "컵라면")],
+      [ramen, qa, fake],
+      [group(G, ramen, "봉지라면"), group(G2, qa, "봉지라면"), group(OTHER, fake, "봉지라면")],
     );
-    expect(categories.map((entry) => entry.name)).toEqual(["라면 (ramen)", "라면 (ramen_b)"]);
-    const labels = groups.map((entry) => groupOptionLabel(entry, groups));
-    expect(labels).toEqual(["봉지라면 · 라면 (ramen)", "봉지 라면 · 라면 (ramen_b)", "컵라면"]);
-    expect(new Set(labels).size).toBe(3);
-    // 확인 화면·상세의 "카테고리 · 상품군"도 표시명으로 구분된다
-    expect(groups.map((entry) => `${entry.categoryName} · ${entry.name}`)[0]).not.toBe(groups.map((entry) => `${entry.categoryName} · ${entry.name}`)[1]);
+    const optgroups = categories.map((entry) => entry.name);
+    expect(optgroups).toEqual(["라면 (ramen)", "라면 (qa-ramen)", "라면 (ramen) (x-ramen)"]);
+    const options = groups.map((entry) => groupOptionLabel(entry));
+    expect(options).toEqual(["봉지라면 · 라면 (ramen)", "봉지라면 · 라면 (qa-ramen)", "봉지라면 · 라면 (ramen) (x-ramen)"]);
+    // 확인 화면 "카테고리 · 상품군"
+    const confirm = groups.map((entry) => `${entry.categoryName} · ${entry.name}`);
+    for (const texts of [optgroups, options, confirm]) expect(new Set(texts).size).toBe(3);
   });
 
-  it("목록에 없는 카테고리도 상품군 정보로 겹침을 판단", () => {
-    const { groups } = withCategoryLabels([], [group(G, C, "ramen", "a"), group(G2, C2, "ramen_b", "b")]);
-    expect(groups.map((entry) => entry.categoryName)).toEqual(["라면 (ramen)", "라면 (ramen_b)"]);
+  it("목록에 없는 카테고리도 상품군 정보로 표시명", () => {
+    const { groups } = withCategoryLabels([], [group(G, category(C, "ramen", "라면"), "a")]);
+    expect(groups[0]?.categoryName).toBe("라면 (ramen)");
   });
 });
 

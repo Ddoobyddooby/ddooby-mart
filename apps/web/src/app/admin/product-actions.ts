@@ -123,9 +123,9 @@ export async function removeBarcodeAction(productId: string, barcodeId: string):
   );
 }
 
-export async function addAliasAction(productId: string, alias: unknown, productName: unknown): Promise<Result<Alias>> {
+export async function addAliasAction(productId: string, alias: unknown): Promise<Result<Alias>> {
   if (!isUuid(productId) || typeof alias !== "string") return { ok: false, failure: INVALID };
-  const validated = validateAlias(alias, typeof productName === "string" ? productName : undefined);
+  const validated = validateAlias(alias);
   if (!validated.ok) return { ok: false, failure: invalidFields(validated.fieldErrors) };
   return send(
     { method: "POST", path: `/api/v1/admin/products/${productId}/aliases`, body: validated.value },

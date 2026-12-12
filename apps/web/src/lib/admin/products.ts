@@ -15,7 +15,6 @@ import {
   isValidCursor,
   isValidQuantity,
   mapFailure,
-  compactKey,
   normalizeText,
   type BaseUnit,
   type FieldErrors,
@@ -367,8 +366,6 @@ function optionalText(raw: string, field: string, max: number, tooLong: string, 
   return value;
 }
 
-/** 상품·별칭 이름 비교 키: 공백 유무를 무시한다(T07 리뷰 수정, API와 같음). 화면 미리 확인용, 최종 판정은 API. */
-export const nameKey = compactKey;
 
 export type ProductCreateBody = {
   group_id: string;
@@ -517,10 +514,13 @@ export function validateProductPatch(patch: unknown): Validated<Record<string, u
   return { ok: true, value: body };
 }
 
-export function validateAlias(raw: string, productName?: string): Validated<{ alias: string }> {
+/**
+ * 별칭 입력 검증: 정리·필수·길이만. 상품 이름과 같은지는 API(DB 비교 키)가 판정해 422 same_as_name으로 알려 준다
+ * (codex 재리뷰 1 S2-R1: JS와 PostgreSQL의 소문자 변환이 달라 웹이 미리 판정하면 결과가 어긋날 수 있다).
+ */
+export function validateAlias(raw: string): Validated<{ alias: string }> {
   const errors: FieldErrors = {};
   const alias = requiredText(raw, "alias", LABEL_MAX, { required: PRODUCT_MESSAGES.aliasRequired, tooLong: PRODUCT_MESSAGES.aliasTooLong }, errors);
-  if (!errors.alias && productName !== undefined && nameKey(alias) === nameKey(productName)) errors.alias = PRODUCT_MESSAGES.aliasSameAsName;
   return done(errors, { alias });
 }
 
@@ -625,6 +625,7 @@ export function mapAliasFailure(result: Failed): FormFailure {
   return mapFailure(result, {
     conflict: { alias: "이미 등록된 별칭이에요. 공백 유무·대소문자·전각/반각만 다른 별칭도 같은 것으로 봐요." },
     validation: { alias: `별칭을 확인해 주세요. 1~${LABEL_MAX}자이고, 상품 이름과 같으면 안 돼요.` },
+    validationByType: (field, type) => (field === "alias" && type === "same_as_name" ? PRODUCT_MESSAGES.aliasSameAsName : undefined),
     notFound: PRODUCT_NOT_FOUND,
   });
 }
@@ -643,13 +644,11 @@ export function mapStoreProductFailure(result: Failed): FormFailure {
 }
 
 /**
- * 상품군 선택지 글자. 다른 카테고리에 같은 이름(공백 유무·대소문자 무시)의 상품군이 있으면 카테고리 표시명을 붙인다.
+ * 상품군 선택지 글자: 항상 "상품군 · 카테고리 표시명"(categoryName은 withCategoryLabels로 "이름 (code)"가 된 값).
  * 닫힌 선택 상자·키보드 이동·스크린리더는 optgroup 라벨을 읽지 않을 수 있어 선택지 글자만으로 구분되게 한다(codex S2-1).
  */
-export function groupOptionLabel(group: ProductGroup, groups: readonly ProductGroup[]): string {
-  const key = compactKey(group.name);
-  const clash = groups.some((other) => other.categoryId !== group.categoryId && compactKey(other.name) === key);
-  return clash ? `${group.name} · ${group.categoryName}` : group.name;
+export function groupOptionLabel(group: ProductGroup): string {
+  return `${group.name} · ${group.categoryName}`;
 }
 
 /**

@@ -17,6 +17,7 @@ import {
   type Region,
   type Resource,
   type Store,
+  categoryLabel as categoryDisplayName,
 } from "@/lib/admin/catalog";
 import { cn } from "@/lib/utils";
 import { applyUpdate, focusAfterUpdate, itemVisible, mergeById, resolveReload, type FocusRequest } from "@/lib/admin/list-state";
@@ -248,7 +249,7 @@ function regionLabel(regionById: Map<string, Region>, store: Store) {
 
 function categoryLabel(categoryById: Map<string, Category>, group: ProductGroup) {
   const category = categoryById.get(group.categoryId);
-  const name = category?.name ?? group.categoryName;
+  const name = category?.name ?? categoryDisplayName({ code: group.categoryCode, name: group.categoryName });
   return category && !category.active ? `${name} (비활성 카테고리)` : name;
 }
 
@@ -396,7 +397,7 @@ function Summary<R extends Resource>({ resource, item, parentLabel }: { resource
     const store = item as Store;
     rows.push(["지역", parentLabel ?? store.regionCode], ["주소", store.address ?? "없음"]);
   }
-  if (resource === "product-groups") rows.push(["카테고리", parentLabel ?? (item as ProductGroup).categoryName]);
+  if (resource === "product-groups") rows.push(["카테고리", parentLabel ?? categoryDisplayName({ code: (item as ProductGroup).categoryCode, name: (item as ProductGroup).categoryName })]);
   if (resource === "categories") {
     const category = item as Category;
     rows.push(
