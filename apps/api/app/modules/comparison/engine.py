@@ -172,6 +172,16 @@ def unit_price(record: PriceRecord, base: ProductInfo) -> Fraction | None:
     return Fraction(record.sale_price) / received * Fraction(base.base_quantity)
 
 
+def record_unit_price(
+    record: PriceRecord, product: ProductInfo, kind: ComparisonType, base: ProductInfo
+) -> Fraction | None:
+    """P 기준 단위가격(표시·비교 공통). UNIT·SIMILAR는 상품 차원도 P 기준 차원이어야 한다
+    (리뷰 1차 S1-1, 재리뷰 1 S2-R1-2: 비교 불가 기록은 표시 단위가격도 없음)."""
+    if kind != ComparisonType.EXACT and not comparable(product, base):
+        return None
+    return unit_price(record, base)
+
+
 def value_kind(base: ProductInfo) -> ValueKind:
     if base.quantity_unit is not None and base.quantity_unit not in CONVERTIBLE:
         return ValueKind.PER_UNIT
@@ -195,9 +205,7 @@ def comparison_value(
             return None
         if value_kind(base) == ValueKind.PER_UNIT:
             return Fraction(record.sale_price) / received_raw(record)
-    if kind != ComparisonType.EXACT and not comparable(product, base):
-        return None
-    return unit_price(record, base)
+    return record_unit_price(record, product, kind, base)
 
 
 def discount_rate(record: PriceRecord) -> Fraction | None:
@@ -358,7 +366,7 @@ def compare(data: ComparisonInput, now: datetime) -> ComparisonResult:
             freshness=freshness(record, now),
             excluded=excluded,
             value=value if excluded is None else None,
-            unit_price=unit_price(record, base) if priced else None,
+            unit_price=record_unit_price(record, product, kind, base) if priced else None,
             unit_amount=Fraction(record.sale_price, multiplier(record)) if priced else None,
             discount_rate=discount_rate(record),
         )

@@ -13,6 +13,7 @@ from app.modules.comparison.model import (
     ComparisonType,
     Exclusion,
     PriceStatus,
+    ProductInfo,
     SampleStatus,
 )
 from app.modules.comparison.output import decimal2, group_output, percent1, round_half_up, won
@@ -222,3 +223,39 @@ def test_representatives_by_price_id_stores_by_store_id() -> None:
 def test_record_factory_replace_available() -> None:
     assert replace(record(1, 1, 1), sale_price=2).sale_price == 2
     assert uid(1) == P_ID
+
+
+# ── 재리뷰 1 S2-R1-2: 비교 불가 기록은 표시 단위가격도 없음 ──
+
+
+def test_incompatible_record_has_no_display_unit_price() -> None:
+    sim_ml = product(
+        uid(3), quantity="500", unit="mL", origin_key="수입", base_quantity="100", base_unit="mL"
+    )
+    unit_ml = product(uid(4), quantity="1", unit="L", base_quantity="100", base_unit="mL")
+    g_unit = product(uid(5), quantity="1", unit="kg")
+    rows = [
+        record(10, 1, 2000, of=P100G),
+        record(12, 3, 120, of=sim_ml, quantity=Decimal(120), quantity_unit="g"),
+        record(13, 4, 120, of=unit_ml, quantity=Decimal(120), quantity_unit="g"),
+        record(14, 5, 3000, of=g_unit),
+    ]
+    result = run(rows, [P100G, sim_ml, unit_ml, g_unit])
+    for rid in (12, 13):
+        r = result.record(uid(rid))
+        assert r.excluded == Exclusion.UNIT_INCOMPATIBLE
+        assert (r.unit_price, r.value) == (None, None)
+        assert r.sale_price == 120  # 원 판매가는 유지
+    assert result.record(uid(10)).unit_price == Fraction(400)
+    assert result.record(uid(14)).unit_price == Fraction(300)
+
+
+def test_exact_per_unit_kept() -> None:
+    p = product(quantity="1", unit="bunch", base_quantity="1", base_unit="ea")
+    r = run([record(1, 1, 3000, of=p)], [p]).record(uid(1))
+    assert (r.excluded, r.value) == (None, Fraction(3000))
+    assert result_kind(p) == "PER_UNIT"
+
+
+def result_kind(p: ProductInfo) -> str:
+    return run([record(1, 1, 3000, of=p)], [p]).group(EXACT, REG).value_kind.value

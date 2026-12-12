@@ -7,9 +7,11 @@
 - 범위(보완 3-6): 기준 상품과 같은 상품군의 상품 전부, 요청 지역 마트의 마트별 상품에 붙은 가격 중
   **정정 체인 최신본**(`superseded_at IS NULL`, 철회된 최신본 포함). 실효 비활성 매핑의 기록도
   넘겨 제외 사유를 만든다. 다른 지역 마트·다른 상품군은 읽지 않는다
-- 읽기 창(리뷰 1차 claude S2-1): 통계 후보가 될 수 있는 기록 = `observed_at >= now - 7일`(경계 포함)
-  또는 now가 연결 행사 기간 안인 행사가. 그 밖의 기록은 (마트별 상품, 가격 묶음)마다 가장 최근
-  1건만(재확인 필요 표시용). 철회·비활성 매핑 기록도 같은 범위다. 가격 묶음 매핑은
+- 읽기 창(리뷰 1차 claude S2-1): 통계 후보가 될 수 있는 기록 = `observed_at >= now - 168시간`(경계
+  포함, 하한은 Python에서 절대 시각으로 계산해 세션 TimeZone과 무관) 또는 now가 연결 행사 기간
+  안인 행사가. 그 밖의 기록은 (마트별 상품, 가격 묶음)마다 (a) 철회되지 않은 최신본 중 가장 최근
+  1건(재확인 표시) + (b) 전체 중 가장 최근 1건(감사)(재리뷰 1 S2-R1-1). 비활성 매핑 기록도
+  같은 범위다. 가격 묶음 매핑은
   `engine.BUCKET_OF`와 같다(테스트가 확인)
 - 해석할 수 없는 시각(±infinity, Python datetime 범위 밖)은 행 단위로 `unreadable_time` 표시하고
   나머지 행은 그대로 계산한다(리뷰 1차 codex S2-1)
@@ -24,6 +26,7 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
+from app.modules.comparison.engine import STALE_AFTER
 from app.modules.comparison.model import (
     UNREADABLE_OBSERVED,
     ComparisonInput,
@@ -64,7 +67,7 @@ with base as (
     from maps m
     join app.price_records pr
       on pr.store_product_id = m.id and pr.store_id = m.store_id and pr.superseded_at is null
-     and pr.observed_at >= %(now)s::timestamptz - interval '7 days'
+     and pr.observed_at >= %(since)s::timestamptz
   union
   -- 창 안 2: now가 연결 행사 기간 안인 행사가(관측 나이 무관)
   select pr.id, m.product_id, m.mapping_active
@@ -76,17 +79,20 @@ with base as (
       on pr.promotion_id = pm.id and pr.store_id = m.store_id and pr.store_product_id = m.id
      and pr.superseded_at is null and pr.price_type = 'PROMOTION'
   union
-  -- 창 밖: (마트별 상품, 가격 묶음)마다 가장 최근 1건(재확인 필요 표시용)
+  -- 창 밖: (마트별 상품, 가격 묶음)마다 (a) 철회되지 않은 최신본 중 가장 최근 1건(재확인 표시)
+  --        + (b) 전체 중 가장 최근 1건(감사). 같으면 UNION이 1건으로 합친다
   select x.id, m.product_id, m.mapping_active
     from maps m
    cross join (values ('REGULAR'), ('PROMOTION'), ('CONDITIONAL')) b(bucket)
+   cross join (values (true), (false)) k(live)
    cross join lateral (
      select pr.id
        from app.price_records pr
        left join app.promotions pm on pm.id = pr.promotion_id
       where pr.store_product_id = m.id and pr.store_id = m.store_id
         and pr.superseded_at is null
-        and pr.observed_at < %(now)s::timestamptz - interval '7 days'
+        and pr.observed_at < %(since)s::timestamptz
+        and (not k.live or pr.revoked_at is null)
         and case pr.price_type when 'REGULAR' then 'REGULAR' when 'PROMOTION' then 'PROMOTION'
                  else 'CONDITIONAL' end = b.bucket
         and not coalesce(pr.price_type = 'PROMOTION'
@@ -229,7 +235,14 @@ def load_comparison_input(
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now는 시간대가 있는 시각이어야 합니다")
-    params = {"product_id": product_id, "region_id": region_id, "now": now}
+    # 창 하한은 Python에서 절대 시각으로 계산해 넘긴다. SQL의 interval '7 days'는 세션 TimeZone의
+    # 일광 절약 시간에 따라 168시간이 아니게 된다(재리뷰 1 S1-R1-1). 엔진과 같은 상수를 쓴다
+    params = {
+        "product_id": product_id,
+        "region_id": region_id,
+        "now": now,
+        "since": now - STALE_AFTER,
+    }
     with conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute(_QUERY, params).fetchone()
     assert row is not None

@@ -5,7 +5,7 @@ codex 사전 전략 4절 L01~L06. 기대값은 손계산(기준 100g, 120g 1팩)
 
 import uuid
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -21,6 +21,7 @@ from app.modules.comparison.model import (
     ComparisonResult,
     ComparisonType,
     Exclusion,
+    PriceStatus,
 )
 from app.modules.comparison.output import decimal2
 from tests.comparison.factories import N
@@ -288,6 +289,44 @@ def test_window_reads_recent_and_latest_outside_per_bucket(adb: Conn, aworld: Wo
     assert result.record(member).excluded == Exclusion.STALE
     assert result.record(revoked_old).excluded == Exclusion.REVOKED
     assert result.group(EXACT, Bucket.PROMOTION).representatives == (promo_old,)
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Seoul", "America/New_York"])
+def test_window_is_absolute_168_hours_in_any_session_zone(
+    adb: Conn, aworld: World, zone: str
+) -> None:
+    """재리뷰 1 S1-R1-1: 뉴욕 DST 시작(2026-03-08) 직후에도 창 하한은 정확히 168시간 전."""
+    w = aworld
+    now = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    edge = now - timedelta(hours=168)
+    a = price(adb, w, 1200, observed_at=edge)  # 정확히 168시간: 창 안, KST 03-03
+    b = price(adb, w, 2400, observed_at=edge + timedelta(minutes=30))  # 같은 KST 날, 더 비쌈
+    c = price(adb, w, 600, observed_at=edge - timedelta(microseconds=1))  # 168시간+1µs
+    adb.execute(sql.SQL("set local timezone = {}").format(sql.Literal(zone)))
+    data = load_comparison_input(adb, w.product, w.region, now)
+    assert data is not None
+    assert {r.id for r in data.records} == {a, b, c}
+    result = compare(data, now)
+    g = result.group(EXACT, Bucket.REGULAR)
+    assert g.representatives == (a,) and s2(g.single) == "1000.00"  # D1: 같은 날 → 낮은 값
+    assert result.record(b).excluded is None
+    assert result.record(c).excluded == Exclusion.STALE
+
+
+def test_window_outside_keeps_live_and_audit(adb: Conn, aworld: World) -> None:
+    """재리뷰 1 S2-R1-1: 창 밖 묶음마다 철회되지 않은 최근 1건 + 전체 최근 1건."""
+    w = aworld
+    live = price(adb, w, 1200, observed_at=N - timedelta(days=9))
+    gone = price(adb, w, 600, observed_at=N - timedelta(days=8))
+    revoke(adb, w, gone)
+    price(adb, w, 1100, observed_at=N - timedelta(days=10))  # 더 오래된 유효 관측: 안 읽음
+    data = load_comparison_input(adb, w.product, w.region, N)
+    assert data is not None
+    assert {r.id for r in data.records} == {live, gone}
+    result = compare(data, N)
+    assert result.record(live).status == PriceStatus.STALE
+    assert result.record(live).excluded == Exclusion.STALE
+    assert result.record(gone).excluded == Exclusion.REVOKED
 
 
 def test_window_bucket_mapping_matches_engine() -> None:
