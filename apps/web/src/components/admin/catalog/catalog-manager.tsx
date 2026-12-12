@@ -13,9 +13,11 @@ import {
   type Category,
   type ItemOf,
   type Page,
+  type ProductGroup,
   type Region,
   type Resource,
   type Store,
+  categoryLabel as categoryDisplayName,
 } from "@/lib/admin/catalog";
 import { cn } from "@/lib/utils";
 import { applyUpdate, focusAfterUpdate, itemVisible, mergeById, resolveReload, type FocusRequest } from "@/lib/admin/list-state";
@@ -25,6 +27,7 @@ const LABELS: Record<Resource, { noun: string; object: string; subject: string }
   regions: { noun: "지역", object: "지역을", subject: "지역이" },
   stores: { noun: "마트", object: "마트를", subject: "마트가" },
   categories: { noun: "카테고리", object: "카테고리를", subject: "카테고리가" },
+  "product-groups": { noun: "상품군", object: "상품군을", subject: "상품군이" },
 };
 
 /** 비활성화 확인 문구(사용자 결정 2026-12-11: 데이터 보존, 재활성화하면 다시 보임). */
@@ -32,15 +35,19 @@ const DEACTIVATE_NOTE: Record<Resource, string> = {
   regions: "이 지역과 지역 안의 마트가 소비자 화면에서 빠져요. 데이터는 남고, 다시 활성화하면 보여요.",
   stores: "소비자 화면과 가격 비교에서 빠지고 새 가격을 입력할 수 없어요. 데이터는 남고, 다시 활성화하면 보여요.",
   categories: "소비자 화면의 카테고리 목록에서 빠져요. 데이터는 남고, 다시 활성화하면 보여요.",
+  "product-groups": "이 상품군과 상품군 안의 상품이 소비자 화면에서 빠져요. 데이터는 남고, 다시 활성화하면 보여요.",
 };
 
 type Props<R extends Resource> = {
   resource: R;
   initialPage: Page<ItemOf<R>>;
   filter: ActiveFilter;
-  regionId?: string;
+  /** 부모 범위 필터: 마트 지역 또는 상품군 카테고리 */
+  scopeId?: string;
   /** 마트: 지역 선택·이름 표시용(비활성 포함 전체) */
   regions?: Region[];
+  /** 상품군: 카테고리 선택·이름 표시용(비활성 포함 전체) */
+  categories?: Category[];
 };
 
 /**
@@ -50,7 +57,7 @@ type Props<R extends Resource> = {
  */
 const PARTIAL_RELOAD = "목록이 바뀌는 중이라 최신 순서로 다시 불러오지 못했어요. 새로고침하면 최신 목록을 볼 수 있어요.";
 
-export function CatalogManager<R extends Resource>({ resource, initialPage, filter, regionId, regions = [] }: Props<R>) {
+export function CatalogManager<R extends Resource>({ resource, initialPage, filter, scopeId, regions = [], categories = [] }: Props<R>) {
   const [items, setItems] = useState<ItemOf<R>[]>(initialPage.items);
   const [cursor, setCursor] = useState<string | null>(initialPage.nextCursor);
   const [creating, setCreating] = useState(false);
@@ -82,7 +89,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
   function reload(shown: ItemOf<R>[], track?: { id: string; visible: boolean; prevIds: string[]; message: string }) {
     const count = shown.length;
     startReload(async () => {
-      const result = await reloadAction(resource, filter, count, regionId);
+      const result = await reloadAction(resource, filter, count, scopeId);
       if (!result.ok) return setMoreError(result.message);
       // 미완료면 받은 결과를 버리고 지금 화면(바꾼 행만 반영된 펼침 상태)과 기존 커서를 둔다(리뷰 codex S2-R4)
       const outcome = resolveReload(
@@ -117,7 +124,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
 
   function onCreated(item: ItemOf<R>) {
     closeCreate();
-    const visible = itemVisible(resource, item, filter, regionId);
+    const visible = itemVisible(resource, item, filter, scopeId);
     const shown = visible ? [item, ...items.filter((entry) => entry.id !== item.id)] : items;
     setItems(shown);
     setStatus(`‘${item.name}’ ${object} 등록했어요.${visible ? "" : " 지금 필터에는 보이지 않아요."}`);
@@ -125,7 +132,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
   }
 
   function onUpdated(item: ItemOf<R>, message: string, action: "edit" | "toggle") {
-    const result = applyUpdate(items, item, itemVisible(resource, item, filter, regionId));
+    const result = applyUpdate(items, item, itemVisible(resource, item, filter, scopeId));
     focusRequest.current = focusAfterUpdate(result, item.id, action);
     setItems(result.items);
     setFocusTick((n) => n + 1);
@@ -142,7 +149,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
     if (!cursor) return;
     setMoreError(null);
     startLoadMore(async () => {
-      const result = await loadMoreAction(resource, filter, cursor, regionId);
+      const result = await loadMoreAction(resource, filter, cursor, scopeId);
       if (!result.ok) return setMoreError(result.message);
       // 재적재와 같은 규칙: 같은 ID는 새로 받은 값·위치로 한 행만(리뷰 codex S2-R4)
       setItems((current) => mergeById(current, result.page.items));
@@ -151,6 +158,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
   }
 
   const regionById = new Map(regions.map((region) => [region.id, region]));
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
 
   return (
     <div className="flex flex-col gap-4">
@@ -166,6 +174,7 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
           <ItemForm
             resource={resource}
             regions={regions}
+            categories={categories}
             onSaved={onCreated}
             onCancel={closeCreate}
           />
@@ -191,7 +200,14 @@ export function CatalogManager<R extends Resource>({ resource, initialPage, filt
               resource={resource}
               item={item}
               regions={regions}
-              regionLabel={resource === "stores" ? regionLabel(regionById, item as Store) : undefined}
+              categories={categories}
+              parentLabel={
+                resource === "stores"
+                  ? regionLabel(regionById, item as Store)
+                  : resource === "product-groups"
+                    ? categoryLabel(categoryById, item as ProductGroup)
+                    : undefined
+              }
               onUpdated={onUpdated}
             />
           ))}
@@ -231,15 +247,22 @@ function regionLabel(regionById: Map<string, Region>, store: Store) {
   return region.active ? region.name : `${region.name} (비활성 지역)`;
 }
 
+function categoryLabel(categoryById: Map<string, Category>, group: ProductGroup) {
+  const category = categoryById.get(group.categoryId);
+  const name = category?.name ?? categoryDisplayName({ code: group.categoryCode, name: group.categoryName });
+  return category && !category.active ? `${name} (비활성 카테고리)` : name;
+}
+
 type RowProps<R extends Resource> = {
   resource: R;
   item: ItemOf<R>;
   regions: Region[];
-  regionLabel?: string;
+  categories: Category[];
+  parentLabel?: string;
   onUpdated: (item: ItemOf<R>, message: string, action: "edit" | "toggle") => void;
 };
 
-function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onUpdated }: RowProps<R>) {
+function ItemRow<R extends Resource>({ resource, item, regions, categories, parentLabel, onUpdated }: RowProps<R>) {
   const [mode, setMode] = useState<"view" | "edit" | "confirm">("view");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -291,7 +314,7 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
             </h3>
             <StatusBadge active={item.active} />
           </div>
-          <Summary resource={resource} item={item} regionLabel={regionLabel} />
+          <Summary resource={resource} item={item} parentLabel={parentLabel} />
         </div>
         {mode === "view" ? (
           <div className="flex shrink-0 gap-2">
@@ -311,6 +334,7 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
             resource={resource}
             item={item}
             regions={regions}
+            categories={categories}
             onSaved={(saved) => {
               setMode("view");
               onUpdated(saved, `‘${saved.name}’ ${object} 저장했어요.`, "edit");
@@ -366,13 +390,14 @@ function ItemRow<R extends Resource>({ resource, item, regions, regionLabel, onU
   );
 }
 
-function Summary<R extends Resource>({ resource, item, regionLabel }: { resource: R; item: ItemOf<R>; regionLabel?: string }) {
+function Summary<R extends Resource>({ resource, item, parentLabel }: { resource: R; item: ItemOf<R>; parentLabel?: string }) {
   const rows: [string, string][] = [];
   if (resource === "regions") rows.push(["코드", (item as Region).code]);
   if (resource === "stores") {
     const store = item as Store;
-    rows.push(["지역", regionLabel ?? store.regionCode], ["주소", store.address ?? "없음"]);
+    rows.push(["지역", parentLabel ?? store.regionCode], ["주소", store.address ?? "없음"]);
   }
+  if (resource === "product-groups") rows.push(["카테고리", parentLabel ?? categoryDisplayName({ code: (item as ProductGroup).categoryCode, name: (item as ProductGroup).categoryName })]);
   if (resource === "categories") {
     const category = item as Category;
     rows.push(

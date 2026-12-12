@@ -8,7 +8,10 @@
  */
 import { buildUpstreamHeaders, buildUpstreamUrl, isAdminPath, newRequestId, upstreamAccessToken } from "@/lib/api-proxy";
 
-export type ApiErrorDetail = { loc: (string | number)[]; message: string; type: string };
+/** productId: 바코드 중복 409에서 이미 연결된 상품(T07 계약 보완 1). UUID일 때만 꺼낸다. */
+export type ApiErrorDetail = { loc: (string | number)[]; message: string; type: string; productId?: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type ApiErrorBody = { code: string; details: ApiErrorDetail[] };
 
 export type AdminApiResult =
@@ -16,7 +19,7 @@ export type AdminApiResult =
   | { ok: false; status: number | null; error: ApiErrorBody | null };
 
 export type AdminApiRequest = {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   /** /api/v1/admin/... 형태. 각 세그먼트는 호출 쪽이 검증한 값이어야 한다. */
   path: string;
   query?: Record<string, string | undefined>;
@@ -81,9 +84,11 @@ export function parseErrorBody(payload: unknown): ApiErrorBody | null {
   if (Array.isArray(details)) {
     for (const item of details) {
       if (typeof item !== "object" || item === null) continue;
-      const { loc, message, type } = item as { loc?: unknown; message?: unknown; type?: unknown };
+      const { loc, message, type, product_id: productId } = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown };
       if (!Array.isArray(loc) || !loc.every((part) => typeof part === "string" || typeof part === "number")) continue;
-      parsed.push({ loc, message: typeof message === "string" ? message : "", type: typeof type === "string" ? type : "" });
+      const detail: ApiErrorDetail = { loc, message: typeof message === "string" ? message : "", type: typeof type === "string" ? type : "" };
+      if (typeof productId === "string" && UUID.test(productId)) detail.productId = productId;
+      parsed.push(detail);
     }
   }
   return { code, details: parsed };

@@ -37,6 +37,17 @@ describe("callAdminApi 요청 구성", () => {
     expect([...headers.keys()].sort()).toEqual(["accept", "authorization", "content-type", "x-request-id"]);
   });
 
+  it("DELETE(바코드·별칭 떼기, T07): 본문 없이 보내고 204 빈 응답은 data null", async () => {
+    const { fetchImpl, deps } = setup(new Response(null, { status: 204 }));
+    const path = "/api/v1/admin/products/11111111-1111-4111-8111-111111111111/barcodes/22222222-2222-4222-8222-222222222222";
+    const result = await callAdminApi({ method: "DELETE", path }, deps);
+    expect(result).toEqual({ ok: true, status: 204, data: null });
+    const [, init] = fetchImpl.mock.calls[0]!;
+    expect(init.method).toBe("DELETE");
+    expect(init.body).toBeUndefined();
+    expect((init.headers as Headers).get("authorization")).toBe("Bearer tok-123");
+  });
+
   it("쿼리: undefined 값은 빼고 인코딩한다", async () => {
     const { fetchImpl, deps } = setup(json(200, {}));
     await callAdminApi(
@@ -112,5 +123,23 @@ describe("callAdminApi 응답 처리", () => {
     });
     expect(parseErrorBody({ error: { details: [] } })).toBeNull();
     expect(parseErrorBody("x")).toBeNull();
+  });
+});
+
+describe("parseErrorBody: 바코드 409 product_id(T07 계약 보완 1)", () => {
+  it("details 항목의 product_id는 UUID일 때만 꺼낸다", () => {
+    const id = "55555555-5555-4555-8555-555555555555";
+    const body = parseErrorBody({
+      error: {
+        code: "CONFLICT",
+        message: "m",
+        details: [
+          { loc: ["body", "code"], type: "duplicate", message: "x", product_id: id },
+          { loc: ["body", "code"], type: "duplicate", message: "x", product_id: "javascript:alert(1)" },
+          { loc: ["body", "code"], type: "duplicate", message: "x", product_id: 3 },
+        ],
+      },
+    });
+    expect(body?.details.map((detail) => detail.productId)).toEqual([id, undefined, undefined]);
   });
 });

@@ -57,10 +57,14 @@
   - QA(2026-12-11~12): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1 2: 응답 뒤 커밋, 커서 길이) → 수정 1~2차·재리뷰 2회 → 재리뷰 2회차 codex 보류(S2-R3 비정규 이름 커서, S2-R4 재적재 중복)·claude-review RR2-1(커서 서로게이트 500) → 수정 3~6차 → RR2-1 claude-main 테스트로 해제, S2-R3·S2-R4 codex 해제 확인 3차로 해제. 원문 [codex](../.codex-out/T06-review.md)·[claude-review](../.claude-out/T06-review.md).
   - 넘김: T07·T08은 같은 `DB` 의존성(응답 전 커밋)과 `integrity.RULES`를 재사용. T08 가격 입력 차단·비교는 `stores.active AND regions.active`. main 반영 뒤 migration 변경은 새 파일로만.
 
-- [ ] **T07** claude-1/2 — 상품군/표준/마트별 상품, 속성 및 바코드 unique, 수동 등록
+- [x] **T07** claude-1/2 — 상품군/표준/마트별 상품, 속성 및 바코드 unique, 수동 등록
   - 선행: T06; 담당 경로 후보: `product modules and admin UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 오매칭.
+  - 결정(2026-12-12 사용자): 매장 내 바코드 등록 거부, 바코드 없는 상품은 같은 상품군·이름·브랜드·규격이면 중복 거부(띄어쓰기·대소문자·전각 차이 무시, 원산지·등급 다르면 다른 상품), 유형·규격 등록 후 불변, 재리뷰 상한 2회 → 3회(PR #17) → SPEC 6절. claude-main: 원산지·속성 불변, 규격 의미(총량 = 용량 × 입수, 개 단위는 입수 1, 단·망·팩은 FRESH만), 단위 차원 일치, 속성 키 grade·variety·storage, 바코드·별칭만 DELETE, 실효 활성(상품 = 상품∧상품군∧카테고리, 마트별 상품 = 매핑∧상품 실효∧마트 실효), 상품군 이름에도 공백 무시 키, 커서 상한 2048, 공개 상품 목록·검색은 T22.
+  - 확인 메모(2026-12-12): API(claude-2, PR #16) 상품군·상품·바코드·별칭·마트별 상품 관리, 공개 상품 상세·바코드 조회, `app.product_text_key`(NFKC → 공백 제거 → NFKC → lower → NFKC) 고유 인덱스, 불변 열 권한·트리거, 단위 호환 트리거, GS1 매장 내·회사 내부용(§2.1.11.3 U.P.C. Company Prefix 001000~007999)·쿠폰 범위 CHECK, 기존 행 위반 시 migration 실패, 이관 전 확인 rollback 블록 → [API 계약](api/contract.md)·[스키마](db/schema.md). DB·Auth 포함 api:check 1143 통과·건너뜀 0(claude-2 3회, claude-main 3회 재실행), db:reset 2회·db diff 없음. 웹(claude-1, PR #15) `/admin/product-groups`·`/admin/products`·`/new`·`/[id]` → [T07-admin](design/T07-admin/README.md), 261 통과. 실제 API 통합 2회(claude-1) 통과. 테스트 결함 1건(T05 토큰 nbf 값을 수집 시점에 계산 → 스위트가 60초를 넘으면 실패)을 claude-main 재실행에서 찾아 수정(083ebb9, 전문 리뷰 생략: 테스트만 변경, 되돌림 재현 테스트 포함). 미확인: 운영 PG 버전·`pg_c_utf8`(R01), UPC-E 8자리는 EAN-8과 구분 불가라 거부(T24 스캐너가 UPC-A로 펼침), 관리자 q 검색 인덱스 없음(T22), 상품 목록 행에 카테고리 미표시(같은 이름 카테고리·상품군일 때, 후속 후보), 이름을 기존 별칭과 같게 바꾸는 PATCH 허용(T22에서 상품 ID 단위로 합침).
+  - QA(2026-12-12): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1-1 GS1 회사 내부용 RCN-12 누락, S1-2 띄어쓰기 유무)·claude-review 반영 보류(S1-1 띄어쓰기) → 수정 1차 → 재리뷰 1: claude-review 통과, codex S1-2 유지(분해형 한글 + 공백) → 수정 2차 → 재리뷰 2: claude-review 통과, codex 새 보류 S2-R2(이관 전 확인 절차가 함수를 남겨 migration 42723) → 수정 3차 → 재리뷰 3(상한 3회로 변경 후) codex **통과**. 원문 [codex](../.codex-out/T07-review.md)·[claude-review](../.claude-out/T07-review.md).
+  - 넘김: T08 가격 입력 차단은 마트별 상품 `effective_active`(매핑∧상품∧상품군∧카테고리∧마트∧지역) 기준, 단위가격 계산은 실효 기준 단위. T22 소비자 검색·별칭 중복 합치기·검색 인덱스. T24 UPC-E → UPC-A 펼침.
 
 - [ ] **T08** claude-1/2 — 가격 입력·정정·철회·출처 및 이력, 트랜잭션 검증
   - 선행: T07; 담당 경로 후보: `pricing/promotion modules and admin UI`
@@ -207,6 +211,7 @@
   - QA: 게이트 확인.
   - 공개 전 확인(T05 넘김): 관리자 2단계 인증, 로그인 시도 제한, 운영 Auth 설정 점검 목록(docs/DEVELOPMENT.md).
   - 공개 전 확인(T06 넘김): 운영 DB가 PostgreSQL 17 이상이고 `pg_c_utf8` collation(provider `b`)이 있는지, 운영 이관 전 이름·주소 정규형 확인 쿼리 3종([스키마](db/schema.md)), `--include-seed` 금지.
+  - 공개 전 확인(T07 넘김): 운영 데이터에 T07 migration을 적용하기 전에 [스키마](db/schema.md) "T07 이관 전 확인" 블록(begin → pg_temp 함수 → 확인 1)~5) → rollback)을 그대로 실행해 모두 0행인지 확인.
 
 ## v0.4 — 스마트 장보기
 

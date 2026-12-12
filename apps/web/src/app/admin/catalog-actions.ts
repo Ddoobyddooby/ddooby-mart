@@ -11,6 +11,7 @@ import {
   parseItem,
   validateCategoryCreate,
   validatePatch,
+  validateProductGroupCreate,
   validateRegionCreate,
   validateStoreCreate,
   type ActiveFilter,
@@ -24,7 +25,7 @@ import { collectPages } from "@/lib/admin/list-state";
 import { adminLoginHref } from "@/lib/admin/redirect";
 
 /**
- * 지역·마트·카테고리 변경 서버 액션(T06).
+ * 지역·마트·카테고리(T06)·상품군(T07) 변경 서버 액션.
  * 방식: 서버 액션 → 서버에서 FastAPI 호출(claude-main 승인 2026-12-11).
  * - Next.js가 서버 액션 요청의 Origin을 확인한다(CSRF). 토큰은 서버에서만 다루고 브라우저 JS에는 없다.
  * - 호출 규칙(관리자 경로만 토큰, 최소 헤더, no-store)은 lib/admin/api.ts → lib/api-proxy.ts 공통 함수.
@@ -59,6 +60,7 @@ function toStringRecord(input: unknown): Record<string, unknown> | null {
 function validateCreate(resource: Resource, input: Record<string, unknown>) {
   if (resource === "regions") return validateRegionCreate(input);
   if (resource === "stores") return validateStoreCreate(input);
+  if (resource === "product-groups") return validateProductGroupCreate(input);
   return validateCategoryCreate(input);
 }
 
@@ -111,12 +113,12 @@ export async function loadMoreAction<R extends Resource>(
   resource: R,
   filter: ActiveFilter,
   cursor: string,
-  regionId?: string,
+  scopeId?: string,
 ): Promise<LoadMoreResult<R>> {
   if (!isResource(resource) || !isValidCursor(cursor)) return { ok: false, message: INVALID.formError ?? "" };
   if (filter !== "all" && filter !== "active" && filter !== "inactive") return { ok: false, message: INVALID.formError ?? "" };
-  if (regionId !== undefined && !isUuid(regionId)) return { ok: false, message: INVALID.formError ?? "" };
-  const result = await listResource(resource, { filter, cursor, regionId });
+  if (scopeId !== undefined && !isUuid(scopeId)) return { ok: false, message: INVALID.formError ?? "" };
+  const result = await listResource(resource, { filter, cursor, scopeId });
   if (result.ok) return { ok: true, page: result.page };
   if (result.status === 401) redirect(adminLoginHref(`/admin/${resource}`));
   if (result.status === 403) return { ok: false, message: "이 계정에는 관리자 권한이 없어요." };
@@ -134,18 +136,18 @@ export async function reloadAction<R extends Resource>(
   resource: R,
   filter: ActiveFilter,
   count: number,
-  regionId?: string,
+  scopeId?: string,
 ): Promise<ReloadResult<R>> {
   const invalid = { ok: false as const, message: INVALID.formError ?? "" };
   if (!isResource(resource) || !Number.isInteger(count) || count < 0) return invalid;
   if (filter !== "all" && filter !== "active" && filter !== "inactive") return invalid;
-  if (regionId !== undefined && !isUuid(regionId)) return invalid;
+  if (scopeId !== undefined && !isUuid(scopeId)) return invalid;
 
   const target = Math.min(Math.max(count, PAGE_LIMIT), RELOAD_MAX_ITEMS);
   // ID로 합치고 고유 행 수로 target을 센다(리뷰 codex S2-R4). 상한: target 페이지 수 + 여유 5쪽
   const result = await collectPages(
     async (cursor, limit) => {
-      const page = await listResource(resource, { filter, cursor, regionId, limit });
+      const page = await listResource(resource, { filter, cursor, scopeId, limit });
       return page.ok ? page : { ok: false as const, error: page.status };
     },
     target,

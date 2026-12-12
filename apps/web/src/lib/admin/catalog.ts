@@ -1,12 +1,12 @@
 /**
- * 관리자 지역·마트·카테고리(T06) 순수 함수: 응답 파싱, 입력 검증, 요청 본문 만들기, API 오류 → 화면 오류 매핑.
+ * 관리자 지역·마트·카테고리(T06)·상품군(T07) 순수 함수: 응답 파싱, 입력 검증, 요청 본문 만들기, API 오류 → 화면 오류 매핑.
  * 계약: claude-main T06 공통 계약(2026-12-11) + 보완(최종). 형식 규칙은 T04 DB CHECK와 같다.
  * 수량은 DecimalStr 문자열 그대로 주고받는다(산술 없음, SPEC 6절).
  */
 import type { AdminApiResult, ApiErrorDetail } from "@/lib/admin/api";
 import { formatDecimal } from "@/lib/money";
 
-export const RESOURCES = ["regions", "stores", "categories"] as const;
+export const RESOURCES = ["regions", "stores", "categories", "product-groups"] as const;
 export type Resource = (typeof RESOURCES)[number];
 
 export const BASE_UNITS = ["g", "mL", "ea"] as const;
@@ -30,7 +30,37 @@ export type Category = {
   sortOrder: number;
   active: boolean;
 };
-export type ItemOf<R extends Resource> = R extends "regions" ? Region : R extends "stores" ? Store : Category;
+/** 상품군(T07 계약 B). category_id는 생성 후 변경 불가. */
+export type ProductGroup = {
+  id: string;
+  categoryId: string;
+  categoryCode: string;
+  categoryName: string;
+  name: string;
+  active: boolean;
+};
+export type ItemOf<R extends Resource> = R extends "regions"
+  ? Region
+  : R extends "stores"
+    ? Store
+    : R extends "categories"
+      ? Category
+      : ProductGroup;
+
+/**
+ * 부모 범위 필터: 마트는 지역(region_id), 상품군은 카테고리(category_id). 목록 쿼리 이름과 항목의 부모 ID.
+ * 부모는 생성 후 바뀌지 않는다(계약).
+ */
+export const SCOPE_PARAM: Partial<Record<Resource, "region_id" | "category_id">> = {
+  stores: "region_id",
+  "product-groups": "category_id",
+};
+
+export function scopeOf<R extends Resource>(resource: R, item: ItemOf<R>): string | null {
+  if (resource === "stores") return (item as Store).regionId;
+  if (resource === "product-groups") return (item as ProductGroup).categoryId;
+  return null;
+}
 
 export type Page<T> = { items: T[]; nextCursor: string | null };
 
@@ -48,9 +78,9 @@ export const NAME_MAX = 100;
 export const ADDRESS_MAX = 300;
 /**
  * 커서는 서버가 만든 불투명 값이라 웹은 내용·형식을 보지 않고 그대로 돌려준다.
- * 상한은 계약(docs/api/contract.md 4절)의 1024자만 따른다(2026-12-11 512 → 1024, 커서에 정렬 키 포함). 계약 상한이 바뀌면 이 값만 맞춘다.
+ * 상한은 계약(docs/api/contract.md 4절)의 2048자만 따른다(2026-12-11 512 → 1024, 2026-12-12 T07 계약 보완 2로 2048. 커서에 정렬 키 포함). 계약 상한이 바뀌면 이 값만 맞춘다.
  */
-export const CURSOR_MAX = 1024;
+export const CURSOR_MAX = 2048;
 export const PAGE_LIMIT = 20;
 
 export function isUuid(value: unknown): value is string {
@@ -73,7 +103,7 @@ export function isValidCursor(value: unknown): value is string {
  * 공백 문자: API(Python `str.isspace`, 정규식 `\s`)와 같은 집합. JS `\s`는 U+FEFF를 포함하고 U+001C~U+001F·U+0085를
  * 빼서 API와 결과가 달라지므로 직접 적는다.
  */
-const WS = "\\t\\n\\v\\f\\r\\u001c-\\u001f \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+export const WS = "\\t\\n\\v\\f\\r\\u001c-\\u001f \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const WS_RUN = new RegExp(`[${WS}]+`, "g");
 const WS_EDGES = new RegExp(`^[${WS}]+|[${WS}]+$`, "g");
 /**
@@ -87,6 +117,33 @@ export function normalizeText(value: string): string {
   return value.replace(WS_RUN, " ").replace(WS_EDGES, "");
 }
 
+type CategoryRef = { id: string; code: string; name: string };
+
+/**
+ * 카테고리 id → 표시명. 항상 "이름 (code)"(codex S2-1·재리뷰 1). DB는 code가 다르면 같은 이름을 허용하고, 이름에
+ * "라면 (ramen)"처럼 다른 카테고리의 표시명을 그대로 쓸 수도 있다. code는 고유하고 공백·괄호를 쓰지 않으므로
+ * 끝의 "(code)"가 같으면 같은 카테고리다 → 표시명이 같으면 항상 같은 카테고리.
+ */
+export function categoryLabels(refs: readonly CategoryRef[]): Map<string, string> {
+  return new Map(refs.map((ref) => [ref.id, categoryLabel(ref)]));
+}
+
+export function categoryLabel(ref: { code: string; name: string }): string {
+  return `${ref.name} (${ref.code})`;
+}
+
+/** 화면에 넘기기 전에 카테고리 이름·상품군의 카테고리 이름을 표시명 "이름 (code)"로 바꾼다. */
+export function withCategoryLabels(categories: Category[], groups: ProductGroup[] = []): { categories: Category[]; groups: ProductGroup[] } {
+  const labels = categoryLabels([
+    ...categories,
+    ...groups.map((group) => ({ id: group.categoryId, code: group.categoryCode, name: group.categoryName })),
+  ]);
+  return {
+    categories: categories.map((category) => ({ ...category, name: labels.get(category.id) ?? category.name })),
+    groups: groups.map((group) => ({ ...group, categoryName: labels.get(group.categoryId) ?? group.categoryName })),
+  };
+}
+
 /** 주소 정리(API와 같음): 앞뒤 공백만 제거, 안쪽 연속 공백은 그대로(리뷰 claude S3-4). */
 export function trimText(value: string): string {
   return value.replace(WS_EDGES, "");
@@ -96,7 +153,7 @@ export function hasInvisibleChars(value: string): boolean {
   return INVISIBLE.test(value);
 }
 
-function charLength(value: string): number {
+export function charLength(value: string): number {
   return [...value].length;
 }
 
@@ -130,10 +187,19 @@ export function parseCategory(raw: unknown): Category | null {
   return { id, code, name, baseQuantity, baseUnit: baseUnit as BaseUnit, sortOrder, active };
 }
 
+export function parseProductGroup(raw: unknown): ProductGroup | null {
+  if (!isRaw(raw)) return null;
+  const { id, category_id: categoryId, category_code: categoryCode, category_name: categoryName, name, active } = raw;
+  if (typeof id !== "string" || typeof categoryId !== "string" || typeof categoryCode !== "string") return null;
+  if (typeof categoryName !== "string" || typeof name !== "string" || typeof active !== "boolean") return null;
+  return { id, categoryId, categoryCode, categoryName, name, active };
+}
+
 const PARSERS: { [R in Resource]: (raw: unknown) => ItemOf<R> | null } = {
   regions: parseRegion,
   stores: parseStore,
   categories: parseCategory,
+  "product-groups": parseProductGroup,
 };
 
 export function parseItem<R extends Resource>(resource: R, raw: unknown): ItemOf<R> | null {
@@ -165,6 +231,7 @@ export const MESSAGES = {
   nameTooLong: `이름은 ${NAME_MAX}자 이하로 입력해 주세요.`,
   addressTooLong: `주소는 ${ADDRESS_MAX}자 이하로 입력해 주세요.`,
   regionRequired: "지역을 선택해 주세요.",
+  categoryRequired: "카테고리를 선택해 주세요.",
   quantityFormat: "0보다 큰 숫자로, 정수 9자리·소수 3자리까지 입력해 주세요. 예: 100, 0.5",
   unitRequired: "기준 단위를 선택해 주세요.",
   sortOrderFormat: `${SORT_ORDER_MIN}~${SORT_ORDER_MAX} 사이 정수로 입력해 주세요.`,
@@ -248,6 +315,16 @@ export function validateStoreCreate(input: Record<string, unknown>): Validated<S
   return done(errors, address === null ? { region_id: regionId, name } : { region_id: regionId, name, address });
 }
 
+export type ProductGroupCreateBody = { category_id: string; name: string };
+
+export function validateProductGroupCreate(input: Record<string, unknown>): Validated<ProductGroupCreateBody> {
+  const errors: FieldErrors = {};
+  const categoryId = str(input, "category_id");
+  if (!isUuid(categoryId)) errors.category_id = MESSAGES.categoryRequired;
+  const name = checkName(str(input, "name"), errors);
+  return done(errors, { category_id: categoryId, name });
+}
+
 export function validateCategoryCreate(input: Record<string, unknown>): Validated<CategoryCreateBody> {
   const errors: FieldErrors = {};
   const code = checkCode(str(input, "code"), errors);
@@ -294,6 +371,7 @@ const PATCH_FIELDS: Record<Resource, readonly string[]> = {
   regions: ["name", "active"],
   stores: ["name", "address", "active"],
   categories: ["name", "base_quantity", "sort_order", "active"],
+  "product-groups": ["name", "active"],
 };
 
 /**
@@ -345,6 +423,7 @@ const CONFLICT_MESSAGES: Record<Resource, FieldErrors> = {
   regions: { code: "이미 쓰고 있는 지역 코드예요.", name: "같은 이름의 지역이 있어요." },
   stores: { name: "이 지역에 같은 이름의 마트가 있어요(비활성 포함). 지점명으로 구분해 주세요." },
   categories: { code: "이미 쓰고 있는 카테고리 코드예요.", name: "같은 이름의 카테고리가 있어요." },
+  "product-groups": { name: "이 카테고리에 같은 이름의 상품군이 있어요(비활성 포함). 공백 유무·대소문자·전각/반각만 다른 이름도 같은 이름으로 봐요." },
 };
 
 /** 422 필드별 문구. API 영어 message는 화면에 쓰지 않는다. */
@@ -353,13 +432,14 @@ const VALIDATION_MESSAGES: FieldErrors = {
   name: "이름을 확인해 주세요. 1~100자여야 해요.",
   address: "주소를 확인해 주세요. 1~300자여야 하고, 지우려면 비워 두세요.",
   region_id: "활성 지역을 선택해 주세요. 지역이 비활성이거나 없어졌을 수 있어요.",
+  category_id: "활성 카테고리를 선택해 주세요. 카테고리가 비활성이거나 없어졌을 수 있어요.",
   base_quantity: MESSAGES.quantityFormat,
   base_unit: "기준 단위는 g·mL·개 중 하나이고, 등록한 뒤에는 바꿀 수 없어요.",
   sort_order: MESSAGES.sortOrderFormat,
   active: "상태 값을 확인해 주세요.",
 };
 
-const FORM_MESSAGES = {
+export const FORM_MESSAGES = {
   forbidden: "이 계정에는 관리자 권한이 없어요. 다른 계정으로 로그인해 주세요.",
   notFound: "대상을 찾을 수 없어요. 목록을 새로 고친 뒤 다시 시도해 주세요.",
   conflict: "이미 같은 값이 있어요. 입력값을 확인해 주세요.",
@@ -367,7 +447,7 @@ const FORM_MESSAGES = {
   unavailable: "지금은 저장할 수 없어요. 연결을 확인하고 잠시 후 다시 시도해 주세요.",
 } as const;
 
-function fieldOf(detail: ApiErrorDetail): string | null {
+export function fieldOf(detail: ApiErrorDetail): string | null {
   if (detail.loc[0] !== "body" || detail.loc.length < 2) return null;
   const field = detail.loc[1];
   return typeof field === "string" ? field : null;
@@ -375,18 +455,37 @@ function fieldOf(detail: ApiErrorDetail): string | null {
 
 /** 실패한 API 결과를 폼 오류로. 필드에 붙일 수 없는 오류는 formError로. */
 export function mapApiFailure(resource: Resource, result: Extract<AdminApiResult, { ok: false }>): FormFailure {
+  return mapFailure(result, { conflict: CONFLICT_MESSAGES[resource], validation: VALIDATION_MESSAGES });
+}
+
+export type FailureTables = {
+  /** 409 필드별 문구 */
+  conflict: FieldErrors;
+  /** 422 필드별 문구 */
+  validation: FieldErrors;
+  /** 422 필드별 문구를 오류 type으로 고를 때(예: 바코드 restricted_barcode). 없으면 validation */
+  validationByType?: (field: string, type: string) => string | undefined;
+  /** 404 문구(기본: 대상을 찾을 수 없음) */
+  notFound?: string;
+};
+
+/** 상태별 공통 분기 + 표에서 필드 문구를 고른다. T06·T07 화면이 같이 쓴다. */
+export function mapFailure(result: Extract<AdminApiResult, { ok: false }>, tables: FailureTables): FormFailure {
   const { status, error } = result;
   if (status === 401) return { kind: "unauthenticated", formError: null, fieldErrors: {} };
   if (status === 403) return { kind: "forbidden", formError: FORM_MESSAGES.forbidden, fieldErrors: {} };
-  if (status === 404) return { kind: "not_found", formError: FORM_MESSAGES.notFound, fieldErrors: {} };
+  if (status === 404) return { kind: "not_found", formError: tables.notFound ?? FORM_MESSAGES.notFound, fieldErrors: {} };
 
   if (status === 409 || status === 422) {
-    const table = status === 409 ? CONFLICT_MESSAGES[resource] : VALIDATION_MESSAGES;
     const fieldErrors: FieldErrors = {};
     for (const detail of error?.details ?? []) {
       const field = fieldOf(detail);
-      const message = field ? table[field] : undefined;
-      if (field && message && !fieldErrors[field]) fieldErrors[field] = message;
+      if (!field || fieldErrors[field]) continue;
+      const message =
+        status === 409
+          ? tables.conflict[field]
+          : (tables.validationByType?.(field, detail.type) ?? tables.validation[field]);
+      if (message) fieldErrors[field] = message;
     }
     const hasField = Object.keys(fieldErrors).length > 0;
     return {
