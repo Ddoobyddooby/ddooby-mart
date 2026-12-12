@@ -58,8 +58,8 @@ erDiagram
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
 | `product_aliases` | `product_id`, `alias` | 같은 상품 안 키 중복 금지(`product_aliases_product_id_alias_key` = `(product_id, app.product_text_key(alias))` 고유 인덱스, T04 원문 UNIQUE 교체), 정규형 1~200자(`product_aliases_alias_canonical`) (T07). 검색 인덱스는 T22 |
 | `store_products` | `store_id`, `product_id`, `store_label`, `active` | `(store_id, product_id)` UNIQUE, `(id, store_id)` UNIQUE(복합 FK 대상). **`store_id`·`product_id` 불변**(트리거 `store_products_immutable_columns`, 실행 역할은 `store_label`·`active`만 UPDATE). 다른 상품이면 새 매핑을 만들고 기존 매핑을 비활성화한다. `store_label` 정규형 1~200자(`store_products_store_label_canonical`, T07) |
-| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래 |
-| `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE. **`store_id`·`source_id`·`valid_from`·`valid_until` 항상 불변**(트리거 `promotions_immutable_columns`, 실행 역할은 `title`·`description`·`active`만 UPDATE). 기간·출처를 고치려면 새 행사를 만들고 기존 행사를 비활성화한다 |
+| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래. 라벨 정규형 1~200자(T08) |
+| `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE. **`store_id`·`source_id`·`valid_from`·`valid_until` 항상 불변**(트리거 `promotions_immutable_columns`, 실행 역할은 `title`·`description`·`active`만 UPDATE). 기간·출처를 고치려면 새 행사를 만들고 기존 행사를 비활성화한다. 기간 확정 열 `replaces_id`·`confirm_key`와 정규형은 4절 "가격 규칙 (T08)" |
 | `price_records` | 4절 | 4절 |
 
 행사 불변 범위 판단(리뷰 1차): "가격이 연결된 뒤에만 불변"은 연결 여부를 확인하는 트리거와 연결 직전·직후 경합 처리가 더 필요하다. "항상 불변"은 열 권한 + 단순 트리거로 끝나고, 가격이 붙기 전 오타도 새 행사 등록으로 고칠 수 있어 잃는 것이 작다. 그래서 항상 불변을 택했다.
@@ -189,9 +189,9 @@ rollback;
 | `sale_price` | 실결제액. MULTIBUY는 `buy_count`개를 살 때 내는 금액이고 `buy_count + free_count`개를 받는다(1+1 = buy 1, free 1) |
 | (MULTIBUY 정상가) | `regular_price`는 `sale_price`와 **같은 수량(산 수량 `buy_count`개)**을 정상가로 살 때 금액이다. 예: 1+1 1,000원, 1개 정상가 1,000원 → `sale_price=1000`, `regular_price=1000`. 받는 총량으로 나눈 단위가격·할인 효과는 T09가 계산한다 |
 | `regular_price` | 같은 수량을 정상가로 살 때 금액. 모르면 NULL |
-| `quantity`, `quantity_unit`, `pack_count` | 구매 단위 1개의 내용량(예: 120 g × 5입이면 `quantity=120`, `pack_count=5`). 받는 총량 = `quantity × pack_count × (buy_count + free_count)`, MULTIBUY가 아니면 × 1 |
+| `quantity`, `quantity_unit`, `pack_count` | 구매 단위 1개의 내용량(예: 120 g × 5입이면 `quantity=120`, `pack_count=5`). 받는 총량 = `quantity × pack_count × (buy_count + free_count)`, BULK는 `× bundle_quantity`(T08), 그 밖에는 × 1 |
 | `buy_count`, `free_count` | MULTIBUY일 때만, 둘 다 필수·양수. 다른 타입이면 둘 다 NULL |
-| `conditions` | 회원·카드 등 조건. JSON 객체만 |
+| `conditions` | 회원·카드 등 조건. JSON 객체만. 허용 키·유형별 필수는 "가격 규칙 (T08)" |
 | `observed_at` | 관측 시각(필수) |
 | `valid_from`, `valid_until` | 유효 기간. 하나 또는 둘 다 NULL 허용(기간 불명) |
 | `published_at` | 공개 시각. NOT NULL. **서버가 정한다**(아래 "시각의 의미"). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 새 migration으로 완화한다 |
@@ -228,6 +228,85 @@ rollback;
 | REPEATABLE READ · SERIALIZABLE | 스냅샷 이후 다른 트랜잭션이 갱신한 행을 쓰려 해서 `40001`(serialization failure) |
 
 어느 수준이든 한쪽만 커밋된다(테스트 `test_x4_*`, 세 수준 × 두 순서 × 잠금 대기/먼저 읽은 스냅샷). T08은 40001을 재시도 가능한 충돌(409)로 다룬다. `FOR UPDATE`를 빼면 READ COMMITTED에서 진 쪽의 오류가 `price_records_revoked_is_final`로 바뀌어 `test_x4_blocked_second_transaction_loses[read_committed-revoke]`가 실패한다(2026-12-11 확인).
+
+### 가격 규칙 (T08, 2026-12-12 claude-main 계약 + 보완 1·2·3)
+
+migration `20261213090000_t08_price_rules.sql`. T04 이력 트리거(불변·정정·철회)는 그대로 두고 그 위에 더한다. API 계약은 [contract 5.3절](../api/contract.md).
+
+| 제약·객체 | 내용 |
+|---|---|
+| `price_sources_label_canonical` | 라벨 정규형 1~200자(T07 `app.is_canonical_text`) |
+| `promotions_title_canonical`, `promotions_description_canonical` | 제목 1~200자, 설명 null 또는 1~1000자 정규형 |
+| `promotions.replaces_id`, `promotions.confirm_key` | 기간 확정으로 만든 새 행사만 갖는다. `promotions_replaces_id_key`(한 행사는 한 번만 대체), `promotions_confirm_key_key`, `promotions_replaces_fkey`(`(replaces_id, store_id)` → 같은 마트 행사), `promotions_replaces_not_self`, `promotions_confirm_key_format`(가격 멱등 키와 같은 형식), `promotions_confirm_pair`(둘 다 null이거나 둘 다 값 + 기간 양쪽 있음). 두 열도 `promotions_immutable_columns`로 불변이고 실행 역할에 UPDATE 권한이 없다 |
+| `price_records_revoke_reason_canonical` | 철회 사유 null 또는 1~500자 정규형 |
+| `price_records_observed_at_min` | `observed_at >= 2020-01-01 00:00+09`. 미래 상한(서버 시각 + 5분)은 시각에 따라 바뀌어 CHECK에 둘 수 없으므로 API가 막는다 |
+| `price_records_buy_free_max` | 구매·증정 수 ≤ 99(하한은 T04 `*_positive`) |
+| `price_records_pack_count_range`, `price_records_quantity_range` | 입수 1~999, 내용량 < 10^9(상품과 같은 형식) |
+| `price_records_conditions_allowed` | 키는 `description`(정규형 문자열 ≤200)·`card_issuer`(≤50)·`bundle_quantity`(정수 2~99)·`purchase_limit`(정수 1~99)만 |
+| `price_records_conditions_by_type` | `MEMBER`·`CARD`는 `description` 필수, `REGULAR`는 `description` 금지, `card_issuer`는 `CARD`만, `bundle_quantity`는 `BULK`와 필요충분 |
+| 트리거 `price_records_duplicate_current` (AFTER INSERT) | 같은 관측일·같은 내용의 현재 가격 거부. 23505, 제약 이름 `price_records_duplicate_current`, DETAIL `existing_price_id=<uuid>` |
+| 인덱스 `price_records_current_observed_day_idx` | `(store_product_id, KST 관측일)`, 현재 기록만. 위 트리거 조회용(고유 아님) |
+
+**BULK·MULTIBUY 금액과 받는 양**(4절 보완): `BULK`의 `sale_price`·`regular_price`는 `conditions.bundle_quantity`개 묶음 전체 금액이고, 받는 총량 = `quantity × pack_count × bundle_quantity`. `MULTIBUY`는 4절 그대로(`buy_count`개 지불, `buy_count + free_count`개 수령). 나머지 유형은 1개 금액(× 1). T09 단위가격 계산이 이 정의를 쓴다
+
+**중복 판정을 고유 인덱스가 아니라 트리거로 한 이유**(보완 2 Q1)
+- 키: 마트별 상품, 유형, 판매가, 정상가, 행사, 구매·증정 수, 내용량·단위·입수, 조건(jsonb 같음), 기간, KST 관측일. null끼리 같다. 출처·관측 시분초·작성자는 보지 않는다. 비교 대상은 현재 기록(철회·정정 안 됨)뿐이다
+- 부분 고유 인덱스는 행을 넣는 즉시 검사하고 지연할 수 없다. 정정 INSERT 시점에 원본은 아직 현재 기록이다(원본의 `superseded_at`은 T04 AFTER 트리거가 나중에 채운다). 그래서 출처·시각만 고치는 정정이 원본과 충돌한다. 트리거는 정정 대상(`new.supersedes_id`)을 비교에서 빼므로 같은 시점 AFTER 트리거의 실행 순서(이름순)와 무관하다. 테스트 `test_duplicate_check_does_not_depend_on_trigger_order`가 트리거 이름을 바꿔 두 순서를 모두 확인한다
+- 경합: 마트별 상품 단위 advisory 트랜잭션 잠금(`hashtextextended('price_records:'||store_product_id, 0)`)을 얻은 뒤 조회한다. **READ COMMITTED 전제**: 문장마다 새 스냅숏이므로 나중에 잠금을 얻은 쪽은 먼저 커밋된 상대를 본다(API는 READ COMMITTED만 쓴다). REPEATABLE READ에서는 스냅숏이 고정돼 보장하지 않는다. SERIALIZABLE은 읽기·쓰기 의존으로 40001(API 409 `retry`)이 된다. 테스트 `test_concurrent_duplicates_one_wins`
+- **관측일 = `(observed_at at time zone interval '+09:00')::date`**: `timezone(interval, timestamptz)`는 IMMUTABLE이라 인덱스 식에 쓸 수 있고 시간대 DB 갱신에 영향받지 않는다. 한국은 1988년 이후 일광 절약 시간이 없고 2020년 이전 관측은 CHECK로 막으므로 `Asia/Seoul`과 결과가 같다
+- 함수 `app.price_records_reject_duplicate_current()`는 `revoke all … from public`. 트리거 함수라 직접 호출할 일이 없다
+
+**출처 행은 잠그지 않는다**(보완 2 승인): `FOR SHARE`에는 UPDATE 권한이 필요한데 실행 역할은 출처 UPDATE 권한이 없다. 출처의 마트·유형은 불변이고 삭제는 FK RESTRICT이므로, 한 번 본 출처의 판정이 커밋 전에 바뀌지 않는다(3절 "출처와 마트"). 다른 행 잠금 순서: 지역 → 마트 → 카테고리 → 상품군 → 상품 → 마트별 상품 → 행사(`apps/api/app/db/locks.py`)
+
+### T08 이관 전 확인
+
+T08 migration은 출처 라벨·행사 제목·설명을 API 정리 규칙(`app.clean_text`)으로 고친 뒤 제약을 건다. 철회 사유·가격 값은 고치지 않는다(철회된 행은 최종, 가격 행은 불변). 고칠 수 없는 행이 있으면 해당 이름의 제약으로 migration 전체가 실패하고, 같은 관측일 중복인 현재 가격이 이미 있으면 `price_records_duplicate_current`(23505)로 실패한다(합치거나 지우지 않는다). 운영 데이터에 적용하기 전에 T07 상태 DB에서 아래 쿼리가 모두 0행인지 본다(읽기만 한다).
+
+```sql
+-- 1) 정리해도 정규형이 아닌 출처 라벨·행사 제목·설명
+select 'price_sources.label' c, id from app.price_sources
+  where not app.is_canonical_text(coalesce(app.clean_text(label), label), 200)
+union all select 'promotions.title', id from app.promotions
+  where not app.is_canonical_text(coalesce(app.clean_text(title), title), 200)
+union all select 'promotions.description', id from app.promotions
+  where app.clean_text(description) is not null
+    and not app.is_canonical_text(app.clean_text(description), 1000);
+-- 2) 정규형이 아닌 철회 사유, 범위 밖 값
+select id from app.price_records
+  where (revoke_reason is not null and not app.is_canonical_text(revoke_reason, 500))
+     or observed_at < timestamptz '2020-01-01 00:00:00+09'
+     or buy_count > 99 or free_count > 99
+     or pack_count not between 1 and 999
+     or quantity >= 1000000000;
+-- 3) 조건 키·형식·유형 위반
+select id, price_type, conditions from app.price_records
+  where jsonb_typeof(conditions) = 'object' and (
+    (conditions - array['description', 'card_issuer', 'bundle_quantity', 'purchase_limit']) <> '{}'::jsonb
+    or (conditions ? 'description' and (jsonb_typeof(conditions -> 'description') <> 'string'
+        or not app.is_canonical_text(conditions ->> 'description', 200)))
+    or (conditions ? 'card_issuer' and (jsonb_typeof(conditions -> 'card_issuer') <> 'string'
+        or not app.is_canonical_text(conditions ->> 'card_issuer', 50)))
+    or (conditions ? 'bundle_quantity' and not (jsonb_typeof(conditions -> 'bundle_quantity') = 'number'
+        and conditions ->> 'bundle_quantity' ~ '^[0-9]{1,2}$'
+        and (conditions ->> 'bundle_quantity')::int between 2 and 99))
+    or (conditions ? 'purchase_limit' and not (jsonb_typeof(conditions -> 'purchase_limit') = 'number'
+        and conditions ->> 'purchase_limit' ~ '^[0-9]{1,2}$'
+        and (conditions ->> 'purchase_limit')::int between 1 and 99))
+    or (price_type in ('MEMBER', 'CARD') and not conditions ? 'description')
+    or (price_type = 'REGULAR' and conditions ? 'description')
+    or (price_type <> 'CARD' and conditions ? 'card_issuer')
+    or ((price_type = 'BULK') <> (conditions ? 'bundle_quantity')));
+-- 4) 같은 관측일(KST)·같은 내용의 현재 가격 묶음
+select store_product_id, (observed_at at time zone interval '+09:00')::date d, count(*)
+  from app.price_records
+  where revoked_at is null and superseded_at is null
+  group by store_product_id, price_type, sale_price, regular_price, promotion_id, buy_count,
+    free_count, quantity, quantity_unit, pack_count, conditions, valid_from, valid_until,
+    (observed_at at time zone interval '+09:00')::date
+  having count(*) > 1;
+```
+
+4)가 행을 내면 관리자가 같은 묶음에서 하나만 남기고 나머지를 철회한 뒤 적용한다(T04 철회는 migration 전에도 가능). 1)~3)은 값을 직접 고쳐야 하며 철회된 행의 사유처럼 고칠 수 없는 값이면 claude-main과 상의한다.
 
 ## 5. 바코드
 
@@ -269,6 +348,7 @@ rollback;
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
+| 함수 `price_records_reject_duplicate_current()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |
 | TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
 | `auth`·`storage` 스키마 | (Supabase 기본) | 없음 |
 
@@ -321,28 +401,29 @@ group by region_id, k having count(*) > 1;
 
 | 항목 | 담당 |
 |---|---|
-| 제약 이름 → HTTP 409/422 매핑. 예: `*_key` UNIQUE → 409, CHECK·FK·트리거(23000) → 422/409 | T08(가격), T06·T07(카탈로그) |
-| 금액 상한 `MAX_PRICE_WON`(`app/db/schema.py`)을 가격 입력 검증에 적용. API `Won`은 40자리까지 받으므로 상한을 넘는 값은 DB가 아니라 API에서 422로 막는다 | T08 |
-| 소수 금액: `integer` 열은 `1290.5`를 **오류 없이 1291로 반올림**한다(테스트로 기록). 소수 거부는 `Won` 타입이 한다 | T08 |
-| "13일까지" → `14일 00:00+09:00` 변환 | T08 |
-| 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08 |
-| 출처를 찾지 못한 23503(`*_source_id_fkey`)은 "출처 없음 또는 아직 커밋 안 됨"이다. 출처 등록과 가격 등록을 같은 트랜잭션에서 하면 생기지 않는다 | T08 |
+| 제약 이름 → HTTP 409/422 매핑. 예: `*_key` UNIQUE → 409, CHECK·FK·트리거(23000) → 422/409 | T08: **처리**(`app/db/integrity.py` RULES, 출처-마트 불일치는 API가 먼저 422 `source_store_mismatch`), T06·T07(카탈로그) |
+| 금액 상한 `MAX_PRICE_WON`(`app/db/schema.py`)을 가격 입력 검증에 적용. API `Won`은 40자리까지 받으므로 상한을 넘는 값은 DB가 아니라 API에서 422로 막는다 | T08: **처리**(`PriceWon`, 1~99,999,999) |
+| 소수 금액: `integer` 열은 `1290.5`를 **오류 없이 1291로 반올림**한다(테스트로 기록). 소수 거부는 `Won` 타입이 한다 | T08: **처리**(소수·JSON 숫자 422, 테스트 `test_sale_price_rejected`) |
+| "13일까지" → `14일 00:00+09:00` 변환 | T08: **처리**(API는 오프셋 있는 종료 제외 시각만 받는다. 계약 5.3절 예시. 날짜 입력을 시각으로 바꾸는 것은 관리자 웹) |
+| 기간 불명 행사의 기간 확정 = 새 행사 등록 + 연결된 가격 각각 정정(새 행사로) + 기존 행사 비활성화, 한 트랜잭션. 비활성 행사에 붙은 가격의 해석은 T09와 함께(재리뷰 1 R2) | T08: **처리**(`POST /admin/promotions/{id}/confirm-period`, 기간 불명 행사만, 비활성 매핑 가격이 있으면 전체 422). 비활성 행사 가격의 해석 → T09 |
+| 출처를 찾지 못한 23503(`*_source_id_fkey`)은 "출처 없음 또는 아직 커밋 안 됨"이다. 출처 등록과 가격 등록을 같은 트랜잭션에서 하면 생기지 않는다 | T08: **처리**(API가 출처를 먼저 조회해 422 `missing`. 출처는 별도 요청으로 먼저 만든다) |
 | 전역 함수 기본 권한 때문에 `postgres`가 만드는 함수(`public` 포함)에 PUBLIC EXECUTE가 없다. Supabase 내부 역할(`supabase_auth_admin`·`authenticator`·`supabase_storage_admin`)이 함수를 부르게 하려면(예: Auth hook) EXECUTE를 명시한다. anon·authenticated·service_role은 `public` 스키마 단위 기본 권한으로 영향 없음(재리뷰 1 R1) | T05: **해당 없음**(2026-12-11). T05는 Auth hook·DB 함수를 만들지 않는다. 관리자 판정은 API가 `admin_users`를 조회한다. 이후 hook을 쓰면 그 태스크에서 EXECUTE를 명시한다 |
-| 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08 |
-| 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08 |
+| 40001(REPEATABLE READ·SERIALIZABLE 충돌)을 재시도 가능한 충돌로 처리 | T08: **처리**(40001·40P01 → 409 `retry`, 자동 재시도 없음) |
+| 행사 가격의 `valid_from`·`valid_until`과 연결된 행사·출처 기간이 어긋날 때 기준과 검사(리뷰 1차 S3-5) | T08: **처리**(행사 기간을 복사, 다른 값 422 `promotion_period`. 출처에는 기간이 없다) |
 | 매장 내 바코드(GS1 제한 유통 번호: GTIN-13 앞자리 2, UPC number system 2·4)는 마트마다 다른 상품일 수 있어 전역 UNIQUE 바코드로 받으면 안 된다. 거부하거나 마트별 코드로 분리(리뷰 1차 S3-6) | T07: **처리**(거부, 5절) |
 | 상품의 `group_id`·`product_type`·규격 수정 허용 범위(지금은 실행 역할이 수정 가능) | T07: **처리**(유형·규격·원산지·속성 불변, 상품군은 같은 카테고리 안에서만, 3절 "상품 규칙") |
 | 바코드 입력 정리(공백·하이픈), 상품 중복 판정 기준, 별칭 정규화 | T07: **처리**(5절, `products_identity_key`, 별칭 키 고유 인덱스. 키는 공백 유무·개수 무시, 리뷰 1차) |
 | 상품 이름을 같은 상품의 기존 별칭과 같게 바꾸는 것은 허용한다(별칭 등록 때만 `same_as_name` 422). 검색 결과에 같은 상품이 이름·별칭으로 두 번 걸리면 상품 ID 단위로 합친다(T07 리뷰 1차 codex 관찰) | T22 |
 | UPC-E(0으로 시작하는 8자리)는 EAN-8과 구분할 수 없어 API는 8자리를 EAN-8로 판정한다(0·2로 시작하면 RCN-8 422). 스캐너는 UPC-E를 UPC-A 12자리로 펼쳐 보낸다(GS1 §2.1.11.3 Figure 2-1 아래 설명·§7.10의 확장 규칙) | T24 |
-| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08 |
-| **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08·T09 |
+| 비활성 마트·상품에 새 가격 입력 거부(DB는 막지 않는다). T06은 비활성 지역에 새 마트를 거부하는 것까지(지역 행 `FOR SHARE` 잠금 뒤 활성 확인) | T08: **처리**(실효 활성 전부를 잠금 뒤 판정, 422 `inactive`) |
+| **마트의 실효 활성 = `stores.active AND regions.active`**. 비활성 지역의 마트도 `active=true`로 되돌릴 수 있고(관리자 PATCH, T06 리뷰 claude S3-3), 공개 조회는 두 조건을 모두 본다. T08 가격 입력 차단·비교 대상도 반드시 두 조건으로 판정한다(`stores.active`만 보면 비활성 지역 마트에 가격이 들어간다) | T08: **처리**(입력 차단). 비교 대상 → T09 |
 | 카테고리 `base_quantity`는 바꿀 수 있다(`base_unit`은 불변). 바꾸면 그 카테고리 상품의 단위가격 표시 기준("100g당" → "1kg당")이 바뀐다. 저장된 가격은 그대로이고 표시·비교 기준만 달라지므로, 단위가격을 저장·캐시하면 함께 다시 계산한다 | T07·T09 |
 | 비활성 카테고리는 공개 목록에서 빠진다. 그 카테고리 상품을 어떻게 보일지 | T07: **처리**(상품 실효 활성 = 상품·상품군·카테고리 모두 활성. 아니면 공개 상세·바코드 404) |
-| **마트별 상품의 실효 활성 = `store_products.active AND stores.active AND regions.active AND products.active AND product_groups.active AND categories.active`**. 관리자 API는 `effective_active`로 준다. 비활성 부모 아래에서도 각 행은 `active=true`로 되돌릴 수 있으므로, 가격 입력 차단은 반드시 전부를 본다(마트별 상품 행을 `FOR SHARE`로 잠근 뒤 판정, T07 생성 경로와 같은 방식) | T08 |
+| **마트별 상품의 실효 활성 = `store_products.active AND stores.active AND regions.active AND products.active AND product_groups.active AND categories.active`**. 관리자 API는 `effective_active`로 준다. 비활성 부모 아래에서도 각 행은 `active=true`로 되돌릴 수 있으므로, 가격 입력 차단은 반드시 전부를 본다(마트별 상품 행을 `FOR SHARE`로 잠근 뒤 판정, T07 생성 경로와 같은 방식) | T08: **처리**(잠금 순서 지역 → 마트 → 카테고리 → 상품군 → 상품 → 마트별 상품 → 행사, 경합 테스트 `test_deactivation_racing_price_insert`) |
 | 상태(UPCOMING/ACTIVE/EXPIRED/STALE/REVOKED) 파생, 대표가, 정정·철회된 가격 통계 제외 | T09 |
 | `published_at`·`created_at`을 증분 동기화 커서로 쓰지 않는다(커밋 순서와 다름). 필요하면 겹치는 여유 구간으로 다시 조회하거나 별도 순번을 둔다(재리뷰 1 R3) | T09·F-11(T21~) |
 | 정정된 기록(`superseded_at IS NOT NULL`)은 철회 여부와 관계없이 현재 가격이 아니다. 체인의 최신 정정본이 철회되면 체인 전체가 철회된 것으로 본다(원본이 되살아나지 않는다, 리뷰 1차 S3-4) | T09 |
+| T08 → T09 넘김: 기간 상태(UPCOMING/ACTIVE/EXPIRED/STALE) 파생, 대표가 선정(같은 날 다른 출처·다른 금액의 현재 기록은 T08이 모두 받는다), 정정 체인 최신 판정(관리자 상세 `chain`의 마지막), 철회·정정·비활성 행사 가격의 통계 제외, BULK·MULTIBUY 받는 양으로 단위가격 계산("가격 규칙 (T08)") | T09 |
 
 ## 8. 미확인
 
