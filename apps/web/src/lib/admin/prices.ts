@@ -725,12 +725,54 @@ const PRICE_VALIDATION: FieldErrors = {
 /** 422 source_store_mismatch(T04 출처-마트 일치 제약, 계약 보완 3) */
 export const SOURCE_STORE_MISMATCH = "이 마트의 출처나 공유 출처만 쓸 수 있어요.";
 
-/** 422 type별 문구(필드 공통 문구보다 우선). */
-function messageByType(field: string, type: string): string | undefined {
-  if (type === "inactive") return INACTIVE_BY_FIELD[field];
-  if (type === "source_store_mismatch") return SOURCE_STORE_MISMATCH;
-  return undefined;
+/** 422 type별 문구(contract.md 5.3 오류 표). 필드 공통 문구보다 먼저 쓴다. 모르는 type이면 undefined → 필드 공통 문구. */
+export function messageByType(field: string, type: string): string | undefined {
+  switch (type) {
+    case "inactive":
+      return INACTIVE_BY_FIELD[field];
+    case "source_store_mismatch":
+      return SOURCE_STORE_MISMATCH;
+    case "missing":
+      return MISSING_BY_FIELD[field];
+    case "not_allowed":
+      return "이 가격 유형에는 쓸 수 없는 값이에요. 비워 주세요.";
+    case "other_store":
+      return "같은 마트의 행사만 고를 수 있어요.";
+    case "range":
+      return field === "observed_at" ? "2020년 1월 1일 이후 시각만 입력할 수 있어요." : field === "valid_until" ? "마지막 날은 시작일과 같거나 뒤여야 해요." : undefined;
+    case "future":
+      return "미래 시각은 입력할 수 없어요. 확인한 시각을 넣어 주세요.";
+    case "below_sale":
+      return "정상가는 판매가와 같거나 커야 해요.";
+    case "promotion_period":
+      return "행사가의 기간은 고른 행사의 기간을 따라요.";
+    case "spec_mismatch":
+      return PRICE_VALIDATION.quantity;
+    case "incompatible_unit":
+      return "상품 기준 단위와 맞지 않아요. g·kg, mL·L, 개 중 같은 계열이나 단·망·팩을 골라 주세요.";
+    default:
+      return undefined;
+  }
 }
+
+const MISSING_BY_FIELD: FieldErrors = {
+  promotion_id: "행사를 찾을 수 없어요. 다시 골라 주세요.",
+  source_id: "출처를 찾을 수 없어요. 다시 골라 주세요.",
+  store_id: PRICE_MESSAGES.sourceStoreRequired,
+  description: PRICE_MESSAGES.descriptionRequired,
+  bundle_quantity: PRICE_MESSAGES.bundle,
+  buy_count: PRICE_MESSAGES.buyCount,
+  free_count: PRICE_MESSAGES.freeCount,
+  quantity: PRICE_MESSAGES.quantityFormat,
+  quantity_unit: PRICE_MESSAGES.unitRequired,
+};
+
+/** ["path","id"] 등 필드가 아닌 위치의 422(폼 위 문구). */
+const PATH_422: Record<string, string> = {
+  inactive: "이 가격의 마트별 상품(또는 상품·마트·지역)이 비활성이라 정정할 수 없어요. 철회는 할 수 있어요.",
+  has_period: "이미 기간이 있는 행사예요. 기간 확정은 기간 모름 행사만 할 수 있어요 — 새 행사로 등록해 주세요.",
+  replaced: "기간 확정으로 대체된 행사는 다시 활성화할 수 없어요. 새 행사를 확인해 주세요.",
+};
 
 const INACTIVE_BY_FIELD: FieldErrors = {
   store_product_id: PRICE_VALIDATION.store_product_id,
@@ -772,6 +814,8 @@ export function mapPriceFailure(result: Failed): PriceFailure {
     }
   }
   if (result.status === 422) {
+    const pathDetail = details.find((detail) => detail.loc[0] === "path");
+    if (pathDetail) return { kind: "validation", formError: PATH_422[pathDetail.type] ?? FORM_MESSAGES.validation, fieldErrors: {} };
     const fieldErrors: FieldErrors = {};
     for (const detail of details) {
       const field = priceField(detail);
@@ -809,13 +853,21 @@ export function mapPromotionFailure(result: Failed): PriceFailure {
   if (result.status === 409 && first?.type === "retry") return { kind: "conflict", formError: PRICE_CONFLICT.retry, fieldErrors: {} };
   if (result.status === 422 && first?.type === "inactive" && first.loc.length === 1) {
     // 기간 확정 중 실효 비활성 매핑의 가격(계약 보완 2 Q3): 전체 롤백, 해당 가격 목록을 보여 준다
-    const ids = details.map((detail) => detail.priceId).filter((id): id is string => typeof id === "string");
+    const ids = first.priceIds ?? [];
     return {
       kind: "validation",
       formError: "비활성 마트별 상품에 연결된 가격이 있어 기간을 확정하지 못했어요. 매핑을 정리하거나 해당 가격을 철회한 뒤 다시 확정해 주세요.",
       fieldErrors: {},
       inactivePriceIds: ids,
     };
+  }
+  if (result.status === 422 && first) {
+    // 기간 확정 대상 문제(["path","id"]: has_period·inactive)와 재활성화 거부(["body","active"] replaced)는 폼 위에
+    if (first.loc[0] === "path") {
+      const message = first.type === "inactive" ? "비활성 행사나 비활성 마트라 기간을 확정할 수 없어요." : (PATH_422[first.type] ?? FORM_MESSAGES.validation);
+      return { kind: "validation", formError: message, fieldErrors: {} };
+    }
+    if (first.type === "replaced") return { kind: "validation", formError: PATH_422.replaced ?? "", fieldErrors: {} };
   }
   return mapFailure(result, {
     conflict: {},

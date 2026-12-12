@@ -23,6 +23,7 @@ import {
   mapPriceFailure,
   mapPromotionFailure,
   mapSourceFailure,
+  messageByType,
   SOURCE_STORE_MISMATCH,
   newIdempotencyKey,
   parseConfirmPeriod,
@@ -455,12 +456,33 @@ describe("오류 매핑(계약 보완 1·2)", () => {
     });
     const inactive = mapPromotionFailure(
       failed(422, [
-        { loc: ["body"], type: "inactive", message: "", price_id: SP },
-        { loc: ["body"], type: "inactive", message: "", price_id: OTHER },
+        { loc: ["body"], type: "inactive", message: "", price_ids: [SP, OTHER, "not-a-uuid"] },
       ]),
     );
     expect(inactive.inactivePriceIds).toEqual([SP, OTHER]);
     expect(mapPromotionFailure(failed(422, [{ loc: ["body", "store_id"], type: "inactive", message: "" }])).fieldErrors.store_id).toContain("비활성 마트");
+  });
+
+  it("contract.md 5.3 422 type 문구", () => {
+    const one = (loc: (string | number)[], type: string) => mapPriceFailure(failed(422, [{ loc, type, message: "" }]));
+    expect(one(["body", "regular_price"], "below_sale").fieldErrors.regular_price).toBe(messageByType("regular_price", "below_sale"));
+    expect(one(["body", "observed_at"], "future").fieldErrors.observed_at).toContain("미래");
+    expect(one(["body", "observed_at"], "range").fieldErrors.observed_at).toContain("2020년");
+    expect(one(["body", "valid_until"], "range").fieldErrors.valid_until).toContain("마지막 날");
+    expect(one(["body", "promotion_id"], "other_store").fieldErrors.promotion_id).toContain("같은 마트");
+    expect(one(["body", "promotion_id"], "missing").fieldErrors.promotion_id).toContain("찾을 수 없어요");
+    expect(one(["body", "valid_from"], "promotion_period").fieldErrors.valid_from).toContain("행사");
+    expect(one(["body", "quantity"], "spec_mismatch").fieldErrors.quantity).toContain("다른 규격이면 다른 상품");
+    expect(one(["body", "quantity_unit"], "incompatible_unit").fieldErrors.quantity_unit).toContain("단·망·팩");
+    expect(one(["body", "buy_count"], "not_allowed").fieldErrors.buy_count).toContain("쓸 수 없는");
+    expect(one(["body", "conditions", "description"], "missing").fieldErrors.description).toBe(PRICE_MESSAGES.descriptionRequired);
+    // 정정 대상 비활성: 폼 위
+    expect(one(["path", "id"], "inactive")).toMatchObject({ formError: expect.stringContaining("철회는 할 수 있어요"), fieldErrors: {} });
+    // 행사: has_period·replaced
+    expect(mapPromotionFailure(failed(422, [{ loc: ["path", "id"], type: "has_period", message: "" }])).formError).toContain("기간 모름 행사만");
+    expect(mapPromotionFailure(failed(422, [{ loc: ["body", "active"], type: "replaced", message: "" }])).formError).toContain("다시 활성화할 수 없어요");
+    expect(mapPromotionFailure(failed(422, [{ loc: ["body", "valid_until"], type: "range", message: "" }])).fieldErrors.valid_until).toContain("마지막 날");
+    expect(mapSourceFailure(failed(422, [{ loc: ["body", "store_id"], type: "missing", message: "" }])).fieldErrors.store_id).toBe(PRICE_MESSAGES.sourceStoreRequired);
   });
 
   it("401·404", () => {

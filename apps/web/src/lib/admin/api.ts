@@ -11,7 +11,7 @@ import { buildUpstreamHeaders, buildUpstreamUrl, isAdminPath, newRequestId, upst
 /**
  * 분기용 id(UUID일 때만 꺼낸다): productId — 바코드 중복 409의 연결 상품(T07 계약 보완 1),
  * existingPriceId — 가격 중복 409, latestPriceId — 이미 정정된 원본의 최신 정정본(T08 계약 보완 1),
- * newPromotionId — 이미 기간 확정된 행사 409의 새 행사, priceId — 기간 확정 422 inactive의 가격(T08 계약 보완 2).
+ * newPromotionId — 이미 기간 확정된 행사 409의 새 행사, priceIds — 기간 확정 422 inactive의 가격 id 목록(contract.md 5.3 `price_ids`).
  */
 export type ApiErrorDetail = {
   loc: (string | number)[];
@@ -21,7 +21,7 @@ export type ApiErrorDetail = {
   existingPriceId?: string;
   latestPriceId?: string;
   newPromotionId?: string;
-  priceId?: string;
+  priceIds?: string[];
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -97,7 +97,7 @@ export function parseErrorBody(payload: unknown): ApiErrorBody | null {
   if (Array.isArray(details)) {
     for (const item of details) {
       if (typeof item !== "object" || item === null) continue;
-      const raw = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown; existing_price_id?: unknown; latest_price_id?: unknown; new_promotion_id?: unknown; price_id?: unknown };
+      const raw = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown; existing_price_id?: unknown; latest_price_id?: unknown; new_promotion_id?: unknown; price_ids?: unknown };
       const { loc, message, type } = raw;
       if (!Array.isArray(loc) || !loc.every((part) => typeof part === "string" || typeof part === "number")) continue;
       const detail: ApiErrorDetail = { loc, message: typeof message === "string" ? message : "", type: typeof type === "string" ? type : "" };
@@ -109,9 +109,11 @@ export function parseErrorBody(payload: unknown): ApiErrorBody | null {
       if (existingPriceId) detail.existingPriceId = existingPriceId;
       if (latestPriceId) detail.latestPriceId = latestPriceId;
       const newPromotionId = uuid(raw.new_promotion_id);
-      const priceId = uuid(raw.price_id);
       if (newPromotionId) detail.newPromotionId = newPromotionId;
-      if (priceId) detail.priceId = priceId;
+      if (Array.isArray(raw.price_ids)) {
+        const priceIds = raw.price_ids.slice(0, 200).map(uuid).filter((id): id is string => Boolean(id));
+        if (priceIds.length) detail.priceIds = priceIds;
+      }
       parsed.push(detail);
     }
   }
