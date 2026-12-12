@@ -22,6 +22,7 @@ MIGRATIONS = Path(__file__).resolve().parents[4] / "supabase" / "migrations"
 T04 = MIGRATIONS / "20261211090000_t04_domain_schema.sql"
 T06 = MIGRATIONS / "20261211120000_t06_catalog_rules.sql"
 T07 = MIGRATIONS / "20261212090000_t07_product_rules.sql"
+SCHEMA_DOC = MIGRATIONS.parents[1] / "docs" / "db" / "schema.md"
 
 SP = " "
 TAB, LF, NBSP, FS, IDEO = chr(9), chr(10), chr(0xA0), chr(0x1C), chr(0x3000)
@@ -306,3 +307,85 @@ def test_t07_fails_on_rows_equal_only_after_recomposition(t06_db: str, table: st
     with pytest.raises(psycopg.errors.UniqueViolation) as caught:
         _run(t06_db, T07)
     assert caught.value.diag.constraint_name == constraint
+
+
+# ══ 이관 전 확인 블록(T07 재리뷰 2 codex): 문서의 SQL 블록을 그대로 꺼내 실행한다 ══
+
+
+def _precheck_block() -> str:
+    """schema.md "T07 이관 전 확인" 절의 첫 sql 코드 블록.
+
+    문서와 테스트가 어긋나지 않게 문서에서 그대로 읽는다.
+    """
+    doc = SCHEMA_DOC.read_text(encoding="utf-8")
+    section = doc[doc.index("### T07 이관 전 확인") :]
+    start = section.index("```sql\n") + len("```sql\n")
+    return section[start : section.index("```", start)]
+
+
+def _run_precheck(url: str) -> tuple[list[int], int]:
+    """블록을 한 번에 실행해 SELECT마다 행 수와, 실행 뒤 남은 product_text_key 함수 수를 준다."""
+    with psycopg.connect(url, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute(sql.SQL(_precheck_block()))  # pyright: ignore[reportArgumentType]
+            counts: list[int] = []
+            while True:
+                if cur.description is not None:
+                    counts.append(len(cur.fetchall()))
+                if not cur.nextset():
+                    break
+        left = conn.execute(
+            "select count(*) from pg_proc where proname = 'product_text_key'"
+        ).fetchone()
+    assert left
+    return counts, left[0]
+
+
+def test_precheck_block_key_function_matches_migration() -> None:
+    block = _precheck_block()
+    assert block.lstrip().startswith("-- T07") and block.rstrip().endswith("rollback;")
+    start = block.index("create function pg_temp.product_text_key")
+    in_doc = block[start : block.index("$$;", start) + 3]
+    migration = T07.read_text(encoding="utf-8")
+    start = migration.index("create function app.product_text_key")
+    in_migration = migration[start : migration.index("$$;", start) + 3]
+    assert in_doc.replace("pg_temp.", "app.", 1) == in_migration
+    assert "app.product_text_key(" not in block.replace("migration의 app.product_text_key와", "")
+
+
+def test_precheck_block_leaves_nothing_and_t07_applies(t06_db: str) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        _product(conn, group, name="신라면")
+        _product(conn, group, name="진라면", brand=SP + "오뚜기" + TAB)  # migration이 정리하는 행
+    counts, left = _run_precheck(t06_db)
+    assert counts == [0, 0, 0, 0, 0]
+    assert left == 0  # 임시 함수는 롤백으로 사라지고 app에도 만들지 않는다
+    _run(t06_db, T07)
+    assert _rows(t06_db, "select count(*) from app.products") == [(2,)]
+
+
+@pytest.mark.parametrize("query", [1, 2, 3, 4, 5])
+def test_precheck_block_catches_each_problem(t06_db: str, query: int) -> None:
+    with psycopg.connect(t06_db) as conn:
+        _, group, _ = _base_rows(conn)
+        if query == 1:
+            _product(conn, group, name=TAB + LF)
+        elif query == 2:
+            _product(conn, group, pack_count=1000)
+        elif query == 3:
+            _product(conn, group, quantity=500, quantity_unit="mL")
+        elif query == 4:
+            _product(conn, group, name="신라면")
+            _product(conn, group, name=_spaced_jamo("신라면"))
+        else:
+            product = _product(conn, group)
+            conn.execute(
+                "insert into app.product_barcodes (product_id, raw_code) values (%s, %s)",
+                (product, "001000000052"),
+            )
+    counts, left = _run_precheck(t06_db)
+    assert [n > 0 for n in counts] == [i + 1 == query for i in range(5)], counts
+    assert left == 0
+    with pytest.raises(psycopg.errors.IntegrityError):
+        _run(t06_db, T07)

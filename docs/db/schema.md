@@ -90,9 +90,34 @@ migration `20261212090000_t07_product_rules.sql`. API(`app/modules/product`)가 
 
 ### T07 이관 전 확인
 
-T07 migration은 정규형 제약 전에 상품군 이름·상품 이름·브랜드·제조사·원산지·별칭·마트 표기를 API 정리 규칙대로 고친다(값이 바뀌는 행만, 선택 열은 정리 뒤 비면 NULL). 정리로 고칠 수 없는 행은 이름 붙은 제약으로 migration 전체가 실패한다(조용히 합치거나 지우지 않는다. `tests/db/test_t07_migration_upgrade.py`). 운영 데이터에 적용하기 전에 아래를 실행해 모두 0행인지 본다. 3)은 migration이 막지 않으므로(트리거는 INSERT만) 반드시 확인한다. 2026-12-12 로컬 공유 DB에서 읽기 전용으로 실행해 모두 0행, 임시 DB에 일부러 넣은 잘못된 행은 각 쿼리가 잡는 것을 확인했다.
+T07 migration은 정규형 제약 전에 상품군 이름·상품 이름·브랜드·제조사·원산지·별칭·마트 표기를 API 정리 규칙대로 고친다(값이 바뀌는 행만, 선택 열은 정리 뒤 비면 NULL). 정리로 고칠 수 없는 행은 이름 붙은 제약으로 migration 전체가 실패한다(조용히 합치거나 지우지 않는다. `tests/db/test_t07_migration_upgrade.py`). 기존 행의 단위 호환 위반(3)도 같다: 트리거 `products_unit_compatible`는 새 INSERT를 막고, 기존 행은 migration 안의 검사 블록이 같은 규칙으로 보아 위반이 있으면 같은 이름(23514)으로 실패한다(T07 리뷰 1차). 운영 데이터에 적용하기 전에 아래 블록을 **그대로 한 번에** 실행해(예: `psql -f`) 확인 쿼리 1)~5)가 모두 0행인지 본다. 모두 0행이면 그다음에 T07 migration을 적용한다.
+
+- 4)에 필요한 키 함수는 아직 없으므로(T07 migration이 `app.product_text_key`를 만든다) 블록 안에서 **세션 임시 스키마 `pg_temp`**에 같은 본문으로 만들고, 블록은 `rollback`으로 끝난다. 임시 함수는 세션이 끝나면 사라지고 롤백으로도 남지 않으므로 운영 DB에 영구 객체가 생기지 않는다. `app` 스키마에 미리 만들면 migration의 `create function`이 42723(이미 존재)으로 실패한다(T07 재리뷰 2 codex)
+- 함수 본문은 migration과 글자 그대로 같아야 한다(공백 제거 뒤 재정규화까지 같아야 결과가 같다). `tests/db/test_t07_migration_upgrade.py`가 이 블록을 문서에서 그대로 꺼내 본문 일치를 확인하고, T06 상태 DB에서 실행 → 0행 → T07 적용 성공, 잘못된 행은 각 쿼리가 잡는 것을 검사한다
 
 ```sql
+-- T07 이관 전 확인 블록: 읽기만 하고 rollback으로 끝난다
+begin;
+
+-- 4)에 쓰는 키 함수. T07 migration의 app.product_text_key와 본문이 같다(세션 임시, 롤백으로 사라짐)
+create function pg_temp.product_text_key(value text)
+returns text
+language sql
+immutable
+strict
+parallel safe
+set search_path = ''
+as $$
+  select normalize(
+    pg_catalog.lower(
+      normalize(
+        pg_catalog.regexp_replace(
+          normalize(value, nfkc) collate pg_catalog.pg_c_utf8,
+          '[\u0009-\u000d\u001c-\u001f\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]', '', 'g'),
+        nfkc) collate pg_catalog.pg_c_utf8),
+    nfkc)
+$$;
+
 -- 1) 정리해도 고칠 수 없는 텍스트(정리 뒤 빈 값·길이 초과). 결과가 있으면 migration이 *_canonical에서 실패한다
 with t(col, id, raw, max_len, required) as (
   select 'product_groups.name', id, name, 100, true from app.product_groups
@@ -126,19 +151,18 @@ from app.products p join app.product_groups g on g.id = p.group_id join app.cate
 where case p.quantity_unit when 'g' then 'g' when 'kg' then 'g' when 'mL' then 'mL' when 'L' then 'mL' when 'ea' then 'ea' end
       <> coalesce(p.base_unit, c.base_unit);
 
--- 4) 키 중복(상품군·상품·별칭). 결과가 있으면 고유 인덱스 생성에서 실패한다. 키가 공백을 모두 지우므로 정규화와 무관하다.
---    app.product_text_key는 이 migration이 만드므로, 적용 전 DB에서는 migration의 함수 정의를 먼저 만들어 쓴다(공백 제거 뒤 재정규화까지 같아야 결과가 같다)
-select 'product_groups' as tbl, category_id::text as scope, app.product_text_key(name) as k, count(*)
+-- 4) 키 중복(상품군·상품·별칭). 결과가 있으면 고유 인덱스 생성에서 실패한다. 키가 공백을 모두 지우므로 정규화와 무관하다
+select 'product_groups' as tbl, category_id::text as scope, pg_temp.product_text_key(name) as k, count(*)
   from app.product_groups group by 1, 2, 3 having count(*) > 1
 union all
-select 'products', group_id::text, concat_ws('|', app.product_text_key(name), app.product_text_key(brand),
+select 'products', group_id::text, concat_ws('|', pg_temp.product_text_key(name), pg_temp.product_text_key(brand),
     case quantity_unit when 'kg' then quantity * 1000 when 'L' then quantity * 1000 else quantity end,
     case quantity_unit when 'kg' then 'g' when 'L' then 'mL' else quantity_unit end, pack_count,
-    app.product_text_key(origin), app.product_text_key(attributes ->> 'grade'),
-    app.product_text_key(attributes ->> 'variety'), attributes ->> 'storage'), count(*)
+    pg_temp.product_text_key(origin), pg_temp.product_text_key(attributes ->> 'grade'),
+    pg_temp.product_text_key(attributes ->> 'variety'), attributes ->> 'storage'), count(*)
   from app.products group by 1, 2, 3 having count(*) > 1
 union all
-select 'product_aliases', product_id::text, app.product_text_key(alias), count(*)
+select 'product_aliases', product_id::text, pg_temp.product_text_key(alias), count(*)
   from app.product_aliases group by 1, 2, 3 having count(*) > 1;
 
 -- 5) 매장 내·회사 내부용·쿠폰 바코드. 결과가 있으면 product_barcodes_not_restricted에서 실패한다(app.gtin_is_restricted와 같은 판정)
@@ -146,6 +170,8 @@ select id, product_id, raw_code, gtin from app.product_barcodes
 where case when substr(gtin, 1, 6) = '000000' then substr(gtin, 7, 1) in ('0', '2')
            when substr(gtin, 2, 1) = '0' and substr(gtin, 3, 6) between '001000' and '007999' then true
            else substr(gtin, 2, 3) ~ '^(02|04|05|2|99)' or substr(gtin, 2, 3) between '980' and '984' end;
+
+rollback;
 ```
 
 - 1)의 공백 집합은 API(Python `\s`)와 같다(T06 "이름·주소 정규형"). `app.product_text_key`도 같은 명시 목록을 지우므로(U+001C~001F 포함) 공백 정리로 키가 바뀌지 않는다
