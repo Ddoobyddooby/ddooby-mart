@@ -568,3 +568,15 @@ describe("range 오류 문구는 필드별로 다르다", () => {
     expect(messages.every(Boolean)).toBe(true);
   });
 });
+
+describe("timestamp_format (계약 5.3, 리뷰 1차)", () => {
+  it("시각 필드별 문구, 가격 실패 매핑에서 필드 옆에", () => {
+    for (const field of ["observed_at", "valid_from", "valid_until"]) expect(messageByType(field, "timestamp_format")).toBeTruthy();
+    const mapped = mapPriceFailure(failed(422, [{ loc: ["body", "observed_at"], msg: "x", type: "timestamp_format" }]));
+    expect(mapped.fieldErrors.observed_at).toBe(messageByType("observed_at", "timestamp_format"));
+  });
+  it("웹이 보내는 시각은 모두 API 형식 규칙을 지킨다", () => {
+    const API = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+    for (const value of [kstStartOf("2026-12-14"), kstEndAfterLastDay("2026-12-31"), kstLocalToOffset("2026-12-12T09:05"), kstLocalToOffset(kstLocalNow())]) expect(value).toMatch(API);
+  });
+});

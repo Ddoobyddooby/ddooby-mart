@@ -792,6 +792,12 @@ export function messageByType(field: string, type: string): string | undefined {
       if (field === "valid_from") return "시작일을 확인해 주세요. 2000~2100년 사이 날짜만 쓸 수 있어요.";
       if (field === "valid_until") return "마지막 날을 확인해 주세요. 시작일과 같거나 뒤, 2100년 이전이어야 해요.";
       return undefined;
+    case "timestamp_format":
+      // 시각 필드 형식(문자열 RFC3339 + 오프셋). 웹은 이 형식으로만 보내므로 요청이 바뀌었거나 원본 값이 이상할 때만 온다
+      if (field === "observed_at") return "확인한 시각 형식이 맞지 않아요. 날짜와 시각을 다시 골라 주세요.";
+      if (field === "valid_from") return "시작일 형식이 맞지 않아요. 날짜를 다시 골라 주세요.";
+      if (field === "valid_until") return "마지막 날 형식이 맞지 않아요. 날짜를 다시 골라 주세요.";
+      return undefined;
     case "future":
       return "미래 시각은 입력할 수 없어요. 확인한 시각을 넣어 주세요.";
     case "below_sale":
