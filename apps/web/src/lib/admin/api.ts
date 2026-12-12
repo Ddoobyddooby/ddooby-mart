@@ -8,8 +8,21 @@
  */
 import { buildUpstreamHeaders, buildUpstreamUrl, isAdminPath, newRequestId, upstreamAccessToken } from "@/lib/api-proxy";
 
-/** productId: 바코드 중복 409에서 이미 연결된 상품(T07 계약 보완 1). UUID일 때만 꺼낸다. */
-export type ApiErrorDetail = { loc: (string | number)[]; message: string; type: string; productId?: string };
+/**
+ * 분기용 id(UUID일 때만 꺼낸다): productId — 바코드 중복 409의 연결 상품(T07 계약 보완 1),
+ * existingPriceId — 가격 중복 409, latestPriceId — 이미 정정된 원본의 최신 정정본(T08 계약 보완 1),
+ * newPromotionId — 이미 기간 확정된 행사 409의 새 행사, priceId — 기간 확정 422 inactive의 가격(T08 계약 보완 2).
+ */
+export type ApiErrorDetail = {
+  loc: (string | number)[];
+  message: string;
+  type: string;
+  productId?: string;
+  existingPriceId?: string;
+  latestPriceId?: string;
+  newPromotionId?: string;
+  priceId?: string;
+};
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type ApiErrorBody = { code: string; details: ApiErrorDetail[] };
@@ -84,10 +97,21 @@ export function parseErrorBody(payload: unknown): ApiErrorBody | null {
   if (Array.isArray(details)) {
     for (const item of details) {
       if (typeof item !== "object" || item === null) continue;
-      const { loc, message, type, product_id: productId } = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown };
+      const raw = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown; existing_price_id?: unknown; latest_price_id?: unknown; new_promotion_id?: unknown; price_id?: unknown };
+      const { loc, message, type } = raw;
       if (!Array.isArray(loc) || !loc.every((part) => typeof part === "string" || typeof part === "number")) continue;
       const detail: ApiErrorDetail = { loc, message: typeof message === "string" ? message : "", type: typeof type === "string" ? type : "" };
-      if (typeof productId === "string" && UUID.test(productId)) detail.productId = productId;
+      const uuid = (value: unknown) => (typeof value === "string" && UUID.test(value) ? value : undefined);
+      const productId = uuid(raw.product_id);
+      const existingPriceId = uuid(raw.existing_price_id);
+      const latestPriceId = uuid(raw.latest_price_id);
+      if (productId) detail.productId = productId;
+      if (existingPriceId) detail.existingPriceId = existingPriceId;
+      if (latestPriceId) detail.latestPriceId = latestPriceId;
+      const newPromotionId = uuid(raw.new_promotion_id);
+      const priceId = uuid(raw.price_id);
+      if (newPromotionId) detail.newPromotionId = newPromotionId;
+      if (priceId) detail.priceId = priceId;
       parsed.push(detail);
     }
   }
