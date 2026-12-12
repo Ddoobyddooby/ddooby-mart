@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { LoaderCircle, Plus, Store as StoreIcon } from "lucide-react";
 
 import { createStoreProductAction, loadMoreStoreProductsAction, updateStoreProductAction } from "@/app/admin/product-actions";
@@ -373,7 +374,15 @@ function StoreProductRow({
           ) : null}
         </div>
         {mode === "view" ? (
-          <div className="flex shrink-0 gap-2">
+          <div className="flex shrink-0 flex-wrap gap-2">
+            {item.effectiveActive ? (
+              <Button asChild size="sm" aria-describedby={titleId}>
+                <Link href={`/admin/prices/new?store_id=${item.storeId}&store_product_id=${item.id}`}>가격 입력</Link>
+              </Button>
+            ) : null}
+            <Button asChild variant="outline" size="sm" aria-describedby={titleId}>
+              <Link href={`/admin/prices?store_id=${item.storeId}&store_product_id=${item.id}`}>가격 보기</Link>
+            </Button>
             <Button
               ref={editRef}
               type="button"

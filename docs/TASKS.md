@@ -66,10 +66,14 @@
   - QA(2026-12-12): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1-1 GS1 회사 내부용 RCN-12 누락, S1-2 띄어쓰기 유무)·claude-review 반영 보류(S1-1 띄어쓰기) → 수정 1차 → 재리뷰 1: claude-review 통과, codex S1-2 유지(분해형 한글 + 공백) → 수정 2차 → 재리뷰 2: claude-review 통과, codex 새 보류 S2-R2(이관 전 확인 절차가 함수를 남겨 migration 42723) → 수정 3차 → 재리뷰 3(상한 3회로 변경 후) codex **통과**. 원문 [codex](../.codex-out/T07-review.md)·[claude-review](../.claude-out/T07-review.md).
   - 넘김: T08 가격 입력 차단은 마트별 상품 `effective_active`(매핑∧상품∧상품군∧카테고리∧마트∧지역) 기준, 단위가격 계산은 실효 기준 단위. T22 소비자 검색·별칭 중복 합치기·검색 인덱스. T24 UPC-E → UPC-A 펼침.
 
-- [ ] **T08** claude-1/2 — 가격 입력·정정·철회·출처 및 이력, 트랜잭션 검증
+- [x] **T08** claude-1/2 — 가격 입력·정정·철회·출처 및 이력, 트랜잭션 검증
   - 선행: T07; 담당 경로 후보: `pricing/promotion modules and admin UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 가격 이력.
+  - 결정(2026-12-12 사용자): 같은 마트별 상품·같은 KST 관측일·같은 내용의 현재 가격은 거부하고 기존 기록 안내(출처·시분 무관, 다른 날은 새 관측) → SPEC 6절. claude-main: 규격은 상품에서 복사(무규격 FRESH만 입력), PROMOTION은 행사 필수·행사 기간 복사, MULTIBUY 금액 = buy_count개 값, BULK 금액 = 묶음 전체, 정상가는 같은 수량, MEMBER·CARD 설명 필수, conditions 허용 키 4개, API 시각은 오프셋 필수 RFC3339(UTC 2000~2100, 날짜→KST 변환은 웹), 관측 미래(+5분)·2020 이전 거부, 입력 차단은 마트별 상품 실효 활성 + 고정 잠금 순서, 40001/40P01 → 409 retry, 멱등 키(기간 생략은 PROMOTION만 서버 기본값으로 비교), 기간 불명 행사 기간 확정(새 행사 + 현재 가격 전부 정정 + 기존 비활성, 한 트랜잭션), 대체된 행사 재활성화 금지, T08 행 단위 규칙(행사 연결·기간 범위·관측 상한)은 '현재 기록'(행사는 활성)에만 적용(불변 이력).
+  - 확인 메모(2026-12-13): API(claude-2, PR #19) 출처·행사·가격 입력·정정·철회·기간 확정·목록·상세(체인), 중복 트리거 `price_records_duplicate_current`(advisory lock, KST 관측일), 조건·범위 CHECK, 대체 행사 트리거, 이관 전 확인 1)~8)과 정리 절차 A~D → [API 계약](api/contract.md)·[스키마](db/schema.md). DB·Auth 포함 api:check 1368 통과·건너뜀 0(claude-2, claude-main 재실행 43b6409), db:reset 2회·db diff 없음, 보호 장치 되돌림 시 실패 확인. 웹(claude-1, PR #18) `/admin/prices`·`/new`·`/[id]`·정정·철회·출처·행사·기간 확정 → [T08-admin](design/T08-admin/README.md), 319 통과. 실제 API 통합 3회(claude-1) 통과. 미확인: 운영 DB에서 이관 전 확인 1)~8) 실행(R01), 중복 판정은 READ COMMITTED 전제(API만 사용), 실제 Supabase Auth·Data API를 붙인 독립 브라우저 흐름(리뷰어는 격리 환경).
+  - QA(2026-12-13): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1-1 기간 확정·재활성화 경합, S1-2 웹 정정 시 비자정 기간 소실, S1-3 멱등 기간 비교)·claude-review 보류 없음(S2 경합 동일 지적) → 수정 1차 → 재리뷰 1: claude-review 통과, codex 새 보류 S1-R1(확인 화면 뒤 출처 변경) → 수정 2차 → 재리뷰 2: claude-review 통과, codex 새 보류 S1-R2(한쪽 기간 범위 누락) → 수정 3차 → 재리뷰 3: 둘 다 보류 없음. codex S2-R4(PostgreSQL 특수 시각 이력 500)는 이관 전 확인 8)로 문서화(43b6409, 재리뷰 상한 소진 뒤 문서·테스트만 변경, claude-main diff 확인·api:check 재실행). 원문 [codex](../.codex-out/T08-review.md)·[claude-review](../.claude-out/T08-review.md).
+  - 넘김: T09는 현재 기록·정정 체인 최신본만 계산, MULTIBUY 받는 양 = buy+free, BULK 받는 양 = 용량 × 입수 × bundle_quantity, 기간 [시작, 종료)·기간 불명 행사 제외. T21 행사 화면은 기간 확정 흐름 재사용. 이관 전 확인 8)이 행을 내면 원본 보존 표현 방식 결정 필요.
 
 - [ ] **T09** claude-2 — EXACT/UNIT/SIMILAR, 단위·행사·조건·표본 계산 BR 검증
   - 선행: T07,T08; 담당 경로 후보: `comparison/pricing domain`
@@ -212,6 +216,7 @@
   - 공개 전 확인(T05 넘김): 관리자 2단계 인증, 로그인 시도 제한, 운영 Auth 설정 점검 목록(docs/DEVELOPMENT.md).
   - 공개 전 확인(T06 넘김): 운영 DB가 PostgreSQL 17 이상이고 `pg_c_utf8` collation(provider `b`)이 있는지, 운영 이관 전 이름·주소 정규형 확인 쿼리 3종([스키마](db/schema.md)), `--include-seed` 금지.
   - 공개 전 확인(T07 넘김): 운영 데이터에 T07 migration을 적용하기 전에 [스키마](db/schema.md) "T07 이관 전 확인" 블록(begin → pg_temp 함수 → 확인 1)~5) → rollback)을 그대로 실행해 모두 0행인지 확인.
+  - 공개 전 확인(T08 넘김): 운영 데이터에 T08 migration을 적용하기 전에 [스키마](db/schema.md) "T08 이관 전 확인" 1)~8)을 실행해 모두 0행인지 확인. 1)~7)은 정리 절차 A~D로 처리, 8)이 행을 내면 이관을 멈추고 결정.
 
 ## v0.4 — 스마트 장보기
 

@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { cn } from "@/lib/utils";
 
-export type AdminSection = "home" | "regions" | "stores" | "categories" | "product-groups" | "products";
+export type AdminSection = "home" | "regions" | "stores" | "categories" | "product-groups" | "products" | "prices" | "promotions" | "price-sources";
 
 export const ADMIN_MENU: { section: Exclude<AdminSection, "home">; href: string; label: string; description: string }[] = [
   { section: "regions", href: "/admin/regions", label: "지역", description: "동네(지역) 등록·이름 수정·비활성화" },
@@ -10,6 +10,9 @@ export const ADMIN_MENU: { section: Exclude<AdminSection, "home">; href: string;
   { section: "categories", href: "/admin/categories", label: "카테고리", description: "상품 분류와 단위가격 기준량 관리" },
   { section: "product-groups", href: "/admin/product-groups", label: "상품군", description: "카테고리 안의 상품 묶음(예: 라면, 계란) 관리" },
   { section: "products", href: "/admin/products", label: "상품", description: "상품 등록·바코드·별칭·마트별 상품 관리" },
+  { section: "prices", href: "/admin/prices", label: "가격", description: "마트별 가격 입력·정정·철회와 정정 이력" },
+  { section: "promotions", href: "/admin/promotions", label: "행사", description: "전단지·매장 행사 등록, 기간 모름 행사의 기간 확정" },
+  { section: "price-sources", href: "/admin/price-sources", label: "출처", description: "가격 근거(전단지·영수증·가격표·직접 확인) 목록" },
 ];
 
 /** 관리자 공통 탐색. 현재 위치는 aria-current와 밑줄로 표시(색만으로 구분하지 않음). */
