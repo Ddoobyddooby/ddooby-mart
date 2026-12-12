@@ -1,11 +1,14 @@
 """비교 계산의 입력·출력 모델(불변 dataclass)."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 from fractions import Fraction
 from uuid import UUID
+
+# 해석할 수 없는 관측 시각의 자리 표시(로더). 이 값 자체에는 뜻이 없다
+UNREADABLE_OBSERVED = datetime(1, 1, 1, tzinfo=UTC)
 
 
 class PriceType(StrEnum):
@@ -58,6 +61,7 @@ class Exclusion(StrEnum):
     SUPERSEDED = "superseded"
     INACTIVE_MAPPING = "inactive_mapping"
     INVALID_VALUE = "invalid_value"
+    UNREADABLE_TIME = "unreadable_time"  # ±infinity·연도 범위 밖 시각(로더가 행 단위로 표시)
     FUTURE_OBSERVED = "future_observed"  # now + 5분보다 뒤의 관측(보완 3-8)
     INACTIVE_PROMOTION = "inactive_promotion"
     PERIOD_UNKNOWN = "period_unknown"
@@ -133,6 +137,9 @@ class PriceRecord:
     superseded: bool
     revoked: bool
     promotion: PromotionInfo | None
+    # 로더가 해석하지 못한 시각이 있다(±infinity·연도 범위 밖). 그 시각 자리는 None 또는
+    # `UNREADABLE_OBSERVED`이며 표시 상태·최신성은 의미가 없다. 통계에서 `unreadable_time`으로 뺀다
+    unreadable_time: bool = False
 
 
 @dataclass(frozen=True)
@@ -158,7 +165,7 @@ class RecordResult:
     excluded: Exclusion | None
     value: Fraction | None  # 비교 값(순위·대표가·통계). 제외되면 계산할 수 있어도 None일 수 있다
     unit_price: Fraction | None  # 기준 상품의 실효 기준량당 금액
-    unit_amount: Fraction  # 구매 단위 1개 금액 = sale_price ÷ 배수
+    unit_amount: Fraction | None  # 구매 단위 1개 금액 = sale_price ÷ 배수(금액이 유효할 때)
     discount_rate: Fraction | None  # 0~1. 정상가가 없으면 None
 
 
@@ -169,13 +176,13 @@ class GroupStats:
     value_kind: ValueKind
     sample: SampleStatus
     store_count: int
-    representatives: tuple[UUID, ...]  # 마트마다 대표 기록 id(마트 id 순)
+    representatives: tuple[UUID, ...]  # 마트마다 대표 1건, 가격 id 순(보완 3-9, 리뷰 1차 S3-1)
     not_representative: tuple[UUID, ...]  # 통계 후보였지만 대표에서 밀린 기록(id 순)
     single: Fraction | None  # 1곳일 때 그 값
     lowest: Fraction | None  # 2곳 이상
     highest: Fraction | None
     average: Fraction | None
-    lowest_stores: tuple[UUID, ...]  # 최저(동률 포함) 마트 id(정렬). 2곳 이상
+    lowest_stores: tuple[UUID, ...]  # 최저(동률 포함) 마트 id, 마트 id 순. 2곳 이상
     highest_stores: tuple[UUID, ...]
 
 

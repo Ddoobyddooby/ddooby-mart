@@ -12,9 +12,10 @@ from typing import Any
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
-from app.modules.comparison.engine import compare
-from app.modules.comparison.loader import load_comparison_input
+from app.modules.comparison.engine import BUCKET_OF, compare
+from app.modules.comparison.loader import _QUERY, load_comparison_input  # pyright: ignore[reportPrivateUsage]
 from app.modules.comparison.model import (
     Bucket,
     ComparisonResult,
@@ -55,7 +56,7 @@ def price(conn: Conn, w: World, sale: int, *, store: str = "a", **kw: object) ->
 
 
 def result_of(conn: Conn, w: World, product: uuid.UUID | None = None) -> ComparisonResult:
-    data = load_comparison_input(conn, product or w.product, w.region)
+    data = load_comparison_input(conn, product or w.product, w.region, N)
     assert data is not None
     return compare(data, N)
 
@@ -75,8 +76,8 @@ def test_loads_and_computes(adb: Conn, aworld: World) -> None:
 
 
 def test_missing_product_or_region(adb: Conn, aworld: World) -> None:
-    assert load_comparison_input(adb, uuid.uuid4(), aworld.region) is None
-    data = load_comparison_input(adb, aworld.product, uuid.uuid4())
+    assert load_comparison_input(adb, uuid.uuid4(), aworld.region, N) is None
+    data = load_comparison_input(adb, aworld.product, uuid.uuid4(), N)
     assert data is not None and data.records == ()
 
 
@@ -122,7 +123,7 @@ def test_l01_other_region_and_group_not_loaded(adb: Conn, aworld: World) -> None
     p2 = insert(adb, "products", product_values(group2))
     sp3 = insert(adb, "store_products", {"store_id": w.store_a, "product_id": p2})
     other_group = price(adb, w, 100, store_product_id=sp3)
-    data = load_comparison_input(adb, w.product, w.region)
+    data = load_comparison_input(adb, w.product, w.region, N)
     assert data is not None
     ids = {r.id for r in data.records}
     assert other_region not in ids and other_group not in ids
@@ -138,7 +139,7 @@ def test_l02_chain_latest_only_and_revoked_latest(adb: Conn, aworld: World) -> N
     a1 = price(adb, w, 960, supersedes_id=a0, observed_at=OBSERVED - timedelta(hours=2))
     a2 = price(adb, w, 1440, supersedes_id=a1, observed_at=OBSERVED - timedelta(hours=4))
     price(adb, w, 1560, store="b")
-    data = load_comparison_input(adb, w.product, w.region)
+    data = load_comparison_input(adb, w.product, w.region, N)
     assert data is not None
     assert {r.id for r in data.records if r.store_id == w.store_a} == {
         a2
@@ -209,6 +210,101 @@ def test_l03_promotions(adb: Conn, aworld: World) -> None:
     assert result.group(EXACT, Bucket.PROMOTION).store_count == 0
 
 
+# ── 읽기 창(리뷰 1차 claude S2-1) ──
+
+
+def test_window_reads_recent_and_latest_outside_per_bucket(adb: Conn, aworld: World) -> None:
+    """창 안(7일 이내·경계 포함, 진행 중 행사가) 전부 + 창 밖은 (마트별 상품, 묶음)마다 최근 1건."""
+    w = aworld
+    week = N - timedelta(days=7)
+    fresh = price(adb, w, 1200)
+    edge = price(adb, w, 1260, observed_at=week)  # 정확히 7일: 창 안, 통계 포함
+    old1 = price(adb, w, 1320, observed_at=week - timedelta(microseconds=1))
+    price(adb, w, 1380, observed_at=week - timedelta(days=2))  # 창 밖, 더 오래됨 → 안 읽음
+    member = price(
+        adb,
+        w,
+        1100,
+        price_type="MEMBER",
+        conditions=Jsonb({"description": "회원"}),
+        observed_at=week - timedelta(days=3),
+    )
+    price(
+        adb,
+        w,
+        1000,
+        price_type="CARD",
+        conditions=Jsonb({"description": "카드"}),
+        observed_at=week - timedelta(days=4),
+    )  # 같은 조건부 묶음에서 더 오래됨 → 안 읽음
+    revoked_old = price(adb, w, 900, store="b", observed_at=week - timedelta(days=20))
+    revoke(adb, w, revoked_old)
+    start, end = N - timedelta(days=40), N + timedelta(days=1)
+    running = insert(
+        adb,
+        "promotions",
+        {
+            "store_id": w.store_a,
+            "source_id": w.source,
+            "title": "긴 행사",
+            "valid_from": start,
+            "valid_until": end,
+        },
+    )
+    promo_old = price(
+        adb,
+        w,
+        960,
+        price_type="PROMOTION",
+        promotion_id=running,
+        valid_from=start,
+        valid_until=end,
+        observed_at=N - timedelta(days=30),
+    )
+    promo_older = price(
+        adb,
+        w,
+        950,
+        price_type="PROMOTION",
+        promotion_id=running,
+        valid_from=start,
+        valid_until=end,
+        observed_at=N - timedelta(days=35),
+    )  # 진행 중 행사가는 관측 나이와 무관하게 모두 창 안
+    data = load_comparison_input(adb, w.product, w.region, N)
+    assert data is not None
+    assert {r.id for r in data.records} == {
+        fresh,
+        edge,
+        old1,
+        member,
+        revoked_old,
+        promo_old,
+        promo_older,
+    }
+    result = compare(data, N)
+    assert result.record(edge).excluded is None
+    assert result.record(old1).excluded == Exclusion.STALE
+    assert result.record(member).excluded == Exclusion.STALE
+    assert result.record(revoked_old).excluded == Exclusion.REVOKED
+    assert result.group(EXACT, Bucket.PROMOTION).representatives == (promo_old,)
+
+
+def test_window_bucket_mapping_matches_engine() -> None:
+    """로더 SQL의 가격 묶음 CASE가 engine.BUCKET_OF와 같다(REGULAR·PROMOTION 외 전부 조건부)."""
+    for price_type, bucket in BUCKET_OF.items():
+        expected = (
+            price_type.value if price_type.value in ("REGULAR", "PROMOTION") else "CONDITIONAL"
+        )
+        assert bucket.value == expected
+    assert "else 'CONDITIONAL'" in _QUERY
+
+
+def test_loader_requires_aware_now(adb: Conn, aworld: World) -> None:
+    with pytest.raises(ValueError):
+        load_comparison_input(adb, aworld.product, aworld.region, N.replace(tzinfo=None))
+
+
 # ── L04 기준량·정규화 키 ──
 
 
@@ -262,7 +358,7 @@ def test_l04_text_key_normalization(adb: Conn, aworld: World) -> None:
         "products",
         product_values(w.group, brand="신라면", origin="호주", quantity=Decimal(500), name="다른"),
     )
-    data = load_comparison_input(adb, base, w.region)
+    data = load_comparison_input(adb, base, w.region, N)
     assert data is not None
     kinds = {p.id: p for p in data.products}
     assert kinds[same].brand_key == kinds[base].brand_key
@@ -287,7 +383,7 @@ def test_l06_single_statement_read_only(
 
     adb.execute("set transaction read only")  # 쓰기·잠금(FOR SHARE 등)이면 실패한다
     monkeypatch.setattr(psycopg.Cursor, "execute", counting)
-    data = load_comparison_input(adb, aworld.product, aworld.region)
+    data = load_comparison_input(adb, aworld.product, aworld.region, N)
     monkeypatch.undo()
     assert data is not None and len(data.records) == 1
     assert len(statements) == 1
@@ -317,7 +413,7 @@ def test_l05_one_generation_per_call(
         setup.commit()
     try:
         with api_connect() as reader:
-            first = load_comparison_input(reader, p500, w.region)
+            first = load_comparison_input(reader, p500, w.region, N)
             with migration_connect() as writer, writer.transaction():
                 writer.execute(
                     "update app.categories set base_quantity = 200 where id = %s", (w.category,)
@@ -333,7 +429,7 @@ def test_l05_one_generation_per_call(
                     supersedes_id=original,
                     idempotency_key=new_key(),
                 )
-            second = load_comparison_input(reader, p500, w.region)
+            second = load_comparison_input(reader, p500, w.region, N)
             reader.rollback()
         assert first is not None and second is not None
         old = compare(first, N).group(EXACT, Bucket.REGULAR)

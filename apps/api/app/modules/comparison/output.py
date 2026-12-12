@@ -15,13 +15,15 @@ from app.modules.comparison.price_check import CheckMode, PriceCheckResult
 
 
 def round_half_up(value: Fraction, places: int) -> Decimal:
-    """0에서 먼 쪽으로 반올림(Decimal ROUND_HALF_UP과 같음). 결과는 정확히 places 자리."""
-    scale = 10**places
-    scaled = abs(value) * scale
+    """0에서 먼 쪽으로 반올림(Decimal ROUND_HALF_UP과 같음). 결과는 정확히 places 자리.
+
+    Decimal을 (부호, 계수 자릿수, 지수)로 직접 만든다. 산술을 쓰지 않으므로 호출자의 Decimal
+    문맥(정밀도·반올림)에 영향받지 않는다(리뷰 1차 codex S2-3). 0은 부호 없이 만든다.
+    """
+    scaled = abs(value) * 10**places
     rounded = int(scaled + Fraction(1, 2))  # 양수에서 floor(x + 1/2)
-    if value < 0 and rounded:
-        rounded = -rounded
-    return Decimal(rounded).scaleb(-places)
+    sign = 1 if value < 0 and rounded else 0
+    return Decimal((sign, tuple(int(d) for d in str(rounded)), -places))
 
 
 def won(value: Fraction) -> Decimal:

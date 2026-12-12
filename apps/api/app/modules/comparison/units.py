@@ -19,6 +19,12 @@ CONVERTIBLE: dict[str, tuple[str, int]] = {
 }
 
 
+def dimension(unit: str | None) -> str | None:
+    """g·kg → g, mL·L → mL, ea → ea. 단·망·팩·None은 환산 불가(None)."""
+    conversion = CONVERTIBLE.get(unit) if unit is not None else None
+    return None if conversion is None else conversion[0]
+
+
 def multiplier(record: PriceRecord) -> int:
     """기록 1건(sale_price)이 뜻하는 구매 단위 수."""
     if record.price_type == PriceType.MULTIBUY:

@@ -7,10 +7,16 @@
 - 범위(보완 3-6): 기준 상품과 같은 상품군의 상품 전부, 요청 지역 마트의 마트별 상품에 붙은 가격 중
   **정정 체인 최신본**(`superseded_at IS NULL`, 철회된 최신본 포함). 실효 비활성 매핑의 기록도
   넘겨 제외 사유를 만든다. 다른 지역 마트·다른 상품군은 읽지 않는다
+- 읽기 창(리뷰 1차 claude S2-1): 통계 후보가 될 수 있는 기록 = `observed_at >= now - 7일`(경계 포함)
+  또는 now가 연결 행사 기간 안인 행사가. 그 밖의 기록은 (마트별 상품, 가격 묶음)마다 가장 최근
+  1건만(재확인 필요 표시용). 철회·비활성 매핑 기록도 같은 범위다. 가격 묶음 매핑은
+  `engine.BUCKET_OF`와 같다(테스트가 확인)
+- 해석할 수 없는 시각(±infinity, Python datetime 범위 밖)은 행 단위로 `unreadable_time` 표시하고
+  나머지 행은 그대로 계산한다(리뷰 1차 codex S2-1)
 - 텍스트 키는 T07 `app.product_text_key`(DB와 같은 정규화)
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -19,6 +25,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app.modules.comparison.model import (
+    UNREADABLE_OBSERVED,
     ComparisonInput,
     PriceRecord,
     PriceType,
@@ -44,9 +51,52 @@ with base as (
     join app.product_groups g on g.id = p.group_id
     join app.categories c on c.id = g.category_id
    where p.group_id = (select group_id from base)
+), maps as (
+  select sp.id, sp.store_id, sp.product_id,
+         (sp.active and s.active and r.active and pp.active) as mapping_active
+    from prods pp
+    join app.store_products sp on sp.product_id = pp.id
+    join app.stores s on s.id = sp.store_id and s.region_id = %(region_id)s
+    join app.regions r on r.id = s.region_id
+), picked as (
+  -- 창 안 1: 관측 7일 이내(경계 포함)
+  select pr.id, m.product_id, m.mapping_active
+    from maps m
+    join app.price_records pr
+      on pr.store_product_id = m.id and pr.store_id = m.store_id and pr.superseded_at is null
+     and pr.observed_at >= %(now)s::timestamptz - interval '7 days'
+  union
+  -- 창 안 2: now가 연결 행사 기간 안인 행사가(관측 나이 무관)
+  select pr.id, m.product_id, m.mapping_active
+    from maps m
+    join app.promotions pm
+      on pm.store_id = m.store_id
+     and pm.valid_from <= %(now)s::timestamptz and %(now)s::timestamptz < pm.valid_until
+    join app.price_records pr
+      on pr.promotion_id = pm.id and pr.store_id = m.store_id and pr.store_product_id = m.id
+     and pr.superseded_at is null and pr.price_type = 'PROMOTION'
+  union
+  -- 창 밖: (마트별 상품, 가격 묶음)마다 가장 최근 1건(재확인 필요 표시용)
+  select x.id, m.product_id, m.mapping_active
+    from maps m
+   cross join (values ('REGULAR'), ('PROMOTION'), ('CONDITIONAL')) b(bucket)
+   cross join lateral (
+     select pr.id
+       from app.price_records pr
+       left join app.promotions pm on pm.id = pr.promotion_id
+      where pr.store_product_id = m.id and pr.store_id = m.store_id
+        and pr.superseded_at is null
+        and pr.observed_at < %(now)s::timestamptz - interval '7 days'
+        and case pr.price_type when 'REGULAR' then 'REGULAR' when 'PROMOTION' then 'PROMOTION'
+                 else 'CONDITIONAL' end = b.bucket
+        and not coalesce(pr.price_type = 'PROMOTION'
+                         and pm.valid_from <= %(now)s::timestamptz
+                         and %(now)s::timestamptz < pm.valid_until, false)
+      order by pr.observed_at desc, pr.id
+      limit 1
+   ) x
 ), recs as (
-  select pr.id, pr.store_id, sp.product_id,
-         (sp.active and s.active and r.active and pp.active) as mapping_active,
+  select pr.id, pr.store_id, picked.product_id, picked.mapping_active,
          pr.price_type, pr.sale_price, pr.regular_price,
          pr.quantity::text as quantity, pr.quantity_unit, pr.pack_count,
          pr.buy_count, pr.free_count, pr.conditions,
@@ -54,11 +104,8 @@ with base as (
          pr.superseded_at is not null as superseded, pr.revoked_at is not null as revoked,
          pm.id as promotion_id, pm.active as promotion_active,
          pm.valid_from as promotion_valid_from, pm.valid_until as promotion_valid_until
-    from prods pp
-    join app.store_products sp on sp.product_id = pp.id
-    join app.stores s on s.id = sp.store_id and s.region_id = %(region_id)s
-    join app.regions r on r.id = s.region_id
-    join app.price_records pr on pr.store_product_id = sp.id and pr.superseded_at is null
+    from picked
+    join app.price_records pr on pr.id = picked.id
     left join app.promotions pm on pm.id = pr.promotion_id
 )
 select exists (select 1 from base) as found,
@@ -67,8 +114,39 @@ select exists (select 1 from base) as found,
 """
 
 
+# Python datetime으로 안전하게 다룰 수 있는 범위(시간대 변환 여유 하루). 밖이면 읽을 수 없음
+_READABLE_MIN = datetime(1, 1, 2, tzinfo=UTC)
+_READABLE_MAX = datetime(9999, 12, 31, tzinfo=UTC)
+
+
+class _Unreadable(Exception):
+    pass
+
+
 def _ts(value: Any) -> datetime | None:
-    return None if value is None else datetime.fromisoformat(value)
+    """JSON 시각 → datetime. ±infinity·연도 범위 밖이면 `_Unreadable`."""
+    if value is None:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise _Unreadable from None
+    if parsed.tzinfo is None or not _READABLE_MIN <= parsed < _READABLE_MAX:
+        raise _Unreadable
+    return parsed
+
+
+def _times(row: dict[str, Any], *names: str) -> tuple[dict[str, datetime | None], bool]:
+    """시각 열을 읽는다. 읽을 수 없는 열은 None으로 두고 표시(행의 나머지는 그대로 쓴다)."""
+    out: dict[str, datetime | None] = {}
+    unreadable = False
+    for name in names:
+        try:
+            out[name] = _ts(row[name])
+        except _Unreadable:
+            out[name] = None
+            unreadable = True
+    return out, unreadable
 
 
 def _dec(value: Any) -> Decimal | None:
@@ -98,16 +176,23 @@ def _product(row: dict[str, Any]) -> ProductInfo:
 
 def _record(row: dict[str, Any]) -> PriceRecord:
     conditions: dict[str, Any] = row["conditions"] or {}
-    observed_at = _ts(row["observed_at"])
-    assert observed_at is not None
+    times, unreadable = _times(
+        row,
+        "observed_at",
+        "valid_from",
+        "valid_until",
+        "promotion_valid_from",
+        "promotion_valid_until",
+    )
+    observed_at = times["observed_at"] or UNREADABLE_OBSERVED
     promotion = (
         None
         if row["promotion_id"] is None
         else PromotionInfo(
             id=UUID(row["promotion_id"]),
             active=row["promotion_active"],
-            valid_from=_ts(row["promotion_valid_from"]),
-            valid_until=_ts(row["promotion_valid_until"]),
+            valid_from=times["promotion_valid_from"],
+            valid_until=times["promotion_valid_until"],
         )
     )
     return PriceRecord(
@@ -126,20 +211,27 @@ def _record(row: dict[str, Any]) -> PriceRecord:
         bundle_quantity=conditions.get("bundle_quantity"),
         conditions=tuple(sorted(conditions.items())),
         observed_at=observed_at,
-        valid_from=_ts(row["valid_from"]),
-        valid_until=_ts(row["valid_until"]),
+        valid_from=times["valid_from"],
+        valid_until=times["valid_until"],
         superseded=row["superseded"],
         revoked=row["revoked"],
         promotion=promotion,
+        unreadable_time=unreadable,
     )
 
 
 def load_comparison_input(
-    conn: psycopg.Connection[Any], product_id: UUID, region_id: UUID
+    conn: psycopg.Connection[Any], product_id: UUID, region_id: UUID, now: datetime
 ) -> ComparisonInput | None:
-    """기준 상품이 없으면 None. 지역이 없거나 마트가 없으면 기록이 빈 입력."""
+    """기준 상품이 없으면 None. 지역이 없거나 마트가 없으면 기록이 빈 입력.
+
+    now는 읽기 창의 기준이며 계산(`compare`)에 넘기는 now와 같아야 한다.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now는 시간대가 있는 시각이어야 합니다")
+    params = {"product_id": product_id, "region_id": region_id, "now": now}
     with conn.cursor(row_factory=dict_row) as cur:
-        row = cur.execute(_QUERY, {"product_id": product_id, "region_id": region_id}).fetchone()
+        row = cur.execute(_QUERY, params).fetchone()
     assert row is not None
     if not row["found"]:
         return None

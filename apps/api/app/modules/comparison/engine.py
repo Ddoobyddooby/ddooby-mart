@@ -35,6 +35,7 @@ from app.modules.comparison.model import (
 )
 from app.modules.comparison.units import (
     CONVERTIBLE,
+    dimension,
     multiplier,
     received_in,
     received_raw,
@@ -90,21 +91,38 @@ def freshness(record: PriceRecord, now: datetime) -> Freshness:
     return Freshness.STALE
 
 
+def valid_amount(value: object) -> bool:
+    """판매가로 쓸 수 있는 값: 양의 정수(BR-006). None·0·음수·bool은 아니다."""
+    return type(value) is int and value > 0
+
+
 def _promotion_period_known(record: PriceRecord) -> bool:
     promo = record.promotion
     return promo is not None and promo.valid_from is not None and promo.valid_until is not None
 
 
-def period(record: PriceRecord) -> tuple[datetime | None, datetime | None]:
-    """기간 상태 판정에 쓰는 기간. 행사가는 기록 기간과 행사 기간의 교집합(보완 3-6)."""
+def period_state(record: PriceRecord, now: datetime) -> PriceStatus:
+    """기간 상태 UPCOMING·EXPIRED·ACTIVE·UNCONFIRMED_PERIOD. 표시 상태와 통계 포함이 함께 쓴다
+    (리뷰 1차 codex S2-2·claude S3-2).
+
+    기간 = 기록 기간(NULL 끝은 열림). 행사가는 행사 기간과의 교집합이다. 교집합으로 시작 전이면
+    UPCOMING, 끝났으면 EXPIRED. 그 밖에 행사 기간이 불명(한쪽이라도 없음)이면 UNCONFIRMED_PERIOD,
+    아니면 ACTIVE. 시작 포함·종료 제외.
+    """
     start, end = record.valid_from, record.valid_until
-    promo = record.promotion
-    if record.price_type == PriceType.PROMOTION and promo is not None:
+    promo = record.promotion if record.price_type == PriceType.PROMOTION else None
+    if promo is not None:
         if promo.valid_from is not None:
             start = promo.valid_from if start is None else max(start, promo.valid_from)
         if promo.valid_until is not None:
             end = promo.valid_until if end is None else min(end, promo.valid_until)
-    return start, end
+    if start is not None and now < start:
+        return PriceStatus.UPCOMING
+    if end is not None and end <= now:
+        return PriceStatus.EXPIRED
+    if record.price_type == PriceType.PROMOTION and not _promotion_period_known(record):
+        return PriceStatus.UNCONFIRMED_PERIOD
+    return PriceStatus.ACTIVE
 
 
 def status(record: PriceRecord, now: datetime) -> PriceStatus:
@@ -112,19 +130,10 @@ def status(record: PriceRecord, now: datetime) -> PriceStatus:
         return PriceStatus.REVOKED
     if record.superseded:
         return PriceStatus.SUPERSEDED
-    start, end = period(record)
-    if start is not None and now < start:
-        return PriceStatus.UPCOMING
-    if end is not None and end <= now:
-        return PriceStatus.EXPIRED
-    if record.price_type == PriceType.PROMOTION:
-        known = (
-            record.valid_from is not None
-            and record.valid_until is not None
-            and _promotion_period_known(record)
-        )
-        return PriceStatus.ACTIVE if known else PriceStatus.UNCONFIRMED_PERIOD
-    if age(record, now) > STALE_AFTER:
+    state = period_state(record, now)
+    if state != PriceStatus.ACTIVE:
+        return state
+    if record.price_type != PriceType.PROMOTION and age(record, now) > STALE_AFTER:
         return PriceStatus.STALE
     return PriceStatus.ACTIVE
 
@@ -142,6 +151,19 @@ def comparison_type(product: ProductInfo, base: ProductInfo) -> ComparisonType:
     return ComparisonType.UNIT
 
 
+def product_dimension(product: ProductInfo) -> str | None:
+    """상품의 차원: 수량 단위의 차원(단·망·팩이면 None). 수량이 없으면 실효 기준 단위."""
+    if product.quantity is None:
+        return product.base_unit
+    return dimension(product.quantity_unit)
+
+
+def comparable(product: ProductInfo, base: ProductInfo) -> bool:
+    """기준 상품 P의 기준 단위와 같은 차원으로 환산할 수 있는 상품인가(리뷰 1차 S1-1).
+    SIMILAR 후보 표시(`comparable`)와 UNIT·SIMILAR 기록 판정이 같이 쓴다."""
+    return product_dimension(product) == base.base_unit
+
+
 def unit_price(record: PriceRecord, base: ProductInfo) -> Fraction | None:
     """기준 상품 P의 실효 기준량당 금액(보완 1-3). 환산할 수 없으면 None."""
     received = received_in(record, base.base_unit)
@@ -157,13 +179,15 @@ def value_kind(base: ProductInfo) -> ValueKind:
 
 
 def comparison_value(
-    record: PriceRecord, kind: ComparisonType, base: ProductInfo
+    record: PriceRecord, product: ProductInfo, kind: ComparisonType, base: ProductInfo
 ) -> Fraction | None:
-    """순위·대표가·통계에 쓰는 값. 계산할 수 없으면 None(→ unit_incompatible).
+    """순위·대표가·통계에 쓰는 값. 계산할 수 없으면 None(→ unit_incompatible). 금액은 유효해야 한다.
 
     - EXACT이고 P에 수량이 있으면 기록 규격이 P 규격과 같아야 한다(레거시 불일치 행 제외, 보완 3-3).
       P 단위가 단·망·팩이면 그 단위 1단위당 금액(PER_UNIT), 아니면 단위가격
-    - 그 밖에는 단위가격(P의 기준 단위와 같은 차원만, 수량 없는 기록은 기준이 ea일 때만, 보완 2)
+    - UNIT·SIMILAR는 상품과 기록이 **모두** P의 기준 차원이어야 한다(리뷰 1차 S1-1: 500mL 상품에
+      120g 기록이 붙은 직접 입력 행도 뺀다)
+    - 그 밖에는 단위가격(기록 단위가 P의 기준 차원, 수량 없는 기록은 기준이 ea일 때만, 보완 2)
     """
     if kind == ComparisonType.EXACT and base.quantity is not None:
         own = _spec(record.quantity, record.quantity_unit, record.pack_count)
@@ -171,13 +195,16 @@ def comparison_value(
             return None
         if value_kind(base) == ValueKind.PER_UNIT:
             return Fraction(record.sale_price) / received_raw(record)
+    if kind != ComparisonType.EXACT and not comparable(product, base):
+        return None
     return unit_price(record, base)
 
 
 def discount_rate(record: PriceRecord) -> Fraction | None:
     """1 - (판매가 ÷ 받는 양) ÷ (정상가 ÷ 정상가 기준 양). 정상가가 없으면 None(SPEC)."""
-    if record.regular_price is None or record.regular_price <= 0 or record.sale_price <= 0:
+    if not valid_amount(record.sale_price) or not valid_amount(record.regular_price):
         return None
+    assert record.regular_price is not None
     paid_per_unit = Fraction(record.sale_price, multiplier(record))
     regular_per_unit = Fraction(record.regular_price, regular_multiplier(record))
     return 1 - paid_per_unit / regular_per_unit
@@ -193,8 +220,10 @@ def exclusion(
         return Exclusion.SUPERSEDED
     if not record.mapping_active or not product.active:
         return Exclusion.INACTIVE_MAPPING
-    if record.sale_price <= 0:  # BR-006(DB가 막지만 방어)
+    if not valid_amount(record.sale_price):  # BR-006(DB가 막지만 방어, 리뷰 1차 S2-4)
         return Exclusion.INVALID_VALUE
+    if record.unreadable_time:  # 리뷰 1차 codex S2-1
+        return Exclusion.UNREADABLE_TIME
     if record.observed_at > now + FUTURE_SKEW:
         return Exclusion.FUTURE_OBSERVED
     if record.price_type == PriceType.PROMOTION:
@@ -202,10 +231,10 @@ def exclusion(
             return Exclusion.INACTIVE_PROMOTION
         if not _promotion_period_known(record):
             return Exclusion.PERIOD_UNKNOWN
-    start, end = period(record)
-    if start is not None and now < start:
+    state = period_state(record, now)
+    if state == PriceStatus.UPCOMING:
         return Exclusion.UPCOMING
-    if end is not None and end <= now:
+    if state == PriceStatus.EXPIRED:
         return Exclusion.EXPIRED
     if record.price_type != PriceType.PROMOTION and age(record, now) > STALE_AFTER:
         return Exclusion.STALE
@@ -276,7 +305,7 @@ def _stats(
         value_kind=ValueKind.UNIT_PRICE if kind != ComparisonType.EXACT else vkind,
         sample=_sample(count),
         store_count=count,
-        representatives=tuple(r.record_id for r in reps),
+        representatives=tuple(sorted((r.record_id for r in reps), key=str)),
         not_representative=tuple(
             sorted(
                 (res.record_id for res, _ in candidates if res.record_id not in rep_ids), key=str
@@ -286,8 +315,12 @@ def _stats(
         lowest=lowest,
         highest=highest,
         average=sum(values, Fraction(0)) / count if many else None,
-        lowest_stores=tuple(r.store_id for r in reps if many and r.value == lowest),
-        highest_stores=tuple(r.store_id for r in reps if many and r.value == highest),
+        lowest_stores=tuple(
+            sorted((r.store_id for r in reps if many and r.value == lowest), key=str)
+        ),
+        highest_stores=tuple(
+            sorted((r.store_id for r in reps if many and r.value == highest), key=str)
+        ),
     )
 
 
@@ -308,7 +341,8 @@ def compare(data: ComparisonInput, now: datetime) -> ComparisonResult:
         if product is None or product.group_id != base.group_id:
             continue  # 같은 상품군 밖의 기록은 비교 대상이 아니다
         kind = comparison_type(product, base)
-        value = comparison_value(record, kind, base)
+        priced = valid_amount(record.sale_price)
+        value = comparison_value(record, product, kind, base) if priced else None
         excluded = exclusion(record, product, value, now)
         result = RecordResult(
             record_id=record.id,
@@ -324,8 +358,8 @@ def compare(data: ComparisonInput, now: datetime) -> ComparisonResult:
             freshness=freshness(record, now),
             excluded=excluded,
             value=value if excluded is None else None,
-            unit_price=unit_price(record, base),
-            unit_amount=Fraction(record.sale_price, multiplier(record)),
+            unit_price=unit_price(record, base) if priced else None,
+            unit_amount=Fraction(record.sale_price, multiplier(record)) if priced else None,
             discount_rate=discount_rate(record),
         )
         rows.append((result, record))
@@ -353,7 +387,7 @@ def compare(data: ComparisonInput, now: datetime) -> ComparisonResult:
                 for name, a, b in zip(_ATTRIBUTES, _attributes(p), _attributes(base), strict=True)
                 if a != b
             ),
-            comparable=p.base_unit == base.base_unit,
+            comparable=comparable(p, base),
         )
         for p in sorted(data.products, key=lambda x: str(x.id))
         if p.group_id == base.group_id

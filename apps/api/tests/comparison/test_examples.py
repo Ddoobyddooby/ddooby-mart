@@ -490,7 +490,7 @@ def test_e13_chain() -> None:
     assert states[uid(3)] == (PriceStatus.REVOKED, Exclusion.REVOKED)
     a3 = record(5, 1, 1250)
     again = run([a0, a1, a2r, b, a3]).group(EXACT, REG)
-    assert again.representatives == (uid(5), uid(4))  # 마트 id 순
+    assert again.representatives == (uid(4), uid(5))  # 가격 id 순(리뷰 1차 S3-1)
     assert s2(again.average) == "1275.00"
 
 
