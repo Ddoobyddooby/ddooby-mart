@@ -3,7 +3,10 @@
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta, tzinfo
 
+import jwt.api_jwt
 import pytest
 
 from app.core.security import (
@@ -118,11 +121,28 @@ def test_garbage_rejected() -> None:
 # ── claim ──
 
 
+@dataclass(frozen=True)
+class FromNow:
+    """테스트 실행 시점 기준 상대 시각(초).
+
+    parametrize 인자는 수집 시점에 계산되므로 절대 시각을 넣지 않는다.
+
+    스위트가 길어지면 수집과 실행 사이가 벌어져 절대 시각 nbf가 이미 지나 버린다(T07 수정 4차).
+    """
+
+    seconds: int
+
+
+def resolve(overrides: dict[str, object]) -> dict[str, object]:
+    now = int(time.time())
+    return {k: now + v.seconds if isinstance(v, FromNow) else v for k, v in overrides.items()}
+
+
 @pytest.mark.parametrize(
     ("overrides", "reason"),
     [
-        ({"exp": int(time.time()) - LEEWAY_SECONDS - 60}, "ExpiredSignatureError"),
-        ({"nbf": int(time.time()) + LEEWAY_SECONDS + 60}, "ImmatureSignatureError"),
+        ({"exp": FromNow(-LEEWAY_SECONDS - 60)}, "ExpiredSignatureError"),
+        ({"nbf": FromNow(LEEWAY_SECONDS + 60)}, "ImmatureSignatureError"),
         ({"iss": "https://evil.example/auth/v1"}, "InvalidIssuerError"),
         ({"aud": "anon"}, "InvalidAudienceError"),
         ({"exp": None}, "MissingRequiredClaimError"),
@@ -135,7 +155,39 @@ def test_garbage_rejected() -> None:
 )
 def test_bad_claims_rejected(overrides: dict[str, object], reason: str) -> None:
     key = ec_key()
-    assert rejected(sign(key, claims(**overrides)), cache_for(key)) == reason
+    assert rejected(sign(key, claims(**resolve(overrides))), cache_for(key)) == reason
+
+
+@pytest.mark.parametrize(
+    ("overrides", "reason"),
+    [
+        ({"exp": FromNow(-LEEWAY_SECONDS - 60)}, "ExpiredSignatureError"),
+        ({"nbf": FromNow(LEEWAY_SECONDS + 60)}, "ImmatureSignatureError"),
+    ],
+)
+def test_time_claims_hold_when_run_long_after_collection(
+    monkeypatch: pytest.MonkeyPatch, overrides: dict[str, object], reason: str
+) -> None:
+    # 수집 시점에 만든 절대 시각(예전 방식)과, 120초 뒤 실행을 흉내 낸 시계
+    stale = {
+        k: int(time.time()) + v.seconds for k, v in overrides.items() if isinstance(v, FromNow)
+    }
+    real_time = time.time
+    later = 120
+
+    class LaterDatetime(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> "LaterDatetime":
+            moved = datetime.now(tz) + timedelta(seconds=later)
+            return cls.fromtimestamp(moved.timestamp(), tz)
+
+    monkeypatch.setattr(time, "time", lambda: real_time() + later)  # 테스트 쪽 시계
+    monkeypatch.setattr(jwt.api_jwt, "datetime", LaterDatetime)  # 검증 쪽(PyJWT) 시계
+    key = ec_key()
+    # 예전 방식은 120초 뒤에 nbf가 지나 통과해 버린다(재현). 실행 시점 계산은 항상 거부
+    if reason == "ImmatureSignatureError":
+        assert verify(sign(key, claims(**stale)), cache_for(key))
+    assert rejected(sign(key, claims(**resolve(overrides))), cache_for(key)) == reason
 
 
 # ── JWKS 캐시 ──
