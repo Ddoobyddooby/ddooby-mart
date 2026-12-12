@@ -111,6 +111,11 @@ def test_each_price_type_accepted(db: Conn, world: World, price_type: str) -> No
         extra["promotion_id"] = world.promo_a
     if price_type == "MULTIBUY":
         extra.update(buy_count=1, free_count=1)
+    # T08 유형별 조건(price_records_conditions_by_type)
+    if price_type in ("MEMBER", "CARD"):
+        extra["conditions"] = Jsonb({"description": "회원 전용"})
+    if price_type == "BULK":
+        extra["conditions"] = Jsonb({"bundle_quantity": 2})
     with accepted(db):
         insert_price(db, world, price_type=price_type, **extra)
 
@@ -131,8 +136,12 @@ def test_multibuy_requires_counts(db: Conn, world: World) -> None:
 
 
 def test_promotion_type_requires_promotion(db: Conn, world: World) -> None:
-    with violates(db, CHECK, "price_records_promotion_type_requires_promotion"):
+    # T08 price_records_promotion_iff_type가 이름순으로 먼저 평가되어 같은 위반을 잡는다
+    with violates(db, CHECK, "price_records_promotion_iff_type"):
         insert_price(db, world, price_type="PROMOTION")
+    # 비행사가에 행사 연결도 거부(T08 리뷰 1차 codex S2-2)
+    with violates(db, CHECK, "price_records_promotion_iff_type"):
+        insert_price(db, world, price_type="REGULAR", promotion_id=world.promo_a)
 
 
 @pytest.mark.parametrize("value", [[], "x", None, 1])

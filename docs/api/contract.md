@@ -55,7 +55,7 @@
 |---|---|
 | `code` | 클라이언트가 분기에 쓰는 값. 대문자 스네이크. **공개한 뒤 의미를 바꾸지 않는다** |
 | `message` | 사람이 읽는 한국어 설명. 문구는 바뀔 수 있으니 분기에 쓰지 않는다 |
-| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). 다른 오류에는 이 키가 없다 |
+| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). T08 가격·행사 오류는 `existing_price_id`·`latest_price_id`·`new_promotion_id`·`price_ids`가 붙을 수 있다(5.3절). 다른 오류에는 이 키들이 없다 |
 | `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
 
 - **5xx 응답의 `message`는 항상 status별 기본 문구**다. `HTTPException(500, detail=...)`의 detail, `AppError` 5xx의 message·details는 응답에 싣지 않는다(내부 문자열이 섞일 수 있음). `AppError` 5xx의 `code`는 **등록된 공개 코드**(아래 표)일 때만 유지하고, 등록되지 않은 값은 형식이 맞아도 상태별 기본 코드로 바꾼다. 로그에도 등록된 코드만 남긴다(미등록이면 `code_registered=False`와 대체 코드). 4xx `AppError`의 `code`는 형식(`[A-Z][A-Z0-9_]{0,63}`)만 본다.
@@ -310,6 +310,128 @@
 | 바코드 형식·체크 숫자·매장 내 | 422 `VALIDATION_ERROR` | 관리자 `["body","code"]`, 공개 `["path","code"]` |
 | 없는 id, 다른 상품의 바코드·별칭 id | 404 `NOT_FOUND` | — |
 
+## 5.3 가격 출처·행사·가격 기록 (T08, 2026-12-12 claude-main 계약 A~D + 보완 1·2·3)
+
+공통 원칙은 5.1·5.2와 같다(요청 단위 트랜잭션·응답 전 커밋, 제약→HTTP 매핑, 커서 최대 2048자, 삭제 없음). 모두 **관리자 전용**(`admin_api`, `Cache-Control: no-store`)이고 공개 가격 API는 T09 이후다.
+
+- **시각**(가격·행사·기간 확정의 모든 시각 필드): **문자열** RFC 3339 `YYYY-MM-DDTHH:MM:SS[.소수 6자리까지](Z|±HH:MM)`, **오프셋 필수**(`2026-12-08T00:00:00+09:00`), 오프셋은 시 00~23·분 00~59. 숫자·숫자 문자열(epoch)·오프셋 없음·범위 밖 오프셋(`+08:60`)·공백 구분·없는 날짜는 422 type `timestamp_format`. UTC로 `2000-01-01T00:00Z` 이상 `2100-01-01T00:00Z` 미만만 받는다(밖이면 422 type `range`, 리뷰 1차). `observed_at`의 2020 하한은 따로 있다. 응답은 UTC(`...Z`)
+- **기간**: 시작 포함·종료 제외. "12월 8일부터 13일까지" → `valid_from` `2026-12-08T00:00:00+09:00`, `valid_until` **`2026-12-14T00:00:00+09:00`**(응답 `2026-12-13T15:00:00Z`). 시작 ≥ 종료는 422 type `range`. 한쪽만 있는 기간도 받는다. 둘 다 없으면 "기간 모름"
+- **동시성**: 직렬화 실패·교착(40001·40P01)은 409 `["body"]` type `retry`("잠시 후 다시 시도"). 서버가 자동 재시도하지 않는다
+- **작성자**: `created_by`는 로그인한 관리자(JWT → `admin_users.id`). 본문으로 받지 않는다
+
+**가격 출처** — 수정·삭제 없음(내용을 고치려면 새 출처를 만든다)
+
+| 요청 | 본문·조건 | 비고 |
+|---|---|---|
+| `GET /admin/price-sources?store_id&include_shared&source_type&limit&cursor` | — | 최신 생성순(`created_at` desc, id). `include_shared=true`면 마트 출처와 공유 출처(마트 없음)를 함께, `store_id` 없이 `true`면 공유 출처만(기본 `false`, 보완 3) |
+| `POST /admin/price-sources` | `{source_type, label, store_id?}` | 201. `FLYER`·`RECEIPT`·`PRICE_TAG`는 `store_id` 필수(422 type `missing`). `MANUAL`·`BULK_IMPORT`는 생략하면 여러 마트가 쓰는 공유 출처. `store_id`가 없거나 실효 비활성(마트·지역)이면 422 `["body","store_id"]` type `inactive`. `label` 정리 규칙 1~200자. 같은 내용의 출처를 또 만들어도 된다 |
+
+응답: `{id, source_type, label, store_id, store_name, created_by_name, created_at}`
+
+**행사**
+
+| 요청 | 본문·조건 | 비고 |
+|---|---|---|
+| `GET /admin/promotions?store_id&active&current&limit&cursor` | — | `valid_from` desc nulls last, id. `current=true`: 기간이 하나라도 있고 `valid_from` ≤ 지금(또는 없음) 이고 지금 < `valid_until`(또는 없음). 기간 모름은 빠진다 |
+| `GET /admin/promotions/{id}` | — | |
+| `POST /admin/promotions` | `{store_id, source_id, title, description?, valid_from?, valid_until?}` | 201. 마트 실효 비활성 422 `store_id` type `inactive`. 출처는 같은 마트 것이나 공유 출처(아니면 422 `source_id` type `source_store_mismatch`, 없으면 `missing`). `title` 1~200자, `description` 1~1000자 |
+| `PATCH /admin/promotions/{id}` | `{title?, description?, active?}` | `description: null`이면 지운다. `store_id`·`source_id`·`valid_from`·`valid_until`은 불변(보내면 422). 기간 확정으로 대체된 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `replaced`). 행사 행을 잠근 뒤 판정하고 DB 트리거도 막으므로 기간 확정과 동시에 와도 대체된 행사는 비활성으로 남는다. 이관된 행사 중 기간의 시작·종료 중 하나라도(한쪽만 있는 기간 포함) 범위(UTC 2000-01-01 이상 2100-01-01 미만) 밖인 비활성 행사는 다시 활성화할 수 없다(422 `["body","active"]` type `range`). 비활성이라 그 행사로 새 행사가도 만들 수 없다 |
+| `POST /admin/promotions/{id}/confirm-period` | `{valid_from, valid_until, idempotency_key}` 모두 필수 | 아래 기간 확정 |
+
+응답: `{id, store_id, store_name, source_id, source_type, source_label, title, description, valid_from, valid_until, active, replaces_id, replaced_by_id, current_price_count, created_at, updated_at}`. `current_price_count`는 이 행사에 연결된 현재 가격(철회·정정되지 않은 것) 수
+
+**기간 확정** — 기간을 모르고 등록한 행사의 기간이 나중에 밝혀졌을 때. 행사 기간은 불변이므로 새 행사로 대체한다. 한 트랜잭션에서
+1. 같은 마트·출처·제목·설명에 새 기간을 단 새 행사를 만든다(`replaces_id` = 기존 행사)
+2. 기존 행사의 현재 가격을 하나씩 새 행사·새 기간으로 정정한다(관측 시각·출처·금액 등 나머지는 그대로, 정정 기록의 멱등 키는 `<확정 키 앞 최대 80자>:<원본 가격 id>`)
+3. 기존 행사를 비활성화한다
+
+- 응답 `{promotion, corrected_count}`. 처음 201, 같은 키·같은 본문 200(같은 결과), 같은 키·다른 본문 409 type `idempotency_mismatch`
+- 이미 확정한 행사에 다른 키 → 409 `["path","id"]` type `already_confirmed`, `details[0].new_promotion_id`
+- 기존 행사에 기간이 하나라도 있으면 422 `["path","id"]` type `has_period`(새 행사로 등록한다). 비활성 행사·비활성 마트 422 type `inactive`
+- 연결된 현재 가격 중 실효 비활성 마트별 상품의 가격이 있으면 **전체 거부**: 422 `["body"]` type `inactive`, `details[0].price_ids`에 해당 가격 id 전부. 일부만 건너뛰지 않는다. 비활성 매핑을 정리(재활성화)하거나 그 가격을 철회한 뒤 다시 확정한다
+- 중간에 하나라도 실패하면 새 행사·정정·비활성화가 모두 롤백된다
+
+**가격 기록**
+
+| 요청 | 본문·조건 | 비고 |
+|---|---|---|
+| `GET /admin/prices?store_product_id\|store_id\|product_id\|promotion_id&state&price_type&limit&cursor` | — | 필터 하나 이상 필수(없으면 422 `["query","store_id"]` type `filter_required`). `state` = `current`(기본, 철회·정정 제외) · `all`. 정렬 `published_at` desc, id |
+| `GET /admin/prices/{id}` | — | 항목 + `chain`(같은 정정 체인 전체, 원본 → 최신 순, 항목 모양 동일) |
+| `POST /admin/prices` | 아래 필드 + `store_product_id` | 201. 같은 멱등 키·같은 내용이면 200(기존 기록) |
+| `POST /admin/prices/{id}/correct` | 아래 필드(`store_product_id` 제외), **새** `idempotency_key` | 201, 새 기록의 `supersedes_id` = 원본. 출처·관측 시각·행사·유형도 바꿀 수 있다 |
+| `POST /admin/prices/{id}/revoke` | `{reason}` 정리 규칙 1~500자 | 200. 실효 비활성이어도 철회할 수 있다 |
+
+가격 필드
+
+| 필드 | 규칙 |
+|---|---|
+| `price_type` | `REGULAR`·`PROMOTION`·`MEMBER`·`CARD`·`BULK`·`MULTIBUY`·`CLEARANCE` |
+| `sale_price` | 원 단위 문자열(1.1절), 1 ~ 99,999,999 |
+| `regular_price` | 선택. `sale_price`와 **같은 수량**을 정상가로 살 때의 금액(BULK는 `bundle_quantity`개 묶음 전체, MULTIBUY는 산 수량 `buy_count`개, 그 밖에는 1개. schema 4절과 같은 정의). 같은 범위, `sale_price` 이상(422 type `below_sale`). 모르면 생략 |
+| `promotion_id` | `PROMOTION`만 필수(type `missing`), 다른 유형은 금지(type `not_allowed`, DB `price_records_promotion_iff_type`도 같은 규칙). 활성·같은 마트 행사(type `inactive`·`other_store`). 없는 행사 `missing` |
+| `source_id` | 같은 마트 출처 또는 공유 출처(아니면 type `source_store_mismatch`, 없으면 `missing`) |
+| `buy_count`·`free_count` | `MULTIBUY`만, 둘 다 필수, 정수 1~99. 다른 유형은 금지 |
+| `conditions` | 객체. 아래 조건 표 |
+| `observed_at` | 필수. 2020-01-01T00:00+09:00 이상(type `range`), 서버 시각 + 5분 이하(type `future`) |
+| `valid_from`·`valid_until` | 선택. `PROMOTION`은 행사 기간을 복사한다(같은 값은 보내도 되고 다른 값은 422 type `promotion_period`) |
+| `quantity`·`quantity_unit`·`pack_count` | 상품에 규격이 있으면 상품 규격을 복사한다. 보내려면 같은 값만(다르면 422 type `spec_mismatch` "다른 규격이면 다른 상품입니다"). 규격 없는 `FRESH` 상품은 `quantity`·`quantity_unit` 필수, `pack_count` 기본 1(1~999). `quantity` 형식은 5.2 상품과 같고 단위는 실효 기준 단위와 같은 차원이거나 단·망·팩(type `incompatible_unit`) |
+| `idempotency_key` | 필수. 8~128자 `[A-Za-z0-9._:-]`(대소문자 구분) |
+
+조건(`conditions`) 키 — 그 밖의 키·조합은 422 `["body","conditions","<키>"]`
+
+| 키 | 값 | 유형 |
+|---|---|---|
+| `description` | 정리 문자열 1~200자 | `MEMBER`·`CARD` 필수, `PROMOTION`·`MULTIBUY`·`BULK`·`CLEARANCE` 선택, `REGULAR` 금지 |
+| `card_issuer` | 정리 문자열 1~50자 | `CARD`만 선택 |
+| `bundle_quantity` | 정수 2~99 | `BULK`만 필수 |
+| `purchase_limit` | 정수 1~99 | 모든 유형 선택 |
+
+유형별 금액의 뜻(T09 단위가격·대표가격 계산의 입력)
+
+| 유형 | `sale_price`·`regular_price`의 뜻 | 예 |
+|---|---|---|
+| `REGULAR` | 1개(상품 규격 1단위) 정상 판매가. `regular_price`도 1개 | 신라면 5입 1팩 4,580원 |
+| `PROMOTION` | 행사 기간 1개 판매가(행사에 연결) | 주말 특가 3,980원 |
+| `MEMBER` | 회원 조건 1개 가격(`conditions.description`에 조건) | OO멤버십 3,780원 |
+| `CARD` | 카드 결제 조건 1개 가격(`card_issuer` 선택) | OO카드 결제 3,680원 |
+| `BULK` | `bundle_quantity`개 묶음 전체 가격. `regular_price`도 묶음 전체의 정상가 | 2개 7,900원(1개 정상가 4,580원) → `bundle_quantity` 2, `regular_price` 9160 |
+| `MULTIBUY` | `buy_count`개를 사면 `free_count`개를 더 주는 거래의 **지불 금액**. `regular_price`는 산 수량 `buy_count`개의 정상가 | 1+1 4,580원 → 1·1, 지불 4,580원에 2개, `regular_price` 4580 |
+| `CLEARANCE` | 마감·떨이 1개 가격 | 마감 할인 2,000원 |
+
+**중복·멱등**
+- **같은 관측일 중복**(사용자 결정): 현재 기록 중 아래 키가 모두 같으면 409 `["body","sale_price"]` type `duplicate_price`, `details[0].existing_price_id`. 키 = 마트별 상품, 유형, 판매가, 정상가, 행사, 구매·증정 수, 내용량·단위·입수, 조건, 기간, **관측 날짜(KST)**. null끼리는 같다. 출처·관측 시각(시분초)·작성자는 보지 않는다. 철회·정정된 기록, 정정의 원본은 비교하지 않으므로 출처나 시각만 고치는 정정은 된다
+- **멱등**: 같은 키·같은 내용 → 200 기존 기록(처음은 201). 같은 키·다른 내용(다른 경로 포함) → 409 `["body","idempotency_key"]` type `idempotency_mismatch`. 같은 키를 동시에 보내도 201은 하나다
+- 서버가 채운 값(상품에서 복사한 규격, `PROMOTION`의 행사 기간)은 생략해도·같은 값을 명시해도 같은 요청으로 본다. **`PROMOTION`이 아닌 유형의 `valid_from`·`valid_until`은 요청 값 그대로 비교**한다: 처음에 보낸 기간을 생략하거나 `null`로 바꾸거나 다른 값으로 보내면 409 `idempotency_mismatch`(리뷰 1차)
+
+**정정·철회 상태**
+- 응답의 `state`: `CURRENT` · `SUPERSEDED`(정정됨, `superseded_at`) · `REVOKED`(철회됨, `revoked_at`·`revoke_reason`)
+- 정정: 원본이 철회됨 409 type `revoked`, 이미 정정됨 409 type `superseded` + `latest_price_id`(체인의 최신), 실효 비활성 422 `["path","id"]` type `inactive`, 출처·관측 시각·행사까지 모든 값이 원본과 같으면 409 `["body"]` type `no_change`
+- 철회: 이미 철회 409 type `already_revoked`, 정정된 기록 409 type `superseded` + `latest_price_id`(최신 기록을 철회한다)
+- 정정과 철회가 동시에 오면 하나만 이긴다(다른 쪽은 409 `revoked` 또는 `superseded`)
+
+가격 응답 항목: `{id, store_id, store_name, store_product_id, product_id, product_name, price_type, sale_price, regular_price, promotion_id, promotion_title, source_id, source_type, source_label, buy_count, free_count, conditions, quantity, quantity_unit, pack_count, observed_at, valid_from, valid_until, published_at, supersedes_id, superseded_at, revoked_at, revoke_reason, created_by_name, state}`
+
+**입력 차단** — 가격 입력·정정은 마트별 상품이 실효 활성일 때만 받는다(마트별 상품·상품·상품군·카테고리·마트·지역 모두 활성, 5.2). 아니면 422 `["body","store_product_id"]`(정정은 `["path","id"]`) type `inactive`. 부모 행을 지역 → 마트 → 카테고리 → 상품군 → 상품 → 마트별 상품 → 행사 순서로 `FOR SHARE` 잠근 뒤 판정하므로, 커밋 전인 비활성화와 경합하면 기다렸다가 비활성을 보고 거부한다
+
+**오류**(`details[0]`에 type)
+
+| status | type | loc | 추가 필드 |
+|---|---|---|---|
+| 409 | `duplicate_price` | `["body","sale_price"]` | `existing_price_id` |
+| 409 | `retry` | `["body"]` | |
+| 409 | `idempotency_mismatch` | `["body","idempotency_key"]` | |
+| 409 | `no_change` | `["body"]` | |
+| 409 | `revoked` | `["path","id"]` | |
+| 409 | `superseded` | `["path","id"]` | `latest_price_id` |
+| 409 | `already_revoked` | `["path","id"]` | |
+| 409 | `already_confirmed` | `["path","id"]` | `new_promotion_id` |
+| 422 | `inactive` | `["body","<필드>"]` · `["path","id"]` · 기간 확정은 `["body"]` | 기간 확정은 `price_ids` |
+| 422 | `filter_required` | `["query","store_id"]` | |
+| 422 | `source_store_mismatch` | `["body","source_id"]` | 가격·행사의 출처가 다른 마트 전용(보완 3, DB `price_records_source_store_match`·`promotions_source_store_match`) |
+| 422 | `timestamp_format` | 시각 필드 | |
+| 422 | `missing`·`not_allowed`·`other_store`(행사가 다른 마트)·`range`(시각 범위 포함)·`future`·`below_sale`·`promotion_period`·`spec_mismatch`·`incompatible_unit`·`has_period`·`replaced` | `["body","<필드>"]`(조건은 `["body","conditions","<키>"]`) | |
+| 404 | — | — | 없는 가격·행사 id |
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |
@@ -339,6 +461,6 @@
 | HTTP status | 3절 표, 400/409/422 구분 | — |
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
 | timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → T10, AI 작업 timeout → T13 |
-| idempotency | 정하지 않음 | 관리자 POST(가격 등록, 공개, bulk-publish)의 `Idempotency-Key` 필요 여부 → T10 |
+| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 공개·bulk-publish 등 나머지 관리자 POST → T10 |
 | breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사·변경 승인 절차 → T10 |
 | 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 |

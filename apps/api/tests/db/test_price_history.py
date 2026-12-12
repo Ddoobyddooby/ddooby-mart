@@ -101,7 +101,8 @@ def test_revocation_needs_actor_and_reason(db: Conn, world: World) -> None:
     price = insert_price(db, world)
     with violates(db, CHECK, "price_records_revocation_complete"):
         db.execute("update app.price_records set revoked_at = now() where id = %s", (price,))
-    with violates(db, CHECK, "price_records_revoke_reason_length"):
+    # 공백뿐인 사유는 T08 정규형 CHECK가 먼저 잡는다(CHECK는 이름순으로 평가된다)
+    with violates(db, CHECK, "price_records_revoke_reason_canonical"):
         revoke(db, world, price, reason="   ")
 
 

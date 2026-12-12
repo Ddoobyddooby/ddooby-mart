@@ -12,6 +12,7 @@
 
 import re
 import unicodedata
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, ClassVar, Literal
 
@@ -22,10 +23,12 @@ from pydantic import (
     ConfigDict,
     Field,
     PlainSerializer,
+    PlainValidator,
     ValidationInfo,
     WithJsonSchema,
     field_validator,
 )
+from pydantic_core import PydanticCustomError
 
 CODE_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 BASE_QUANTITY_PATTERN = r"^[0-9]{1,9}(\.[0-9]{1,3})?$"
@@ -156,3 +159,51 @@ ProductName = Annotated[
 ShortText = Annotated[str, AfterValidator(lambda v: clean_text(v, "값", SHORT_TEXT_MAX))]
 LabelText = Annotated[str, AfterValidator(lambda v: clean_text(v, "값", LABEL_MAX))]
 AttributeText = Annotated[str, AfterValidator(lambda v: clean_text(v, "속성 값", ATTRIBUTE_MAX))]
+
+
+# ── T08 시각 (공통 계약 A) ──
+# 입력: RFC 3339 오프셋 필수(오프셋 없는 시각은 422). 응답: UTC.
+# 날짜 → 시각(KST) 변환은 웹이 한다: 시작일 = 그날 00:00+09:00,
+# "13일까지" = 14일 00:00+09:00(종료 제외)
+#
+# 리뷰 1차(codex S2-1, claude S3-1): 문자열 RFC 3339만 받는다. 숫자·숫자 문자열(epoch)·오프셋 없음은
+# 형식 오류. UTC로 2000-01-01 이상 2100-01-01 미만만 받는다(밖이면 type "range"). 0001+14:00·
+# 9999-12-31-12:00처럼 UTC로 바꿀 수 없거나 DB에서 다시 읽을 수 없는 값이 500이 되지 않게 한다.
+TIMESTAMP_MIN = datetime(2000, 1, 1, tzinfo=UTC)
+TIMESTAMP_MAX = datetime(2100, 1, 1, tzinfo=UTC)  # 제외
+_RFC3339 = re.compile(
+    # 오프셋은 시 00~23, 분 00~59만(재리뷰 1 codex S2-R1: fromisoformat은 +08:60을 받아 시로 넘긴다)
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?"
+    r"(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
+
+def parse_timestamp(value: object) -> datetime:
+    if not isinstance(value, str) or not _RFC3339.fullmatch(value):
+        raise PydanticCustomError(
+            "timestamp_format",
+            "시각은 오프셋이 있는 RFC 3339 문자열이어야 합니다 (예: 2026-12-13T00:00:00+09:00)",
+        )
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise PydanticCustomError("timestamp_format", "존재하지 않는 날짜·시각입니다") from None
+    try:
+        utc = parsed.astimezone(UTC)
+    except OverflowError:
+        utc = None
+    if utc is None or not TIMESTAMP_MIN <= utc < TIMESTAMP_MAX:
+        raise PydanticCustomError(
+            "range", "시각은 2000-01-01T00:00Z 이상 2100-01-01T00:00Z 미만이어야 합니다"
+        )
+    return parsed
+
+
+TimestampIn = Annotated[
+    datetime,
+    PlainValidator(parse_timestamp),
+    WithJsonSchema(
+        {"type": "string", "format": "date-time", "examples": ["2026-12-13T00:00:00+09:00"]}
+    ),
+]
+UtcTimestamp = Annotated[datetime, AfterValidator(lambda v: v.astimezone(UTC))]
