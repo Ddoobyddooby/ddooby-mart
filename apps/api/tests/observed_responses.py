@@ -89,7 +89,14 @@ def recording() -> Generator[set[Observation]]:
         yield sink
     finally:
         with _lock:
-            _sinks.remove(sink)
+            # 값 비교(list.remove)가 아니라 객체 동일성으로 뗀다. 중첩 recording()에서 내용이 같은
+            # 다른 세트를 떼지 않게 한다(Q01-F 재리뷰 1 S3-4)
+            _sinks[:] = [other for other in _sinks if other is not sink]
+
+
+def active_recordings() -> int:
+    with _lock:
+        return len(_sinks)
 
 
 def mark_finished(nodeid: str) -> None:

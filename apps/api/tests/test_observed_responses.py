@@ -47,3 +47,18 @@ def test_app_path_strips_root_path_on_segment_boundary() -> None:
     assert obs.app_path(scope("/shop", "/shop/")) == "/"
     assert obs.app_path(scope("/shopping/api", "/shop")) == "/shopping/api"
     assert obs.app_path(scope("/api/v1", "")) == "/api/v1"
+
+
+def test_nested_recordings_are_removed_by_identity(app_factory: Callable[..., FastAPI]) -> None:
+    """재리뷰 1 S3-4 재현 순서: 안쪽에서 가격 401 → 안쪽 종료 → 바깥에서 마트 401 → 바깥 종료.
+    값 비교로 떼면 안쪽 종료 때 내용이 같은 바깥 세트가 빠지고 바깥 종료에서 ValueError가 난다."""
+    stores = "/api/v1/admin/stores"
+    before = obs.active_recordings()
+    with TestClient(app_factory()) as client, obs.recording() as outer:
+        with obs.recording() as inner:
+            assert client.get(PRICES).status_code == 401
+        assert obs.active_recordings() == before + 1
+        assert client.get(stores).status_code == 401
+    assert obs.active_recordings() == before
+    assert {(p, s) for _, p, _, s in inner} == {(PRICES, 401)}
+    assert {(p, s) for _, p, _, s in outer} == {(PRICES, 401), (stores, 401)}
