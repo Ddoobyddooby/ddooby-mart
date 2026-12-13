@@ -84,10 +84,14 @@
   - QA(2026-12-13): codex-main 사전 테스트 전략(.codex-out/T09-test-plan.md) → 계약 보완 1·2·3. 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1-1 교차 차원 기록이 UNIT·SIMILAR 통계에 포함)·claude-review 보류 없음(S2 로더 전체 이력 읽기) → 수정 1차 → 재리뷰 1: claude-review 통과, codex 새 보류(SQL interval '7 days' DST) → 수정 2차 → 재리뷰 2: claude-review 통과, codex 보류 유지(DST 시간대 now의 벽시계 연산) → 수정 3차 → 재리뷰 3: 둘 다 **통과**. 원문 [codex](../.codex-out/T09-review.md)·[claude-review](../.claude-out/T09-review.md).
   - 넘김: T23 공개 상품 가격 API가 이 모듈과 로더를 쓰고 공개 범위(conditions·출처·제외 사유 노출)·비활성 기준 상품 404를 정한다. 가격 체크 화면은 F-04 판단 코드·표본 안내 사용. 기존 T07 테스트 경고(스레드 안 앱 생성 경합) 정리는 후속 후보.
 
-- [ ] **T10** claude-main — OpenAPI 타입 생성·drift, CI lint/test/build/DB 검증; 계약 초안은 T03부터 적용
+- [x] **T10** claude-main — OpenAPI 타입 생성·drift, CI lint/test/build/DB 검증; 계약 초안은 T03부터 적용
   - 선행: T02,T03,T04; 담당 경로 후보: `packages/api-client,.github/workflows`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 계약/환경 검증.
+  - 결정(2026-12-13 사용자): GitHub Actions CI는 PR마다 전부(웹·API·DB·계약) + main push + 수동 실행, 같은 PR의 이전 실행은 취소. 브랜치 보호(CI 필수)는 CI 안정 뒤 별도 승인. claude-main: 구현은 claude-1 배정, 잡 이름 `web`·`api-static`·`contract`·`api-db` 고정(향후 필수 검사), action 전체 SHA 고정·`contents: read`·secrets 없음, api-db 건너뜀 0 강제(`CI_FORBID_SKIPS`), API 변경 승인 절차([계약](api/contract.md) 7.1절), timeout 값 → R01, 나머지 관리자 POST idempotency → T17.
+  - 확인 메모(2026-12-13): `packages/api-client`(openapi.json 스냅숏 + openapi-typescript 7.13.0 생성 타입, 웹 사용은 T23부터), `pnpm api:openapi`·`api:generate`·`contract:check`(작업 트리·스테이징·추적 안 된 파일을 HEAD와 비교)·`check`, `.github/workflows/ci.yml` → [DEVELOPMENT](DEVELOPMENT.md) 3절. 스냅숏은 설정 소스 없이(`Settings.model_construct()`) UTF-8·LF 바이트로 생성, 앱 팩터리를 `app/factory.py`로 분리(uvicorn `app.main:app` 유지). 원격 CI 4잡 성공(run 49069343179: web 51초·api-static 17초·contract 27초·api-db 3분 38초, pytest 1554 passed·skip 0, 1회 약 7분 과금). 로컬 drift·건너뜀 금지 실패 경로 확인, 로그 키 노출 0. 미확인: main push·수동 실행 동시성 그룹 실측(병합 뒤 main push에서 확인), Windows 네이티브 실행.
+  - QA(2026-12-13): codex-main 단독 리뷰(제품 로직 변경 없음). 1차 반영 보류 S2-1(스냅숏이 환경 변수·.env에 영향)·S2-2(main 대기 실행이 후속 실행에 교체) + S2-3(로컬 검사 HEAD 비교)·S3-1(호환성 판정 범위) → 수정 1차 → 재리뷰 1: S2-2·S2-3·S3-1 해제, S2-1 유지(pydantic-settings가 .env를 먼저 읽음) + S2-R1(stdout CRLF) → 수정 2차 → 재리뷰 2: **통과**. 원문 [codex](../.codex-out/T10-review.md).
+  - 넘김: 브랜치 보호 필수 검사 설정은 CI 안정 확인 뒤 사용자 승인. T23부터 웹이 `@ddooby-mart/api-client` 타입 사용. Playwright E2E 잡은 E2E가 생기는 태스크에서 추가.
 
 - [ ] **Q01** codex-main — v0.1 도메인/권한/DB/계약 독립 검증 및 판정
   - 선행: T01,T02,T03,T04,T05,T06,T07,T08,T09,T10; 담당 경로 후보: `.codex-out/Q01-review.md`
@@ -130,6 +134,7 @@
   - 선행: T14,T15,T16; 담당 경로 후보: `review and pricing API/UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 공개 무결성.
+  - 넘김(T10): 공개·일괄 공개 등 새 레코드를 만드는 관리자 POST의 idempotency를 정한다. 기본은 T08과 같은 본문 `idempotency_key`([계약](api/contract.md) 7절).
 
 - [ ] **T18** claude-2 — 실제 권한 확인, adapter/mock, 수동 수집·기준일·장애 처리
   - 선행: Q01; 담당 경로 후보: `integrations/kamis,kca,reference`
@@ -221,6 +226,7 @@
   - 공개 전 확인(T06 넘김): 운영 DB가 PostgreSQL 17 이상이고 `pg_c_utf8` collation(provider `b`)이 있는지, 운영 이관 전 이름·주소 정규형 확인 쿼리 3종([스키마](db/schema.md)), `--include-seed` 금지.
   - 공개 전 확인(T07 넘김): 운영 데이터에 T07 migration을 적용하기 전에 [스키마](db/schema.md) "T07 이관 전 확인" 블록(begin → pg_temp 함수 → 확인 1)~5) → rollback)을 그대로 실행해 모두 0행인지 확인.
   - 공개 전 확인(T08 넘김): 운영 데이터에 T08 migration을 적용하기 전에 [스키마](db/schema.md) "T08 이관 전 확인" 1)~8)을 실행해 모두 0행인지 확인. 1)~7)은 정리 절차 A~D로 처리, 8)이 행을 내면 이관을 멈추고 결정.
+  - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
 ## v0.4 — 스마트 장보기
 

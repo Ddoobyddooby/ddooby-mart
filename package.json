@@ -10,6 +10,7 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
     "build": "pnpm -r --if-present run build",
+    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm api:lint && pnpm api:typecheck && pnpm contract:check",
     "web:dev": "pnpm --filter @ddooby-mart/web dev",
     "web:build": "pnpm --filter @ddooby-mart/web build",
     "web:start": "pnpm --filter @ddooby-mart/web start",
@@ -27,6 +28,9 @@
     "api:typecheck": "uv --directory apps/api run --locked pyright",
     "api:test": "uv --directory apps/api run --locked pytest",
     "api:check": "pnpm api:lint && pnpm api:typecheck && pnpm api:test",
+    "api:openapi": "uv --directory apps/api run --locked python -m app.cli.export_openapi --output ../../packages/api-client/openapi.json",
+    "api:generate": "pnpm api:openapi && pnpm --filter @ddooby-mart/api-client generate",
+    "contract:check": "pnpm api:generate && node scripts/contract-check.mjs",
     "admin:create": "uv --directory apps/api run --locked python -m app.cli.create_admin",
     "api:role-sql": "uv --directory apps/api run --locked python -m app.cli.api_login_role"
   },

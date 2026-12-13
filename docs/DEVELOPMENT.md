@@ -57,7 +57,7 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 - 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
   `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
 - `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`. T04부터는 아래 API 로그인 역할로 접속한다.
-- 루트 `pnpm lint`/`test`(pnpm -r)는 아직 apps/api를 포함하지 않는다. 합칠지는 T10(CI)에서 정한다.
+- 루트 `pnpm lint`/`typecheck`/`test`/`build`(pnpm -r)는 JS workspace(apps/web·packages/api-client)만 돈다. apps/api는 `pnpm api:*`로 따로 돌린다(T10 결정). 둘을 한 번에 보려면 `pnpm check`(정적 검사, 아래 "계약·CI")를 쓰고, DB·Auth 포함 API 테스트는 `pnpm api:test`에 TEST_* 변수를 주거나 CI `api-db` 잡이 맡는다.
 
 ### DB 스키마·역할 (T04, 2026-12-11 macOS arm64 확인)
 
@@ -179,12 +179,35 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | `ADMIN_SETUP_DATABASE_URL` | 운영 API 서버 환경변수에 **없음** | API 프로세스가 소유자 연결 정보를 가짐 |
 | 2단계 인증 | 공개 전 별도 작업. 붙이면 API가 `aal` claim(`aal2`)을 검사해야 한다 | — |
 
-### 아직 없는 명령 (담당 태스크에서 추가)
+### 계약·CI (T10, 2026-12-13)
 
-| 명령 | 태스크 |
-|---|---|
-| `pnpm api:generate` (OpenAPI → TS 타입) | T10 |
-| `pnpm test:e2e` (Playwright) | T10 이후 |
+**계약 패키지** `packages/api-client`(`@ddooby-mart/api-client`): FastAPI가 만든 OpenAPI 스냅숏(`openapi.json`)과 거기서 생성한 TypeScript 타입(`src/schema.ts`, openapi-typescript 7.13.0 고정). 둘 다 **생성물이지만 커밋한다** — API 변경이 계약을 어떻게 바꾸는지 PR diff에서 보이게 하려는 것이다. 웹 코드가 생성 타입을 쓰는 일은 공개 API(T23)부터다.
+
+| 명령 | 하는 일 | 언제 |
+|---|---|---|
+| `pnpm api:openapi` | `create_app().openapi()`를 키 정렬·2칸 들여쓰기 JSON으로 `packages/api-client/openapi.json`에 쓴다. 환경변수·`.env`를 열지도 않아(`Settings.model_construct()`, 기본값만) 비밀값·호스트 주소가 들어가지 않고 어디서 돌려도 같다. UTF-8·LF 바이트로 쓴다 | 직접 부를 일은 드물다(아래 api:generate가 부른다) |
+| `pnpm api:generate` | api:openapi + `src/schema.ts` 생성 | **API의 경로·요청·응답 모델을 바꿨으면 같은 커밋에서** |
+| `pnpm contract:check` | api:generate 뒤 `packages/api-client`의 작업 트리나 스테이징이 **커밋(HEAD)**과 다르면(수정·새 파일·스테이징만 한 것) 실패하고 고치는 법을 출력 | API 변경을 커밋한 뒤·push 전, CI `contract` |
+| `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |
+
+**커밋 전에는 contract:check가 실패하는 게 정상이다** — HEAD와 비교하기 때문이다. 생성 결과를 커밋한 뒤 다시 확인한다.
+
+contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약이 들어 있다. `git diff HEAD -- packages/api-client`로 바뀐 내용이 의도한 것인지, 공개한 `code`·필드 의미를 깨지 않는지([API 계약](api/contract.md)) 보고 API 변경과 같은 커밋에 넣는다. `apps/api` 테스트 `tests/test_export_openapi.py`도 스냅숏이 API와 다르면 실패한다(TS 타입은 contract:check만 본다).
+
+**API 동작에 영향을 주는 모든 PR**에서 리뷰어가 breaking 여부(경로·메서드 삭제, 응답 필드 삭제·타입 변경, 요청 필수 필드 추가, 열거값 삭제, 공개 오류 `code` 의미 변경)를 판정한다. `openapi.json` diff는 증거로 쓰되, 오류 `code` 의미 변경처럼 스냅숏에 안 보이는 변경도 있으므로 diff가 없다고 판정을 건너뛰지 않는다. 허용 조건은 [API 계약 7.1절](api/contract.md).
+
+**CI** (`.github/workflows/ci.yml`, GitHub Actions). main 대상 PR마다·main push·수동 실행(workflow_dispatch). PR은 PR 번호별 그룹(`ci-pr-<번호>`)이라 같은 PR에 새 커밋이 오면 이전 실행을 취소하고, main push·수동 실행은 실행마다 다른 그룹이라 서로 취소·대체하지 않는다(중간 main 커밋도 검사된다). 권한은 `contents: read`뿐, secrets 없음, 외부 action은 커밋 SHA 고정, 실제 AI·공공 API 호출 없음. 잡 이름은 브랜치 보호 필수 검사 이름으로 쓸 예정이라 바꾸지 않는다(브랜치 보호는 CI가 안정된 뒤 사용자 승인을 받아 켠다).
+
+| 잡 | 하는 일 | 실패하면 로컬에서 |
+|---|---|---|
+| `web` | `pnpm install --frozen-lockfile` → 루트 lint·typecheck·test·build | `pnpm lint` 등 같은 명령. lockfile 오류면 `pnpm install` 후 `pnpm-lock.yaml` 커밋 |
+| `api-static` | `uv sync --locked` → ruff check·ruff format --check·pyright | `pnpm api:lint`·`pnpm api:format`·`pnpm api:typecheck` |
+| `contract` | `pnpm contract:check` | `pnpm api:generate` 후 diff 검토·커밋 |
+| `api-db` | 로컬 Supabase를 띄워(realtime·imgproxy·mailpit·postgres-meta·studio·edge-runtime·logflare·vector·supavisor 제외, migration·seed 자동 적용) DB·Auth 포함 pytest 전체. 키는 `supabase status -o env`에서 읽어 `::add-mask::` 뒤 TEST_* 변수로 넘기고, 시작 출력(키가 찍힌다)은 로그에 남기지 않는다. `CI_FORBID_SKIPS=1`이라 **건너뛴 테스트가 1건이라도 있으면 실패** | 아래 "DB 테스트"처럼 TEST_* 변수 4개를 주고 `CI_FORBID_SKIPS=1 pnpm api:test` |
+
+- `CI_FORBID_SKIPS=1`은 `apps/api/tests/conftest.py` 훅이 본다. 건너뛴 테스트(수집 단계 skip 포함, xfail 제외)가 있으면 종료 코드를 실패로 바꾸고 이유를 출력한다. 변수가 없으면(로컬 기본) 지금처럼 건너뛰고 통과한다
+- CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
+- Playwright E2E(`pnpm test:e2e`)는 아직 없다(T10 이후)
 
 ## 4. 포트
 
