@@ -1,0 +1,417 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { ApiErrorBody } from "./api";
+import type { CallResult, CollectionsApi, PutFile, PutResult } from "./collections-client";
+import type { AdminCollection, AdminCollectionImage, CollectionUpload } from "./collections-types";
+import { UploadController, overallProgress, type MachineDeps } from "./upload-machine";
+
+const ORIGIN = "http://127.0.0.1:54321";
+const COLLECTION_ID = "11111111-1111-4111-8111-111111111111";
+const STORE_ID = "22222222-2222-4222-8222-222222222222";
+const imageId = (n: number) => `33333333-3333-4333-8333-${String(n).padStart(12, "0")}`;
+const NOW = Date.parse("2026-12-14T00:00:00Z");
+const LATER = "2026-12-14T02:00:00Z";
+
+function image(n: number, status: "PENDING" | "VERIFIED" = "PENDING", lastRejection: string | null = null): AdminCollectionImage {
+  return { id: imageId(n), position: n, status, format: status === "VERIFIED" ? "JPEG" : null, byte_size: null, width: null, height: null, sha256: null, verified_at: null, last_rejection: lastRejection };
+}
+
+function collection(count: number, status: AdminCollection["status"] = "UPLOADING", images?: AdminCollectionImage[]): AdminCollection {
+  return {
+    id: COLLECTION_ID,
+    collection_type: "FLYER",
+    store_id: STORE_ID,
+    store_name: "OO마트",
+    status,
+    image_count: count,
+    verified_count: 0,
+    created_by_name: "운영자",
+    created_at: "2026-12-14T00:00:00Z",
+    updated_at: "2026-12-14T00:00:00Z",
+    uploaded_at: null,
+    cancelled_at: null,
+    review_completed_at: null,
+    originals_delete_after: null,
+    images: images ?? Array.from({ length: count }, (_, i) => image(i + 1)),
+  };
+}
+
+const ticket = (n: number, expiresAt = LATER, token = `t${n}`): CollectionUpload => ({
+  image_id: imageId(n),
+  position: n,
+  upload_url: `${ORIGIN}/storage/v1/object/upload/sign/collection-images/originals/${COLLECTION_ID}/${imageId(n)}/u?token=${token}`,
+  expires_at: expiresAt,
+});
+
+const ok = <T>(data: T, status = 200): CallResult<T> => ({ ok: true, status, data });
+const err = (status: number | null, type?: string, extra: Partial<ApiErrorBody["details"][number]> = {}): CallResult<never> => ({
+  ok: false,
+  status,
+  error: status === null ? null : { code: "X", details: type ? [{ loc: ["path", "image_id"], message: "", type, ...extra }] : [] },
+});
+
+function file(name = "a.jpg", size = 1000, type = "image/jpeg") {
+  return Object.assign(new Blob([new Uint8Array(size)], { type }), { name });
+}
+
+/** 기본: 모든 호출 성공. 테스트가 필요한 메서드만 덮어쓴다. */
+function setup(overrides: Partial<CollectionsApi> = {}, put?: PutFile, extra: Partial<MachineDeps> = {}) {
+  const api: CollectionsApi = {
+    create: vi.fn(async (body) => ok({ collection: collection(body.image_count), uploads: Array.from({ length: body.image_count }, (_, i) => ticket(i + 1)) }, 201)),
+    get: vi.fn(async () => ok(collection(1))),
+    uploadUrl: vi.fn(async (_id, imgId) => ok(ticket(Number(imgId.slice(-2)), LATER, "fresh"))),
+    verify: vi.fn(async (_id, imgId) => ok(image(Number(imgId.slice(-2)), "VERIFIED"))),
+    finalize: vi.fn(async () => ok(collection(1, "UPLOADED"))),
+    cancel: vi.fn(async () => ok(collection(1, "CANCELLED"))),
+    ...overrides,
+  };
+  const putImpl: PutFile =
+    put ??
+    vi.fn(async (_url, blob, _type, onProgress) => {
+      onProgress(blob.size / 2, blob.size);
+      onProgress(blob.size, blob.size);
+      return { status: 200 };
+    });
+  const controller = new UploadController({ api, put: putImpl, now: () => NOW, storageOrigin: ORIGIN, newKey: () => "collection:key-1", ...extra });
+  return { api, put: putImpl, controller };
+}
+
+const kinds = (controller: UploadController) => controller.getState().slots.map((slot) => slot.state.kind);
+
+describe("UploadController 성공 흐름", () => {
+  it("생성 → 장마다 PUT·verify → finalize", async () => {
+    const { api, put, controller } = setup();
+    const seen: number[] = [];
+    controller.subscribe(() => {
+      const slot = controller.getState().slots[0];
+      if (slot?.state.kind === "uploading") seen.push(slot.state.loaded);
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.HEIC", 2000, "")] });
+
+    const state = controller.getState();
+    expect(state.phase).toBe("done");
+    expect(kinds(controller)).toEqual(["verified", "verified"]);
+    expect(api.create).toHaveBeenCalledWith(
+      { collection_type: "FLYER", store_id: STORE_ID, image_count: 2, idempotency_key: "collection:key-1" },
+      expect.any(AbortSignal),
+    );
+    // 본문에 파일 이름이 없다(contract 5.5.2)
+    expect(JSON.stringify(vi.mocked(api.create).mock.calls)).not.toMatch(/a\.jpg|b\.HEIC/);
+    // 형식이 빈 HEIC는 확장자로 Content-Type을 정한다
+    expect(vi.mocked(put).mock.calls.map((call) => call[2])).toEqual(["image/jpeg", "image/heic"]);
+    expect(api.verify).toHaveBeenCalledTimes(2);
+    expect(api.finalize).toHaveBeenCalledTimes(1);
+    expect(api.uploadUrl).not.toHaveBeenCalled();
+    expect(seen).toContain(500);
+  });
+
+  it("브라우저 확인에 걸린 파일이 있으면 만들지 않는다(15MB 초과·형식)", async () => {
+    const { api, controller } = setup();
+    await controller.start({
+      collectionType: "RECEIPT",
+      storeId: STORE_ID,
+      files: [file("ok.png", 10, "image/png"), file("big.jpg", 15 * 1024 * 1024 + 1), file("x.gif", 10, "image/gif")],
+    });
+    expect(api.create).not.toHaveBeenCalled();
+    expect(controller.getState().phase).toBe("selecting");
+    expect(controller.getState().slots.map((slot) => (slot.state.kind === "failed" ? slot.state.failure : slot.state.kind))).toEqual([
+      "ready",
+      { kind: "local", problem: "too_large" },
+      { kind: "local", problem: "unsupported_type" },
+    ]);
+  });
+
+  it("11장은 만들지 않는다", async () => {
+    const { api, controller } = setup();
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: Array.from({ length: 11 }, (_, i) => file(`${i}.jpg`)) });
+    expect(api.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("이미지별 실패·재시도", () => {
+  it("한 장의 PUT이 네트워크 오류면 그 장만 실패, 재시도로 끝난다", async () => {
+    let calls = 0;
+    const put: PutFile = vi.fn(async (url): Promise<PutResult> => {
+      calls += 1;
+      return url.includes(imageId(2)) && calls <= 2 ? { status: null } : { status: 200 };
+    });
+    const { api, controller } = setup({}, put, { concurrency: 1 });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.jpg")] });
+    expect(kinds(controller)).toEqual(["verified", "failed"]);
+    expect(controller.getState().phase).toBe("uploading");
+    expect(api.finalize).not.toHaveBeenCalled();
+
+    await controller.retry(2);
+    expect(kinds(controller)).toEqual(["verified", "verified"]);
+    expect(controller.getState().phase).toBe("done");
+    expect(api.verify).toHaveBeenCalledTimes(2);
+  });
+
+  it("verify가 503이면 확인만 다시 한다(PUT 다시 안 함)", async () => {
+    let first = true;
+    const { api, put, controller } = setup({
+      verify: vi.fn(async (_id, imgId) => {
+        if (first) {
+          first = false;
+          return err(503);
+        }
+        return ok(image(Number(imgId.slice(-2)), "VERIFIED"));
+      }),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "verify_failed" } });
+    await controller.retry(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(api.verify).toHaveBeenCalledTimes(2);
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("verify 거부(415)는 다른 파일을 고르게 하고, 새 URL로 다시 올린다", async () => {
+    let rejected = false;
+    const { api, put, controller } = setup({
+      verify: vi.fn(async (_id, imgId) => {
+        if (!rejected) {
+          rejected = true;
+          return err(415, "unsupported_format");
+        }
+        return ok(image(Number(imgId.slice(-2)), "VERIFIED"));
+      }),
+    });
+    await controller.start({ collectionType: "PRICE_TAG", storeId: STORE_ID, files: [file()] });
+    const slot = controller.getState().slots[0]!;
+    expect(slot.state).toEqual({ kind: "failed", failure: { kind: "rejected", type: "unsupported_format" } });
+    expect(slot.ticket).toBeNull();
+
+    // 같은 바이트는 같은 결과라 '다시'는 막는다
+    await controller.retry(1);
+    expect(api.verify).toHaveBeenCalledTimes(1);
+
+    await controller.replaceFile(1, file("c.png", 50, "image/png"));
+    expect(api.uploadUrl).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(put).mock.calls[1]?.[0]).toContain("token=fresh");
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("중복 이미지는 기존 수집 id를 보여 준다", async () => {
+    const other = "44444444-4444-4444-8444-444444444444";
+    const { controller } = setup({ verify: vi.fn(async () => err(409, "duplicate_image", { existingCollectionId: other })) });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "rejected", type: "duplicate_image", existingCollectionId: other } });
+  });
+
+  it("Storage 413(버킷 한도)은 거부로, PUT 409(이미 올라감)는 verify로", async () => {
+    const put: PutFile = vi.fn(async (url) => ({ status: url.includes(imageId(1)) ? 413 : 409 }));
+    const { api, controller } = setup({}, put);
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.jpg")] });
+    expect(controller.getState().slots.map((slot) => slot.state)).toEqual([
+      { kind: "failed", failure: { kind: "rejected", type: "file_too_large" } },
+      { kind: "verified" },
+    ]);
+    expect(api.verify).toHaveBeenCalledTimes(1);
+  });
+
+  it("verify 409 not_uploaded면 한 번 다시 올린다", async () => {
+    let first = true;
+    const { put, controller } = setup({
+      verify: vi.fn(async () => {
+        if (first) {
+          first = false;
+          return err(409, "not_uploaded");
+        }
+        return ok(image(1, "VERIFIED"));
+      }),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("API가 준 업로드 주소가 다른 출처면 올리지 않는다", async () => {
+    const { put, controller } = setup({
+      create: vi.fn(async () =>
+        ok({ collection: collection(1), uploads: [{ ...ticket(1), upload_url: "https://evil.example/storage/v1/object/upload/sign/collection-images/x?token=t" }] }, 201),
+      ),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(put).not.toHaveBeenCalled();
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "untrusted_url" } });
+  });
+});
+
+describe("서명 URL 만료", () => {
+  it("expires_at이 지났으면 PUT 전에 URL을 다시 받는다", async () => {
+    const { api, put, controller } = setup({
+      create: vi.fn(async () => ok({ collection: collection(1), uploads: [ticket(1, "2026-12-13T23:59:00Z", "old")] }, 201)),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(api.uploadUrl).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(put).mock.calls[0]?.[0]).toContain("token=fresh");
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("만료 1분 전부터는 다시 받는다", async () => {
+    const { api, controller } = setup({
+      create: vi.fn(async () => ok({ collection: collection(1), uploads: [ticket(1, "2026-12-14T00:00:59Z", "old")] }, 201)),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(api.uploadUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("Storage가 토큰을 거부(400)하면 URL을 한 번만 다시 받는다", async () => {
+    const put: PutFile = vi.fn(async () => ({ status: 400 }));
+    const { api, controller } = setup({}, put);
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(api.uploadUrl).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "upload_failed" } });
+  });
+});
+
+describe("취소", () => {
+  it("진행 중인 PUT을 끊고 cancel을 부른다", async () => {
+    let signal: AbortSignal | undefined;
+    const put: PutFile = vi.fn(
+      (_url, _blob, _type, _progress, s) =>
+        new Promise<PutResult>((_resolve, reject) => {
+          signal = s;
+          s.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        }),
+    );
+    const { api, controller } = setup({}, put);
+    const running = controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    await vi.waitFor(() => expect(controller.getState().slots[0]?.state.kind).toBe("uploading"));
+
+    await controller.cancel();
+    await running;
+    expect(signal?.aborted).toBe(true);
+    expect(api.cancel).toHaveBeenCalledWith(COLLECTION_ID, expect.any(AbortSignal));
+    expect(controller.getState().phase).toBe("cancelled");
+    expect(api.verify).not.toHaveBeenCalled();
+    expect(api.finalize).not.toHaveBeenCalled();
+  });
+
+  it("취소가 실패하면 끊긴 장을 다시 할 수 있게 돌린다", async () => {
+    const put: PutFile = vi.fn(
+      (_url, _blob, _type, _progress, s) => new Promise<PutResult>((_resolve, reject) => s.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))),
+    );
+    const { controller } = setup({ cancel: vi.fn(async () => err(503)) }, put);
+    const running = controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    await vi.waitFor(() => expect(controller.getState().slots[0]?.state.kind).toBe("uploading"));
+    await controller.cancel();
+    await running;
+    expect(controller.getState().phase).toBe("uploading");
+    expect(controller.getState().notice).toEqual({ kind: "cancel_failed" });
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "upload_failed" } });
+  });
+
+  it("다른 곳에서 취소·완료된 수집(409 not_uploading)은 stale", async () => {
+    const { controller } = setup({ verify: vi.fn(async () => err(409, "not_uploading")) });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(controller.getState().phase).toBe("stale");
+  });
+});
+
+describe("생성 실패·멱등 키", () => {
+  it("네트워크 오류 뒤 같은 입력으로 다시 보내면 같은 키", async () => {
+    let n = 0;
+    const keys: string[] = [];
+    const { api, controller } = setup({
+      create: vi.fn(async (body) => {
+        keys.push(body.idempotency_key);
+        n += 1;
+        return n === 1 ? err(null) : ok({ collection: collection(1), uploads: [ticket(1)] }, 200);
+      }),
+    }, undefined, { newKey: () => `collection:key-${keys.length}` });
+    const files = [file()];
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files });
+    expect(controller.getState().notice).toEqual({ kind: "create_failed", reason: "unavailable" });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files });
+    expect(keys[0]).toBe(keys[1]);
+    expect(api.create).toHaveBeenCalledTimes(2);
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("입력을 바꾸면 새 키", async () => {
+    const keys: string[] = [];
+    let i = 0;
+    const { controller } = setup(
+      {
+        create: vi.fn(async (body) => {
+          keys.push(body.idempotency_key);
+          return err(503);
+        }),
+      },
+      undefined,
+      { newKey: () => `collection:key-${(i += 1)}` },
+    );
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    await controller.start({ collectionType: "RECEIPT", storeId: STORE_ID, files: [file()] });
+    expect(keys).toEqual(["collection:key-1", "collection:key-2"]);
+  });
+
+  it("마트 비활성(422 inactive)은 안내", async () => {
+    const { controller } = setup({ create: vi.fn(async () => ({ ok: false as const, status: 422, error: { code: "VALIDATION_ERROR", details: [{ loc: ["body", "store_id"], message: "", type: "inactive" }] } })) });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(controller.getState().notice).toEqual({ kind: "create_failed", reason: "store_inactive" });
+    expect(controller.getState().phase).toBe("selecting");
+  });
+
+  it("같은 키 재요청(200)에 이미 VERIFIED인 장은 건너뛴다", async () => {
+    const { put, controller } = setup({
+      create: vi.fn(async () => ok({ collection: collection(2, "UPLOADING", [image(1, "VERIFIED"), image(2)]), uploads: [ticket(2)] }, 200)),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.jpg")] });
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(controller.getState().phase).toBe("done");
+  });
+});
+
+describe("이어 올리기(상세 화면)", () => {
+  it("PENDING 장은 파일을 고르게 하고, 마지막 장이 확인되면 finalize", async () => {
+    const existing = collection(2, "UPLOADING", [image(1, "VERIFIED"), image(2, "PENDING", "undecodable")]);
+    const api: CollectionsApi = {
+      create: vi.fn(),
+      get: vi.fn(),
+      uploadUrl: vi.fn(async () => ok(ticket(2))),
+      verify: vi.fn(async () => ok(image(2, "VERIFIED"))),
+      finalize: vi.fn(async () => ok(collection(2, "UPLOADED"))),
+      cancel: vi.fn(),
+    };
+    const put: PutFile = vi.fn(async () => ({ status: 200 }));
+    const controller = UploadController.forExisting({ api, put, now: () => NOW, storageOrigin: ORIGIN }, existing);
+    expect(controller.getState().slots[1]?.state).toEqual({ kind: "failed", failure: { kind: "rejected", type: "undecodable" } });
+    await controller.replaceFile(2, file("new.webp", 10, "image/webp"));
+    expect(vi.mocked(put).mock.calls[0]?.[2]).toBe("image/webp");
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("finalize 409 images_not_verified면 그 장을 다시 하게 한다", async () => {
+    const existing = collection(1, "UPLOADING", [image(1, "PENDING")]);
+    const api: CollectionsApi = {
+      create: vi.fn(),
+      get: vi.fn(),
+      uploadUrl: vi.fn(async () => ok(ticket(1))),
+      verify: vi.fn(async () => ok(image(1, "VERIFIED"))),
+      finalize: vi.fn(async () => ({ ok: false as const, status: 409, error: { code: "CONFLICT", details: [{ loc: ["path", "id"], message: "", type: "images_not_verified", imageIds: [imageId(1)] }] } })),
+      cancel: vi.fn(),
+    };
+    const controller = UploadController.forExisting({ api, put: vi.fn(async () => ({ status: 200 })), now: () => NOW, storageOrigin: ORIGIN }, existing);
+    await controller.replaceFile(1, file());
+    expect(controller.getState().phase).toBe("uploading");
+    expect(controller.getState().notice).toEqual({ kind: "finalize_failed" });
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "upload_failed" } });
+  });
+});
+
+describe("overallProgress", () => {
+  it("확인 끝난 장과 올리는 중인 장을 합친다", () => {
+    const base = { imageId: null, file: null, contentType: null, ticket: null, uploaded: false };
+    expect(
+      overallProgress([
+        { ...base, position: 1, state: { kind: "verified" } },
+        { ...base, position: 2, state: { kind: "uploading", loaded: 50, total: 100 } },
+      ]),
+    ).toBe(73);
+    expect(overallProgress([])).toBe(0);
+  });
+});

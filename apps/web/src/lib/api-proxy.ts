@@ -9,14 +9,22 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** 브라우저 요청에서 API로 넘기는 헤더(이 밖의 것은 버린다: Host·Cookie·클라이언트 Authorization 등). */
 const FORWARD_REQUEST_HEADERS = ["accept", "accept-language", "content-type", "if-none-match", "if-modified-since"] as const;
 
-/** API 응답에서 브라우저로 돌려주는 헤더. */
+/**
+ * API 응답에서 브라우저로 돌려주는 헤더.
+ * content-disposition·nosniff·CSP·CORP는 수집 이미지 바이트 응답(T11, contract 5.5.2 "바이트 응답")의 보호 헤더라 그대로 넘긴다.
+ * content-length·content-encoding은 넘기지 않는다(fetch가 압축을 풀면 길이가 달라진다. 런타임이 다시 정한다).
+ */
 const FORWARD_RESPONSE_HEADERS = [
   "content-type",
   "cache-control",
+  "content-disposition",
+  "content-security-policy",
+  "cross-origin-resource-policy",
   "etag",
   "last-modified",
   "retry-after",
   "www-authenticate",
+  "x-content-type-options",
   "x-request-id",
 ] as const;
 
@@ -111,7 +119,10 @@ export function buildUpstreamHeaders(incoming: Headers, accessToken: string | nu
   return headers;
 }
 
-/** 브라우저로 돌려줄 응답 헤더. 관리자 경로는 항상 no-store. */
+/**
+ * 브라우저로 돌려줄 응답 헤더. 관리자 경로는 항상 no-store: API 값에 no-store가 있으면 그대로(예: `private, no-store`),
+ * 없으면 no-store로 바꾼다.
+ */
 export function buildResponseHeaders(upstream: Headers, options: { admin: boolean }): Headers {
   const headers = new Headers();
   for (const name of FORWARD_RESPONSE_HEADERS) {
@@ -119,7 +130,8 @@ export function buildResponseHeaders(upstream: Headers, options: { admin: boolea
     if (value !== null) headers.set(name, value);
   }
   if (options.admin) {
-    headers.set("cache-control", "no-store");
+    const cacheControl = headers.get("cache-control");
+    if (!cacheControl || !/(^|[\s,])no-store($|[\s,])/i.test(cacheControl)) headers.set("cache-control", "no-store");
     headers.delete("etag");
     headers.delete("last-modified");
   }

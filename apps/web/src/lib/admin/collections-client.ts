@@ -1,0 +1,107 @@
+/**
+ * 브라우저에서 부르는 수집 API(같은 출처 프록시 /api/v1/admin/collections/*)와 Storage 직접 업로드(PUT).
+ * - 서버 액션 대신 프록시를 쓰는 이유: 서버 액션은 한 화면에서 한 번에 하나씩 실행돼 이미지별 verify가 줄을 선다
+ * - 세션 토큰은 프록시가 서버에서 붙인다(브라우저 JS는 토큰을 모른다)
+ * - 서명 업로드 URL은 PUT에만 쓰고 오류 문구·로그·주소창에 남기지 않는다
+ */
+import { parseErrorBody, type ApiErrorBody } from "@/lib/admin/api";
+import { isUuid } from "@/lib/admin/catalog";
+import { parseCollection, parseCreated, parseImage, parseUpload, type UploadContentType } from "@/lib/admin/collections";
+import type { AdminCollection, AdminCollectionImage, CollectionCreateBody, CollectionUpload } from "@/lib/admin/collections-types";
+
+export type CallResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number | null; error: ApiErrorBody | null };
+
+export type CollectionsApi = {
+  create(body: CollectionCreateBody, signal?: AbortSignal): Promise<CallResult<{ collection: AdminCollection; uploads: CollectionUpload[] }>>;
+  get(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
+  uploadUrl(collectionId: string, imageId: string, signal?: AbortSignal): Promise<CallResult<CollectionUpload>>;
+  verify(collectionId: string, imageId: string, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
+  finalize(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
+  cancel(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
+};
+
+const BASE = "/api/v1/admin/collections";
+const BAD_ID: CallResult<never> = { ok: false, status: null, error: null };
+
+type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
+
+async function call<T>(fetchImpl: FetchLike, method: "GET" | "POST", path: string, parse: (data: unknown) => T | null, body?: unknown, signal?: AbortSignal): Promise<CallResult<T>> {
+  let response: Response;
+  try {
+    response = await fetchImpl(`${BASE}${path}`, {
+      method,
+      headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: "same-origin",
+      cache: "no-store",
+      redirect: "error",
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { ok: false, status: null, error: null };
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.ok) {
+    const data = parse(payload);
+    return data === null ? { ok: false, status: null, error: null } : { ok: true, status: response.status, data };
+  }
+  return { ok: false, status: response.status, error: parseErrorBody(payload) };
+}
+
+export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fetch(input, init)): CollectionsApi {
+  const ids = (...values: string[]) => values.every(isUuid);
+  return {
+    create: (body, signal) => call(fetchImpl, "POST", "", parseCreated, body, signal),
+    get: (id, signal) => (ids(id) ? call(fetchImpl, "GET", `/${id}`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
+    uploadUrl: (id, imageId, signal) =>
+      ids(id, imageId) ? call(fetchImpl, "POST", `/${id}/images/${imageId}/upload-url`, parseUpload, undefined, signal) : Promise.resolve(BAD_ID),
+    verify: (id, imageId, signal) =>
+      ids(id, imageId) ? call(fetchImpl, "POST", `/${id}/images/${imageId}/verify`, parseImage, undefined, signal) : Promise.resolve(BAD_ID),
+    finalize: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/finalize`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
+    cancel: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/cancel`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
+  };
+}
+
+// ───────────────────────────── Storage PUT ─────────────────────────────
+
+/** status null = 네트워크 오류(연결 끊김·CORS·CSP 차단). 응답 본문은 Storage 형식이라 읽지 않는다. */
+export type PutResult = { status: number | null };
+
+export type PutFile = (
+  uploadUrl: string,
+  file: Blob,
+  contentType: UploadContentType,
+  onProgress: (loaded: number, total: number) => void,
+  signal: AbortSignal,
+) => Promise<PutResult>;
+
+/**
+ * 서명 URL에 파일 바이트를 그대로 PUT(멀티파트 아님, x-upsert 없음). 진행률 때문에 XMLHttpRequest를 쓴다(fetch는 업로드 진행률이 없다).
+ * 쿠키·Authorization은 보내지 않는다(서명 토큰이 쿼리에 있다).
+ */
+export const putFileWithXhr: PutFile = (uploadUrl, file, contentType, onProgress, signal) =>
+  new Promise<PutResult>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const xhr = new XMLHttpRequest();
+    const onAbort = () => xhr.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    xhr.open("PUT", uploadUrl);
+    xhr.withCredentials = false;
+    xhr.setRequestHeader("content-type", contentType);
+    xhr.upload.onprogress = (event) => onProgress(event.loaded, event.lengthComputable ? event.total : file.size);
+    xhr.onload = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve({ status: xhr.status });
+    };
+    xhr.onerror = () => {
+      signal.removeEventListener("abort", onAbort);
+      resolve({ status: null });
+    };
+    xhr.ontimeout = xhr.onerror;
+    xhr.onabort = () => {
+      signal.removeEventListener("abort", onAbort);
+      reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+    };
+    xhr.send(file);
+  });
