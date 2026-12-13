@@ -9,7 +9,7 @@ import secrets
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -543,10 +543,17 @@ def test_unknown_store_product_rejected(api: Api) -> None:
 
 
 def wait_for_lock_wait(
-    conn: psycopg.Connection[tuple[object, ...]], role: str, waiting: int = 1
+    conn: psycopg.Connection[tuple[object, ...]],
+    role: str,
+    waiting: int = 1,
+    stop: Callable[[], bool] | None = None,
 ) -> None:
+    """실행 역할 요청이 잠금 대기에 들어갈 때까지 기다린다. stop()이 참이면(예: 작업 스레드 실패)
+    바로 끝낸다. 판정은 호출자가 한다."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
+        if stop is not None and stop():
+            return
         row = conn.execute(
             "select count(*) from pg_stat_activity where usename = %s and wait_event_type = 'Lock'",
             (role,),
@@ -563,8 +570,9 @@ def test_deactivation_racing_price_insert(
 ) -> None:
     """비활성화가 커밋 전이면 가격 입력은 잠금에서 기다렸다가 비활성을 보고 422가 된다.
 
-    앱·클라이언트는 스레드 전에 만들고 준비 요청까지 보낸다. 스레드 예외는 본 테스트로 전달한다
-    (Q01-F, tests/db/test_product_api.py 경합 테스트 설명)."""
+    앱·클라이언트는 스레드 전에 만들고 준비 요청까지 보낸다(Q01-F, tests/db/test_product_api.py
+    경합 테스트 설명). 작업 스레드가 실패하면 잠금 관찰을 바로 끝내고, 차단 트랜잭션 정리·join 뒤
+    그 원래 예외를 잠금 대기 실패보다 먼저 다시 던진다(Q01-F 리뷰 S3-3)."""
     w = api.world()
     table = {"store": "stores", "product": "products", "sp": "store_products"}[target]
     results: list[Response] = []
@@ -590,14 +598,19 @@ def test_deactivation_racing_price_insert(
 
         thread = threading.Thread(target=run)
         thread.start()
+        lock_wait_failure: AssertionError | None = None
         try:
-            wait_for_lock_wait(observer, api_login.role)
+            wait_for_lock_wait(observer, api_login.role, stop=lambda: bool(errors))
+        except AssertionError as exc:
+            lock_wait_failure = exc
         finally:
             blocker.commit()
             thread.join(timeout=20)
-        assert not thread.is_alive(), "스레드가 끝나지 않음"
     if errors:
         raise errors[0]
+    if lock_wait_failure is not None:
+        raise lock_wait_failure
+    assert not thread.is_alive(), "스레드가 끝나지 않음"
     assert len(results) == 1
     assert error_of(results[0])[2] == [["body", "store_product_id"]]
 

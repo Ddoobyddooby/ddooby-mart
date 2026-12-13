@@ -50,6 +50,8 @@ def _forbid_skips() -> bool:
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.when == "teardown":
+        observed_responses.mark_finished(report.nodeid)
     # xfail도 outcome이 skipped로 기록되지만 건너뜀이 아니다.
     if report.skipped and not hasattr(report, "wasxfail"):
         _skipped.append(report.nodeid)
@@ -77,15 +79,13 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
 
 # ── 선언·관찰 대조(Q01-F) ──
 # tests/observed_responses.py가 세션 동안 응답 status를 모으고,
-# 대조 테스트(test_zz_declared_responses)는 맨 끝에서 돈다.
+# 대조 테스트(test_zz_declared_responses)는 수집이 끝난 뒤 맨 끝으로 옮긴다.
 # "선언했으면 관찰" 쪽은 전체 실행에서만 의미가 있어, 범위를 좁힌 실행을 표시한다.
 _TESTS_DIR = Path(__file__).parent
 _COVERAGE_FILE = "test_zz_declared_responses.py"
 
 
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    last = [item for item in items if item.path.name == _COVERAGE_FILE]
-    items[:] = [item for item in items if item.path.name != _COVERAGE_FILE] + last
+def pytest_collection_modifyitems(config: pytest.Config) -> None:
     targets = {Path(str(arg).split("::")[0]).resolve() for arg in config.args}
     narrowed = (
         any("::" in str(arg) for arg in config.args)
@@ -97,6 +97,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     )
     if narrowed:
         observed_responses.mark_narrowed()
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_finish(session: pytest.Session) -> None:
+    # 모든 pytest_collection_modifyitems(--ff·--nf 같은 재정렬 포함)가 끝난 뒤라 순서가 다시 바뀌지
+    # 않는다(Q01-F S3-1). 대조 테스트를 맨 끝으로 옮긴다
+    last = [item for item in session.items if item.path.name == _COVERAGE_FILE]
+    session.items[:] = [i for i in session.items if i.path.name != _COVERAGE_FILE] + last
 
 
 def pytest_deselected(items: list[pytest.Item]) -> None:

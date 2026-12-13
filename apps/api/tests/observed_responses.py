@@ -5,7 +5,12 @@ tests/conftest.py가 import할 때 FastAPI.__call__을 감싼다. 테스트가 �
 않는다. 대조는 tests/test_zz_declared_responses.py.
 """
 
+import json
+import re
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
@@ -18,6 +23,8 @@ Observation = tuple[str, str, str, int]
 _lock = threading.Lock()
 _observed: set[Observation] = set()
 _narrowed = False  # -k·노드 지정 등으로 일부만 실행했는지(tests/conftest.py가 표시)
+_finished: set[str] = set()  # teardown까지 끝난 테스트 nodeid(tests/conftest.py가 기록)
+_sinks: list[set[Observation]] = []  # recording() 안에서만 따로 모은다
 _original = FastAPI.__call__
 
 
@@ -39,8 +46,19 @@ async def _recording_call(self: FastAPI, scope: Scope, receive: Receive, send: S
         path = getattr(route, "path", None)
         if statuses and isinstance(path, str):
             with _lock:
-                method = str(scope["method"]).lower()
-                _observed.add((method, str(scope["path"]), path, statuses[0]))
+                item = (str(scope["method"]).lower(), app_path(scope), path, statuses[0])
+                _observed.add(item)
+                for sink in _sinks:
+                    sink.add(item)
+
+
+def app_path(scope: Scope) -> str:
+    """요청 경로에서 ASGI root_path(프록시 접두어)를 세그먼트 경계에서 뗀 경로(Q01-F S3-2)."""
+    path = str(scope["path"])
+    root = str(scope.get("root_path") or "").rstrip("/")
+    if root and (path == root or path.startswith(root + "/")):
+        return path[len(root) :] or "/"
+    return path
 
 
 def install() -> None:
@@ -59,3 +77,93 @@ def mark_narrowed() -> None:
 
 def narrowed() -> bool:
     return _narrowed
+
+
+@contextmanager
+def recording() -> Generator[set[Observation]]:
+    """이 블록 안에서 관찰한 것만 따로 모은다(세션 전체 기록은 그대로)."""
+    sink: set[Observation] = set()
+    with _lock:
+        _sinks.append(sink)
+    try:
+        yield sink
+    finally:
+        with _lock:
+            _sinks.remove(sink)
+
+
+def mark_finished(nodeid: str) -> None:
+    with _lock:
+        _finished.add(nodeid)
+
+
+def finished() -> set[str]:
+    with _lock:
+        return set(_finished)
+
+
+# ── 대조(tests/test_zz_declared_responses.py) ──
+
+SNAPSHOT = Path(__file__).resolve().parents[3] / "packages" / "api-client" / "openapi.json"
+ADMIN = "/api/v1/admin"
+ROUTE_SPECIFIC = {400, 404, 409}  # 경로별 선언. 401·403·422·500·503은 공통·관리자 묶음 선언
+
+Operation = tuple[str, str]
+
+
+def snapshot() -> dict[str, Any]:
+    spec: dict[str, Any] = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    return spec
+
+
+def admin_observations(
+    spec: dict[str, Any], observations: set[Observation] | None = None
+) -> dict[Operation, set[int]]:
+    """관찰을 OpenAPI 동작(메서드, 전체 경로 템플릿)별로 묶는다. 관리자 경로만."""
+    templates = [
+        (path, re.compile("^" + re.sub(r"\{[^}]+\}", "[^/]+", path) + "$"))
+        for path in spec["paths"]
+        if path.startswith(ADMIN)
+    ]
+    grouped: dict[Operation, set[int]] = {}
+    for method, path, leaf, status in observed() if observations is None else observations:
+        found = [
+            t
+            for t, pattern in templates
+            if pattern.match(path) and t.endswith(leaf) and method in spec["paths"][t]
+        ]
+        if not found:
+            continue  # 관리자 경로가 아니거나 테스트 전용 경로
+        assert len(found) == 1, (method, path, found)
+        grouped.setdefault((method, found[0]), set()).add(status)
+    return grouped
+
+
+def declared(spec: dict[str, Any], op: Operation) -> set[int]:
+    method, path = op
+    return {int(code) for code in spec["paths"][path][method]["responses"]}
+
+
+Finding = tuple[str, str, int]  # (메서드, OpenAPI 경로, status)
+
+
+def undeclared(spec: dict[str, Any], grouped: dict[Operation, set[int]]) -> list[Finding]:
+    """관찰했지만 선언하지 않은 4xx."""
+    return sorted(
+        (method, path, status)
+        for (method, path), statuses in grouped.items()
+        for status in statuses
+        if status >= 400 and status not in declared(spec, (method, path))
+    )
+
+
+def unobserved(spec: dict[str, Any], grouped: dict[Operation, set[int]]) -> list[Finding]:
+    """경로별로 선언했지만 관찰하지 않은 400·404·409."""
+    return sorted(
+        (method, path, status)
+        for path, methods in spec["paths"].items()
+        if path.startswith(ADMIN)
+        for method in methods
+        for status in declared(spec, (method, path)) & ROUTE_SPECIFIC
+        if status not in grouped.get((method, path), set())
+    )
