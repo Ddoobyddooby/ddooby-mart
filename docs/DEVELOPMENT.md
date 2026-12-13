@@ -192,6 +192,8 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 
 contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약이 들어 있다. `git diff packages/api-client`로 바뀐 내용이 의도한 것인지, 공개한 `code`·필드 의미를 깨지 않는지([API 계약](api/contract.md)) 보고 API 변경과 같은 커밋에 넣는다. `apps/api` 테스트 `tests/test_export_openapi.py`도 스냅숏이 API와 다르면 실패한다(TS 타입은 contract:check만 본다).
 
+PR에 `openapi.json` diff가 있으면 리뷰어가 breaking 여부(경로·메서드 삭제, 응답 필드 삭제·타입 변경, 요청 필수 필드 추가, 열거값 삭제, 공개 오류 `code` 의미 변경)를 판정한다. 허용 조건은 [API 계약 7.1절](api/contract.md).
+
 **CI** (`.github/workflows/ci.yml`, GitHub Actions). main 대상 PR마다·main push·수동 실행(workflow_dispatch). 같은 PR에 새 커밋이 오면 이전 실행을 취소한다. 권한은 `contents: read`뿐, secrets 없음, 외부 action은 커밋 SHA 고정, 실제 AI·공공 API 호출 없음. 잡 이름은 브랜치 보호 필수 검사 이름으로 쓸 예정이라 바꾸지 않는다(브랜치 보호는 CI가 안정된 뒤 사용자 승인을 받아 켠다).
 
 | 잡 | 하는 일 | 실패하면 로컬에서 |

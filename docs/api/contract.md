@@ -2,7 +2,7 @@
 
 > 상태: 2026-12-10 T03 초안 · 작성 claude-2 · 근거 [PLAN 3.2절](../PLAN.md) · 구현 `apps/api/app/core/`
 > 이 문서는 **모든 엔드포인트에 공통인 규칙**만 다룬다. 엔드포인트별 요청·응답은 OpenAPI(`/openapi.json`)가 기준이다.
-> 7절 표에서 "T10"으로 남긴 항목 중 OpenAPI drift 검사·생성 TS 타입은 T10(2026-12-13)에서 처리했다. timeout·나머지 idempotency는 아직 정하지 않았다.
+> 7절 표에서 "T10"으로 남긴 항목은 T10(2026-12-13)에서 정리했다: OpenAPI drift 검사·생성 TS 타입·변경 승인 절차(7.1절)는 처리, timeout은 R01, 나머지 관리자 POST idempotency는 T17로 넘겼다(claude-main 결정).
 
 ## 1. 기본
 
@@ -508,7 +508,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
   - `tcp_user_timeout` 3초: **Linux에서만** 효과가 있다(보낸 데이터의 ACK가 3초 없으면 끊음). macOS·Windows에서는 libpq가 무시한다.
 - 확인 작업은 동시에 하나만 돈다(single-flight). 앞선 확인이 남아 있으면 새 연결 없이 바로 503. 잠금은 스레드 시작 실패를 포함한 모든 경로에서 돌려준다.
 - 소켓·fd를 직접 다루지 않는다. 같은 프로세스의 다른 연결을 건드릴 수 있어서다(T03 재리뷰 2).
-- **남는 위험(2026-12-10 사용자 수용)**: TCP는 살아 있고 PostgreSQL만 응답하지 않으면 확인 작업 1개가 DB 또는 OS가 연결을 끊을 때까지 남고, 그동안 readiness는 503이다. DB가 멈춘 상태이므로 503은 정확한 신호로 본다. 강제 정리 기한은 T10 timeout 정책에서 다시 본다.
+- **남는 위험(2026-12-10 사용자 수용)**: TCP는 살아 있고 PostgreSQL만 응답하지 않으면 확인 작업 1개가 DB 또는 OS가 연결을 끊을 때까지 남고, 그동안 readiness는 503이다. DB가 멈춘 상태이므로 503은 정확한 신호로 본다. 강제 정리 기한은 배포 환경이 정해질 때(R01) 다시 본다(T10에서 claude-main 결정으로 넘김).
 
 ## 7. PLAN 3.2 "T03/T10에서 확정" 항목 구분
 
@@ -518,7 +518,21 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | 오류 schema | 2절 모양, 기본 code 표, 500 정보 숨김, OpenAPI 선언 | 도메인별 code 목록 → 각 모듈 태스크 |
 | HTTP status | 3절 표, 400/409/422 구분 | — |
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
-| timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → T10, AI 작업 timeout → T13 |
-| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 공개·bulk-publish 등 나머지 관리자 POST → T10 |
-| breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사 → T10 **처리**(`packages/api-client/openapi.json` 커밋, `pnpm contract:check`·CI `contract` 잡, [DEVELOPMENT 3절](../DEVELOPMENT.md)). breaking change 승인 절차는 미정 |
+| timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout, readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → R01(배포 환경 확정 때. 호스팅·프록시 timeout이 정해져야 값이 나온다, T10 claude-main 결정). AI 작업 timeout → T13 |
+| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 공개·bulk-publish 등 나머지 관리자 POST → T17(공개 흐름, T10 claude-main 결정). 원칙: 새 레코드를 만드는 관리자 POST는 T08과 같은 본문 `idempotency_key` 방식을 기본으로 한다 |
+| breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사 → T10 **처리**(`packages/api-client/openapi.json` 커밋, `pnpm contract:check`·CI `contract` 잡, [DEVELOPMENT 3절](../DEVELOPMENT.md)). 변경 승인 절차 → T10 **처리**(7.1절) |
 | 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 **처리**(openapi-typescript 7.13.0, 웹 사용은 T23부터) |
+
+### 7.1 API 변경 승인 절차 (T10, 2026-12-13 claude-main 결정)
+
+1. **CI `contract` 잡 실패** = API의 OpenAPI가 바뀌었는데 커밋된 생성물(`packages/api-client/openapi.json`·`src/schema.ts`)에 반영되지 않았다는 뜻이다. `pnpm api:generate`로 다시 만들어 API 변경과 같은 커밋에 넣는다([DEVELOPMENT 3절](../DEVELOPMENT.md) "계약·CI")
+2. **PR에 `openapi.json` diff가 있으면 리뷰어가 breaking 여부를 판정한다.** breaking은 다음 중 하나다
+   - 경로·메서드 삭제
+   - 응답 필드 삭제·타입 변경
+   - 요청 필수 필드 추가
+   - 열거값 삭제
+   - 공개한 오류 `code`의 의미 변경
+3. **breaking change 허용 조건**
+   - 공개 API(`/api/v1`, 관리자 경로 제외): 사용자 승인 + 새 버전 경로 또는 폐기 예고 기간이 필요하다
+   - 관리자 API(`/api/v1/admin`): 같은 PR에서 웹을 함께 고치면 claude-main 승인으로 가능하다
+   - 결정은 TASKS의 해당 태스크 메모에 기록한다
