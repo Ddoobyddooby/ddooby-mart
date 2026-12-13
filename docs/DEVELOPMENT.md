@@ -187,14 +187,16 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 |---|---|---|
 | `pnpm api:openapi` | `create_app().openapi()`를 키 정렬·2칸 들여쓰기 JSON으로 `packages/api-client/openapi.json`에 쓴다. 환경변수·`.env`를 읽지 않아 비밀값·호스트 주소가 들어가지 않고 어디서 돌려도 같다 | 직접 부를 일은 드물다(아래 api:generate가 부른다) |
 | `pnpm api:generate` | api:openapi + `src/schema.ts` 생성 | **API의 경로·요청·응답 모델을 바꿨으면 같은 커밋에서** |
-| `pnpm contract:check` | api:generate 뒤 `packages/api-client`에 커밋과 다른 점(수정·새 파일)이 있으면 실패하고 고치는 법을 출력 | 커밋·push 전, CI `contract` |
+| `pnpm contract:check` | api:generate 뒤 `packages/api-client`의 작업 트리나 스테이징이 **커밋(HEAD)**과 다르면(수정·새 파일·스테이징만 한 것) 실패하고 고치는 법을 출력 | API 변경을 커밋한 뒤·push 전, CI `contract` |
 | `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |
 
-contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약이 들어 있다. `git diff packages/api-client`로 바뀐 내용이 의도한 것인지, 공개한 `code`·필드 의미를 깨지 않는지([API 계약](api/contract.md)) 보고 API 변경과 같은 커밋에 넣는다. `apps/api` 테스트 `tests/test_export_openapi.py`도 스냅숏이 API와 다르면 실패한다(TS 타입은 contract:check만 본다).
+**커밋 전에는 contract:check가 실패하는 게 정상이다** — HEAD와 비교하기 때문이다. 생성 결과를 커밋한 뒤 다시 확인한다.
 
-PR에 `openapi.json` diff가 있으면 리뷰어가 breaking 여부(경로·메서드 삭제, 응답 필드 삭제·타입 변경, 요청 필수 필드 추가, 열거값 삭제, 공개 오류 `code` 의미 변경)를 판정한다. 허용 조건은 [API 계약 7.1절](api/contract.md).
+contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약이 들어 있다. `git diff HEAD -- packages/api-client`로 바뀐 내용이 의도한 것인지, 공개한 `code`·필드 의미를 깨지 않는지([API 계약](api/contract.md)) 보고 API 변경과 같은 커밋에 넣는다. `apps/api` 테스트 `tests/test_export_openapi.py`도 스냅숏이 API와 다르면 실패한다(TS 타입은 contract:check만 본다).
 
-**CI** (`.github/workflows/ci.yml`, GitHub Actions). main 대상 PR마다·main push·수동 실행(workflow_dispatch). 같은 PR에 새 커밋이 오면 이전 실행을 취소한다. 권한은 `contents: read`뿐, secrets 없음, 외부 action은 커밋 SHA 고정, 실제 AI·공공 API 호출 없음. 잡 이름은 브랜치 보호 필수 검사 이름으로 쓸 예정이라 바꾸지 않는다(브랜치 보호는 CI가 안정된 뒤 사용자 승인을 받아 켠다).
+**API 동작에 영향을 주는 모든 PR**에서 리뷰어가 breaking 여부(경로·메서드 삭제, 응답 필드 삭제·타입 변경, 요청 필수 필드 추가, 열거값 삭제, 공개 오류 `code` 의미 변경)를 판정한다. `openapi.json` diff는 증거로 쓰되, 오류 `code` 의미 변경처럼 스냅숏에 안 보이는 변경도 있으므로 diff가 없다고 판정을 건너뛰지 않는다. 허용 조건은 [API 계약 7.1절](api/contract.md).
+
+**CI** (`.github/workflows/ci.yml`, GitHub Actions). main 대상 PR마다·main push·수동 실행(workflow_dispatch). PR은 PR 번호별 그룹(`ci-pr-<번호>`)이라 같은 PR에 새 커밋이 오면 이전 실행을 취소하고, main push·수동 실행은 실행마다 다른 그룹이라 서로 취소·대체하지 않는다(중간 main 커밋도 검사된다). 권한은 `contents: read`뿐, secrets 없음, 외부 action은 커밋 SHA 고정, 실제 AI·공공 API 호출 없음. 잡 이름은 브랜치 보호 필수 검사 이름으로 쓸 예정이라 바꾸지 않는다(브랜치 보호는 CI가 안정된 뒤 사용자 승인을 받아 켠다).
 
 | 잡 | 하는 일 | 실패하면 로컬에서 |
 |---|---|---|

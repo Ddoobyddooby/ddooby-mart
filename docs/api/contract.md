@@ -526,7 +526,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 ### 7.1 API 변경 승인 절차 (T10, 2026-12-13 claude-main 결정)
 
 1. **CI `contract` 잡 실패** = API의 OpenAPI가 바뀌었는데 커밋된 생성물(`packages/api-client/openapi.json`·`src/schema.ts`)에 반영되지 않았다는 뜻이다. `pnpm api:generate`로 다시 만들어 API 변경과 같은 커밋에 넣는다([DEVELOPMENT 3절](../DEVELOPMENT.md) "계약·CI")
-2. **PR에 `openapi.json` diff가 있으면 리뷰어가 breaking 여부를 판정한다.** breaking은 다음 중 하나다
+2. **API 동작에 영향을 주는 모든 PR에서 리뷰어가 breaking 여부를 판정한다.** `openapi.json` diff는 증거로 쓴다. 공개한 오류 `code`의 의미 변경처럼 스냅숏에 보이지 않는 변경도 있으므로, diff가 없다고 판정을 건너뛰지 않는다(T10 리뷰 S3-1). breaking은 다음 중 하나다
    - 경로·메서드 삭제
    - 응답 필드 삭제·타입 변경
    - 요청 필수 필드 추가

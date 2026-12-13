@@ -14,9 +14,12 @@ on:
 permissions:
   contents: read
 
+# 동시성(T10 리뷰 S2-2):
+# - PR: PR 번호별 그룹(ci-pr-<번호>). 같은 PR에 새 커밋이 오면 이전 실행을 취소한다(다른 PR과는 무관)
+# - main push·수동 실행: 실행마다 다른 그룹(run_id). 같은 그룹을 쓰면 GitHub 대기열이 대기 중인
+#   실행을 나중 실행으로 교체해, 중간 main 커밋이 검사 없이 지나갈 수 있다. 그래서 서로 취소·대체하지 않는다
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # 같은 PR에 새 커밋이 오면 이전 실행을 취소한다. main push는 끝까지 돌린다.
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
