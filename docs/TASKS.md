@@ -93,10 +93,18 @@
   - QA(2026-12-13): codex-main 단독 리뷰(제품 로직 변경 없음). 1차 반영 보류 S2-1(스냅숏이 환경 변수·.env에 영향)·S2-2(main 대기 실행이 후속 실행에 교체) + S2-3(로컬 검사 HEAD 비교)·S3-1(호환성 판정 범위) → 수정 1차 → 재리뷰 1: S2-2·S2-3·S3-1 해제, S2-1 유지(pydantic-settings가 .env를 먼저 읽음) + S2-R1(stdout CRLF) → 수정 2차 → 재리뷰 2: **통과**. 원문 [codex](../.codex-out/T10-review.md).
   - 넘김: 브랜치 보호 필수 검사 설정은 CI 안정 확인 뒤 사용자 승인. T23부터 웹이 `@ddooby-mart/api-client` 타입 사용. Playwright E2E 잡은 E2E가 생기는 태스크에서 추가.
 
-- [ ] **Q01** codex-main — v0.1 도메인/권한/DB/계약 독립 검증 및 판정
+- [x] **Q01** codex-main — v0.1 도메인/권한/DB/계약 독립 검증 및 판정
   - 선행: T01,T02,T03,T04,T05,T06,T07,T08,T09,T10; 담당 경로 후보: `.codex-out/Q01-review.md`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 게이트.
+  - 판정(2026-12-13, main 33583af): **조건부 통과** — S0·S1 0건, v0.2 착수 가능. 조건인 S2·S3 후속 배정은 Q01-F(아래)·T23·T31·R01·T17에 기록. 원문 [codex](../.codex-out/Q01-review.md).
+  - 확인 메모: SPEC F·BR v0.1 범위 추적표, 웹 320·API 1554(건너뜀 0)·교차 검증 4, 실제 Auth 관리자 37동작 × 3상태(무토큰·비관리자·비활성) 111응답 거부 확인, 격리 DB에 migration 4개 + 데이터 동반 T04→T08 연속 이관, 실제 쓰기 → T09 정정·철회·행사 경계, Next 빌드·프록시·계약 생성, main CI 4잡. 미확인: 운영 Supabase·호스팅·실기기 흐름(R01·T31).
+  - 넘김: 브랜치 보호 규칙 상세 조회가 GitHub 요금제 제약으로 HTTP 403 — 비공개 저장소에서 필수 검사 강제가 가능한지 요금제 확인 필요(사용자 결정).
+
+- [ ] **Q01-F** claude-2 — Q01 후속: 계약 응답 선언·연속 이관 CI·T07 경합 테스트 정리 (T23 전에)
+  - 선행: Q01; 담당 경로 후보: `apps/api/app/modules/{price,promotion,product}/router.py,apps/api/tests,packages/api-client,docs/api/contract.md`
+  - 완료 기준: (1) Q01 S2-1 — 가격 입력·정정·기간 확정의 멱등 200에 `PriceAdmin`/`PeriodConfirmed` 본문을 선언하고 대표 400/404/409를 `ErrorResponse`로 명시, 런타임 응답과 생성 스냅숏 대조 회귀, 계약 §3 204 설명에 T07 바코드·별칭 삭제 예외 기록. (2) Q01 S2-3 — 데이터를 넣은 T04부터 T08까지 연속 이관 회귀를 `api-db` 잡(pytest)에 포함. (3) Q01 S3 — T07 동시 생성 테스트에서 앱·클라이언트를 스레드 시작 전에 준비하고 스레드 예외를 본 테스트로 전달, 201·409 기대값과 무경고 반복 확인.
+  - QA: codex-main 리뷰(계약·DB 이관).
 
 ## v0.2 — AI 데이터 수집
 
@@ -169,9 +177,10 @@
   - QA: 계약 검증.
 
 - [ ] **T23** claude-1/2 — 동일/단위/유사 분리, 가격·조건·출처 표시
-  - 선행: T22,T09; 담당 경로 후보: `product detail/prices API`
+  - 선행: T22,T09,Q01-F; 담당 경로 후보: `product detail/prices API`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 가격 신뢰성.
+  - Q01 넘김(S2-2): 비교 모듈 어댑터의 시간대 계약을 명시하고 시간대 없는 관측·기록 기간·행사 기간 입력을 계산 경계에서 일관되게 거부, `TZ=UTC`·`TZ=Asia/Seoul`에서 같은 결과 검사. 부분 인덱스 후보는 공개 쿼리의 `EXPLAIN (ANALYZE, BUFFERS)`로 판단(S3).
 
 - [ ] **T24** claude-1 — EAN/UPC 스캔, 수동 fallback, 카메라 종료
   - 선행: T22; 담당 경로 후보: `web price-check/scan`
@@ -212,6 +221,7 @@
   - 선행: T24,T25,T26,T27,T28,T29,T30; 담당 경로 후보: `tests/e2e`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 실기기/회귀.
+  - Q01 넘김(S2-3): 관리자 로그인 → 등록 → 가격 입력·정정·철회 브라우저 E2E를 만들고 CI에 잡으로 연결(필수 검사 후보).
 
 - [ ] **Q03** codex-main — SPEC 7절 전 항목 독립 검증·판정
   - 선행: Q02,T21,T22,T23,T24,T25,T26,T27,T28,T29,T30,T31; 담당 경로 후보: `.codex-out/Q03-review.md`
@@ -226,6 +236,7 @@
   - 공개 전 확인(T06 넘김): 운영 DB가 PostgreSQL 17 이상이고 `pg_c_utf8` collation(provider `b`)이 있는지, 운영 이관 전 이름·주소 정규형 확인 쿼리 3종([스키마](db/schema.md)), `--include-seed` 금지.
   - 공개 전 확인(T07 넘김): 운영 데이터에 T07 migration을 적용하기 전에 [스키마](db/schema.md) "T07 이관 전 확인" 블록(begin → pg_temp 함수 → 확인 1)~5) → rollback)을 그대로 실행해 모두 0행인지 확인.
   - 공개 전 확인(T08 넘김): 운영 데이터에 T08 migration을 적용하기 전에 [스키마](db/schema.md) "T08 이관 전 확인" 1)~8)을 실행해 모두 0행인지 확인. 1)~7)은 정리 절차 A~D로 처리, 8)이 행을 내면 이관을 멈추고 결정.
+  - 공개 전 확인(Q01 넘김): 운영 API 로그인 연결의 기본 트랜잭션 격리(READ COMMITTED 전제, 다르면 요청 트랜잭션 고정 + 동시 입력 회귀), 운영 MFA(TOTP·`aal2`)·로그인 시도 제한·가입 비활성·키/발급자·배포 프록시 forwarded-host 신뢰 설정, 이관 전 확인은 운영 대상 데이터에서 실행([Q01](../.codex-out/Q01-review.md) 4절).
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
 ## v0.4 — 스마트 장보기
