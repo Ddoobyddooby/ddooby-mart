@@ -185,7 +185,7 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 
 | 명령 | 하는 일 | 언제 |
 |---|---|---|
-| `pnpm api:openapi` | `create_app().openapi()`를 키 정렬·2칸 들여쓰기 JSON으로 `packages/api-client/openapi.json`에 쓴다. 환경변수·`.env`를 읽지 않아 비밀값·호스트 주소가 들어가지 않고 어디서 돌려도 같다 | 직접 부를 일은 드물다(아래 api:generate가 부른다) |
+| `pnpm api:openapi` | `create_app().openapi()`를 키 정렬·2칸 들여쓰기 JSON으로 `packages/api-client/openapi.json`에 쓴다. 환경변수·`.env`를 열지도 않아(`Settings.model_construct()`, 기본값만) 비밀값·호스트 주소가 들어가지 않고 어디서 돌려도 같다. UTF-8·LF 바이트로 쓴다 | 직접 부를 일은 드물다(아래 api:generate가 부른다) |
 | `pnpm api:generate` | api:openapi + `src/schema.ts` 생성 | **API의 경로·요청·응답 모델을 바꿨으면 같은 커밋에서** |
 | `pnpm contract:check` | api:generate 뒤 `packages/api-client`의 작업 트리나 스테이징이 **커밋(HEAD)**과 다르면(수정·새 파일·스테이징만 한 것) 실패하고 고치는 법을 출력 | API 변경을 커밋한 뒤·push 전, CI `contract` |
 | `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |

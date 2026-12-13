@@ -1,5 +1,6 @@
 """OpenAPI 스냅숏 내보내기(T10, app.cli.export_openapi)."""
 
+import io
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app.cli.export_openapi import SnapshotSettings, build_spec, main, render
+from app.cli.export_openapi import build_spec, main, render, snapshot_settings
 from app.core.config import Settings
 
 API_ROOT = Path(__file__).parents[1]
@@ -22,21 +23,26 @@ BROKEN_ENV = {
     "SUPABASE_URL": "http://leak.host",
     "OPENAI_API_KEY": "sk-leak",
 }
+BROKEN_DOTENV = "".join(f"{k}={v}\n" for k, v in BROKEN_ENV.items()).encode()
+# UTF-8로 읽을 수 없는 .env(0xff). 설정 소스는 만들기만 해도 이 파일을 연다(T10 재리뷰 1 S2-1).
+NON_UTF8_DOTENV = b"AI_MONTHLY_BUDGET_USD=\xff\xfe\n"
 
 
-def _export_in_new_process(
-    cwd: Path, extra_env: dict[str, str]
-) -> subprocess.CompletedProcess[bytes]:
+def _export_in_new_process(cwd: Path, extra_env: dict[str, str]) -> tuple[int, str, bytes]:
     # 새 프로세스라 import 시점 부수 효과(app.main의 전역 앱 생성 등)까지 확인된다.
+    # `pnpm api:openapi`처럼 파일로 쓰고 바이트를 비교한다(stdout 텍스트 변환의 영향 없음).
+    out = cwd / "out" / "openapi.json"
     env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(API_ROOT), **extra_env}
-    return subprocess.run(
-        [sys.executable, "-m", "app.cli.export_openapi", "--output", "-"],
+    result = subprocess.run(
+        [sys.executable, "-m", "app.cli.export_openapi", "--output", str(out)],
         cwd=cwd,
         env=env,
         capture_output=True,
         timeout=60,
         check=False,
     )
+    data = out.read_bytes() if out.exists() else b""
+    return result.returncode, result.stderr.decode(errors="replace"), data
 
 
 @pytest.mark.parametrize(
@@ -44,20 +50,22 @@ def _export_in_new_process(
     [
         ("clean", {}, None),
         ("broken_env", BROKEN_ENV, None),
-        ("broken_dotenv", {}, "".join(f"{k}={v}\n" for k, v in BROKEN_ENV.items())),
+        ("broken_dotenv", {}, BROKEN_DOTENV),
+        ("non_utf8_dotenv", BROKEN_ENV, NON_UTF8_DOTENV),
     ],
 )
 def test_export_ignores_machine_settings(
-    tmp_path: Path, case: str, extra_env: dict[str, str], dotenv: str | None
+    tmp_path: Path, case: str, extra_env: dict[str, str], dotenv: bytes | None
 ) -> None:
     if dotenv is not None:
-        (tmp_path / ".env").write_text(dotenv, encoding="utf-8")
+        (tmp_path / ".env").write_bytes(dotenv)
 
-    result = _export_in_new_process(tmp_path, extra_env)
+    code, stderr, data = _export_in_new_process(tmp_path, extra_env)
 
-    assert result.returncode == 0, (case, result.stderr.decode())
-    assert result.stdout == COMMITTED.read_bytes(), case
-    assert b"leak" not in result.stdout
+    assert code == 0, (case, stderr)
+    assert data == COMMITTED.read_bytes(), case
+    assert b"leak" not in data
+    assert b"\r" not in data
 
 
 def test_broken_settings_really_break_runtime_settings(
@@ -71,6 +79,16 @@ def test_broken_settings_really_break_runtime_settings(
         Settings()
 
 
+def test_non_utf8_dotenv_really_breaks_runtime_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_bytes(NON_UTF8_DOTENV)
+
+    with pytest.raises(UnicodeDecodeError):
+        Settings()
+
+
 def test_snapshot_settings_are_code_defaults_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -79,7 +97,7 @@ def test_snapshot_settings_are_code_defaults_only(
     monkeypatch.setenv("SUPABASE_URL", "http://leak.host")
     monkeypatch.setenv("AI_MONTHLY_BUDGET_USD", "10")
 
-    settings = SnapshotSettings()
+    settings = snapshot_settings()
 
     defaults = {name: field.default for name, field in Settings.model_fields.items()}
     assert settings.model_dump() == defaults
@@ -107,3 +125,25 @@ def test_committed_snapshot_matches_app() -> None:
     assert COMMITTED.read_text(encoding="utf-8") == render(build_spec()), (
         "packages/api-client/openapi.json이 API와 다르다: 루트에서 `pnpm api:generate`"
     )
+
+
+def test_stdout_is_utf8_lf_bytes_even_if_text_stream_translates_newlines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Windows 표준 출력처럼 LF를 CRLF로 바꾸고 UTF-8이 아닌 텍스트 스트림을 흉내 낸다(S2-R1).
+    raw = io.BytesIO()
+    fake_stdout = io.TextIOWrapper(raw, encoding="cp949", newline="\r\n")
+    monkeypatch.setattr(sys, "stdout", fake_stdout)
+
+    assert main(["--output", "-"]) == 0
+    fake_stdout.flush()
+
+    assert raw.getvalue() == COMMITTED.read_bytes()
+
+
+def test_file_output_is_utf8_lf_bytes(tmp_path: Path) -> None:
+    out = tmp_path / "openapi.json"
+
+    assert main(["--output", str(out)]) == 0
+
+    assert out.read_bytes() == COMMITTED.read_bytes()
