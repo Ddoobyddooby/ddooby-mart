@@ -75,10 +75,14 @@
   - QA(2026-12-13): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1-1 기간 확정·재활성화 경합, S1-2 웹 정정 시 비자정 기간 소실, S1-3 멱등 기간 비교)·claude-review 보류 없음(S2 경합 동일 지적) → 수정 1차 → 재리뷰 1: claude-review 통과, codex 새 보류 S1-R1(확인 화면 뒤 출처 변경) → 수정 2차 → 재리뷰 2: claude-review 통과, codex 새 보류 S1-R2(한쪽 기간 범위 누락) → 수정 3차 → 재리뷰 3: 둘 다 보류 없음. codex S2-R4(PostgreSQL 특수 시각 이력 500)는 이관 전 확인 8)로 문서화(43b6409, 재리뷰 상한 소진 뒤 문서·테스트만 변경, claude-main diff 확인·api:check 재실행). 원문 [codex](../.codex-out/T08-review.md)·[claude-review](../.claude-out/T08-review.md).
   - 넘김: T09는 현재 기록·정정 체인 최신본만 계산, MULTIBUY 받는 양 = buy+free, BULK 받는 양 = 용량 × 입수 × bundle_quantity, 기간 [시작, 종료)·기간 불명 행사 제외. T21 행사 화면은 기간 확정 흐름 재사용. 이관 전 확인 8)이 행을 내면 원본 보존 표현 방식 결정 필요.
 
-- [ ] **T09** claude-2 — EXACT/UNIT/SIMILAR, 단위·행사·조건·표본 계산 BR 검증
+- [x] **T09** claude-2 — EXACT/UNIT/SIMILAR, 단위·행사·조건·표본 계산 BR 검증
   - 선행: T07,T08; 담당 경로 후보: `comparison/pricing domain`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략 및 독립 리뷰: 결정적 계산.
+  - 결정(2026-12-13 사용자): 대표가 = 가장 최근 관측(같은 KST 날이면 더 낮은 값), 통계는 관측 7일(168시간) 이내만(기간 확정 행사가는 행사 기간 안이면 포함), MULTIBUY·CLEARANCE 조건부, UNIT = 같은 상품군·브랜드·속성이고 규격만 다름 → SPEC 6절. claude-main: 가격 묶음 REGULAR / PROMOTION / 조건부(MEMBER·CARD·BULK·MULTIBUY·CLEARANCE), 기준 상품 P의 실효 기준량으로 통일, 정확한 유리수 계산·출력 직전 HALF_UP 1회(단위가격·평균 2자리, 비율 1자리), UNIT·SIMILAR 마트 대표 = 상품별 대표 중 단위가격 최저, 행사가 = 행사 기간 ∩ 기록 기간, 모든 시각 UTC 정규화(KST는 날짜에만), 제외 사유 기록당 1개, F-04 판단 5단계(2곳 표본 부족·1곳 판단 없음), 로더는 순수 모듈 밖 읽기 전용 한 문장(창 168시간 + 진행 중 행사 + 창 밖 묶음별 유효 최근 1건·감사 최근 1건). 공개 API는 T23.
+  - 확인 메모(2026-12-13): 순수 모듈 `apps/api/app/modules/comparison/`(model·units·engine·price_check·output, DB·FastAPI import 금지 테스트) + 로더(app_api SELECT만, migration 없음) → [API 계약](api/contract.md) 1.1·5.4절, [스키마](db/schema.md) 7절. DB·Auth 포함 api:check 1542 통과·건너뜀 0(claude-2 3회, claude-main 재실행 6ac3a20). codex 사전 전략 손계산 예제·Hypothesis 속성(순서·시간대 표현·DST·스케일·min≤avg≤max·중복 마트 가중치)·실제 DB 로더·T07→T08 업그레이드 회귀, 변이 검사(1차 32·수정 1차 15·2차 4·3차 5) 실패 확인. 22,000건 규모 읽기 1,800건·DB 약 40ms(수정 전 전체 읽기 약 0.8초). 미확인: 운영 규모 성능·실행계획(T23 공개 API 때 부분 인덱스 후보 `(store_product_id, price_type, observed_at desc) WHERE superseded_at IS NULL`), 순수 PriceRecord에 naive datetime을 직접 넣으면 호스트 시간대를 씀(API 경로는 시간대 필수라 해당 없음, codex 관찰), 공개 출처 표시(BR-013)는 T23.
+  - QA(2026-12-13): codex-main 사전 테스트 전략(.codex-out/T09-test-plan.md) → 계약 보완 1·2·3. 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review. 1차 codex 반영 보류(S1-1 교차 차원 기록이 UNIT·SIMILAR 통계에 포함)·claude-review 보류 없음(S2 로더 전체 이력 읽기) → 수정 1차 → 재리뷰 1: claude-review 통과, codex 새 보류(SQL interval '7 days' DST) → 수정 2차 → 재리뷰 2: claude-review 통과, codex 보류 유지(DST 시간대 now의 벽시계 연산) → 수정 3차 → 재리뷰 3: 둘 다 **통과**. 원문 [codex](../.codex-out/T09-review.md)·[claude-review](../.claude-out/T09-review.md).
+  - 넘김: T23 공개 상품 가격 API가 이 모듈과 로더를 쓰고 공개 범위(conditions·출처·제외 사유 노출)·비활성 기준 상품 404를 정한다. 가격 체크 화면은 F-04 판단 코드·표본 안내 사용. 기존 T07 테스트 경고(스레드 안 앱 생성 경합) 정리는 후속 후보.
 
 - [ ] **T10** claude-main — OpenAPI 타입 생성·drift, CI lint/test/build/DB 검증; 계약 초안은 T03부터 적용
   - 선행: T02,T03,T04; 담당 경로 후보: `packages/api-client,.github/workflows`
