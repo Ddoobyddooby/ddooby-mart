@@ -561,11 +561,21 @@ def wait_for_lock_wait(
 def test_deactivation_racing_price_insert(
     api: Api, api_login: ApiLogin, migration_connect: Connect, price_admin: uuid.UUID, target: str
 ) -> None:
-    """비활성화가 커밋 전이면 가격 입력은 잠금에서 기다렸다가 비활성을 보고 422가 된다."""
+    """비활성화가 커밋 전이면 가격 입력은 잠금에서 기다렸다가 비활성을 보고 422가 된다.
+
+    앱·클라이언트는 스레드 전에 만들고 준비 요청까지 보낸다. 스레드 예외는 본 테스트로 전달한다
+    (Q01-F, tests/db/test_product_api.py 경합 테스트 설명)."""
     w = api.world()
     table = {"store": "stores", "product": "products", "sp": "store_products"}[target]
     results: list[Response] = []
-    with migration_connect() as blocker, migration_connect() as observer:
+    errors: list[BaseException] = []
+    with (
+        client_for(api_login, price_admin) as client,
+        migration_connect() as blocker,
+        migration_connect() as observer,
+    ):
+        # 같은 경로의 첫 요청(본문 없음 → 422, DB 쓰기 없음)
+        assert client.post(f"{ADMIN}/prices", json={}).status_code == 422
         observer.autocommit = True
         blocker.execute(
             sql.SQL("update app.{} set active = false where id = %s").format(sql.Identifier(table)),
@@ -573,14 +583,21 @@ def test_deactivation_racing_price_insert(
         )
 
         def run() -> None:
-            with client_for(api_login, price_admin) as client:
+            try:
                 results.append(client.post(f"{ADMIN}/prices", json=api.price_body(w)))
+            except BaseException as exc:  # 본 테스트로 전달한다
+                errors.append(exc)
 
         thread = threading.Thread(target=run)
         thread.start()
-        wait_for_lock_wait(observer, api_login.role)
-        blocker.commit()
-        thread.join(timeout=20)
+        try:
+            wait_for_lock_wait(observer, api_login.role)
+        finally:
+            blocker.commit()
+            thread.join(timeout=20)
+        assert not thread.is_alive(), "스레드가 끝나지 않음"
+    if errors:
+        raise errors[0]
     assert len(results) == 1
     assert error_of(results[0])[2] == [["body", "store_product_id"]]
 
@@ -1349,6 +1366,68 @@ def test_retry_mapping(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(price_service, "_rule_errors", serialization_failure)
     r = api.price(w)
     assert error_of(r) == (409, "CONFLICT", [["body"]]) and types_of(r) == ["retry"]
+
+
+# ══ 관리자 경로 오류 status (Q01-F 확장) ══
+# 선언한 400·404·409를 실제로 관찰한다. 선언·관찰 대조는 tests/test_zz_declared_responses.py.
+
+ADMIN_LISTS = (
+    "categories",
+    "price-sources",
+    "prices",
+    "product-groups",
+    "products",
+    "promotions",
+    "regions",
+    "store-products",
+    "stores",
+)
+
+
+def test_admin_lists_reject_broken_cursor(api: Api) -> None:
+    w = api.world()
+    needs_store = {"prices", "store-products"}
+    for kind in ADMIN_LISTS:
+        params = {"cursor": "abc"} | ({"store_id": w.store} if kind in needs_store else {})
+        r = api.client.get(f"{ADMIN}/{kind}", params=params)
+        assert error_of(r)[:2] == (400, "BAD_REQUEST"), kind
+
+
+def test_unknown_ids_are_404(api: Api) -> None:
+    missing = uuid.uuid4()
+    for kind in ("price-sources", "prices", "promotions"):
+        assert error_of(api.client.get(f"{ADMIN}/{kind}/{missing}"))[:2] == (404, "NOT_FOUND")
+    for kind in ("product-groups", "promotions"):
+        r = api.patch(kind, str(missing), {"active": False})
+        assert error_of(r)[:2] == (404, "NOT_FOUND"), kind
+
+
+def test_product_group_rename_into_existing_name_conflicts(api: Api) -> None:
+    category = api.category()
+    api.ok(api.post("product-groups", {"category_id": category, "name": "봉지 라면"}))
+    other = api.group(category)
+    r = api.patch("product-groups", other, {"name": "봉지 라면"})
+    assert error_of(r)[:2] == (409, "CONFLICT")
+
+
+@pytest.mark.parametrize("action", ["create", "update"])
+def test_promotion_retry_mapping(api: Api, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    from app.modules.promotion import service as promotion_service
+
+    w = api.world()
+    promo = api.promotion(w)
+
+    def serialization_failure(*_: Any, **__: Any) -> None:
+        raise psycopg.errors.SerializationFailure("could not serialize access")
+
+    monkeypatch.setattr(promotion_service, action, serialization_failure)
+    if action == "create":
+        r = api.post(
+            "promotions", {"store_id": w.store, "source_id": w.source, "title": "주말 특가"}
+        )
+    else:
+        r = api.patch("promotions", promo["id"], {"title": "평일 특가"})
+    assert error_of(r)[:2] == (409, "CONFLICT") and types_of(r) == ["retry"]
 
 
 def test_admin_only_and_no_store(api_login: ApiLogin) -> None:

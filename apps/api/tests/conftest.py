@@ -1,5 +1,6 @@
 import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -8,6 +9,9 @@ from pydantic import SecretStr
 
 from app.core.config import Settings
 from app.main import create_app
+from tests import observed_responses
+
+observed_responses.install()
 
 # 아무것도 듣지 않는 포트. 실제 psycopg 연결 실패 경로를 확인하는 데 쓴다.
 UNREACHABLE_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:9/postgres"
@@ -69,3 +73,32 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
             "필요한 TEST_* 환경변수가 모두 있는지 확인한다(docs/DEVELOPMENT.md 3절).",
             red=True,
         )
+
+
+# ── 선언·관찰 대조(Q01-F) ──
+# tests/observed_responses.py가 세션 동안 응답 status를 모으고,
+# 대조 테스트(test_zz_declared_responses)는 맨 끝에서 돈다.
+# "선언했으면 관찰" 쪽은 전체 실행에서만 의미가 있어, 범위를 좁힌 실행을 표시한다.
+_TESTS_DIR = Path(__file__).parent
+_COVERAGE_FILE = "test_zz_declared_responses.py"
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    last = [item for item in items if item.path.name == _COVERAGE_FILE]
+    items[:] = [item for item in items if item.path.name != _COVERAGE_FILE] + last
+    targets = {Path(str(arg).split("::")[0]).resolve() for arg in config.args}
+    narrowed = (
+        any("::" in str(arg) for arg in config.args)
+        or not targets <= {_TESTS_DIR.resolve(), _TESTS_DIR.parent.resolve()}
+        or bool(config.option.keyword)
+        or bool(config.option.markexpr)
+        or bool(getattr(config.option, "lf", False))
+        or bool(getattr(config.option, "deselect", None))
+    )
+    if narrowed:
+        observed_responses.mark_narrowed()
+
+
+def pytest_deselected(items: list[pytest.Item]) -> None:
+    if items:
+        observed_responses.mark_narrowed()

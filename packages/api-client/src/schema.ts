@@ -2129,6 +2129,15 @@ export interface operations {
                     "application/json": components["schemas"]["CursorPage_CategoryAdmin_"];
                 };
             };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 인증 실패 (UNAUTHORIZED) */
             401: {
                 headers: {
@@ -2216,6 +2225,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 이미 사용 중인 카테고리 코드 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -2280,6 +2298,15 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2408,6 +2435,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_PriceSourceAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -2564,6 +2600,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -2626,6 +2671,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_PriceAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -2793,6 +2847,15 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2969,6 +3032,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 이미 철회(already_revoked)·정정된 기록(superseded)·일시 충돌(retry) (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3023,6 +3104,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_ProductGroupAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -3112,6 +3202,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 같은 카테고리에 같은 이름의 상품군 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3183,6 +3282,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 같은 카테고리에 같은 이름의 상품군 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3241,6 +3358,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_ProductAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -3330,6 +3456,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 같은 상품군에 같은 식별 정보의 상품 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3390,6 +3525,15 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3468,6 +3612,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 같은 상품군에 같은 식별 정보의 상품 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3539,6 +3701,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 이미 등록된 별칭 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3598,6 +3778,15 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3676,6 +3865,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 이미 다른 상품에 등록된 바코드 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3742,6 +3949,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3798,6 +4014,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_PromotionAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -3887,6 +4112,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 일시 충돌(retry) (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -3947,6 +4181,15 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4018,6 +4261,24 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 일시 충돌(retry) (CONFLICT) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4177,6 +4438,15 @@ export interface operations {
                     "application/json": components["schemas"]["CursorPage_RegionAdmin_"];
                 };
             };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 인증 실패 (UNAUTHORIZED) */
             401: {
                 headers: {
@@ -4264,6 +4534,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 이미 사용 중인 지역 코드 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -4335,6 +4614,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -4391,6 +4679,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_StoreProductAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -4480,6 +4777,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 이미 연결된 마트·상품 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -4551,6 +4857,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -4605,6 +4920,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_StoreAdmin_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -4694,6 +5018,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 같은 지역에 같은 이름의 마트 (CONFLICT) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
                 headers: {
@@ -4758,6 +5091,24 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 같은 지역에 같은 이름의 마트 (CONFLICT) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

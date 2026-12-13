@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.modules.category import service
@@ -27,7 +28,12 @@ def list_categories(db: DB) -> CursorPage[CategoryPublic]:
     return CursorPage(items=[CategoryPublic.model_validate(r) for r in rows], next_cursor=None)
 
 
-@admin_router.get("", response_model=CursorPage[CategoryAdmin], summary="카테고리 목록(관리자)")
+@admin_router.get(
+    "",
+    response_model=CursorPage[CategoryAdmin],
+    summary="카테고리 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
 def admin_list_categories(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
@@ -40,14 +46,21 @@ def admin_list_categories(
 
 
 @admin_router.post(
-    "", response_model=CategoryAdmin, status_code=status.HTTP_201_CREATED, summary="카테고리 추가"
+    "",
+    response_model=CategoryAdmin,
+    status_code=status.HTTP_201_CREATED,
+    summary="카테고리 추가",
+    responses=error_responses({409: "이미 사용 중인 카테고리 코드 (CONFLICT)"}),
 )
 def admin_create_category(db: DB, body: CategoryCreate) -> CategoryAdmin:
     return CategoryAdmin.model_validate(service.create(db, body))
 
 
 @admin_router.patch(
-    "/{category_id}", response_model=CategoryAdmin, summary="카테고리 수정·비활성화"
+    "/{category_id}",
+    response_model=CategoryAdmin,
+    summary="카테고리 수정·비활성화",
+    responses=error_responses({404: NOT_FOUND}),
 )
 def admin_update_category(db: DB, category_id: uuid.UUID, body: CategoryUpdate) -> CategoryAdmin:
     return CategoryAdmin.model_validate(service.update(db, category_id, body))

@@ -9,7 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 
-from app.core.errors import AppError, ErrorDetail
+from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_responses
 from app.core.fields import clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
@@ -59,7 +59,12 @@ def get_product(db: DB, product_id: uuid.UUID) -> ProductPublic:
     return ProductPublic.model_validate(service.get_public(db, product_id))
 
 
-@admin_router.get("", response_model=CursorPage[ProductAdmin], summary="상품 목록(관리자)")
+@admin_router.get(
+    "",
+    response_model=CursorPage[ProductAdmin],
+    summary="상품 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
 def admin_list_products(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
@@ -74,19 +79,33 @@ def admin_list_products(
 
 
 @admin_router.post(
-    "", response_model=ProductAdmin, status_code=status.HTTP_201_CREATED, summary="상품 추가"
+    "",
+    response_model=ProductAdmin,
+    status_code=status.HTTP_201_CREATED,
+    summary="상품 추가",
+    responses=error_responses({409: "같은 상품군에 같은 식별 정보의 상품 (CONFLICT)"}),
 )
 def admin_create_product(db: DB, body: ProductCreate) -> ProductAdmin:
     return ProductAdmin.model_validate(service.create(db, body))
 
 
-@admin_router.get("/{product_id}", response_model=ProductAdminDetail, summary="상품 상세(관리자)")
+@admin_router.get(
+    "/{product_id}",
+    response_model=ProductAdminDetail,
+    summary="상품 상세(관리자)",
+    responses=error_responses({404: NOT_FOUND}),
+)
 def admin_get_product(db: DB, product_id: uuid.UUID) -> ProductAdminDetail:
     return ProductAdminDetail.model_validate(service.get_admin_detail(db, product_id))
 
 
 @admin_router.patch(
-    "/{product_id}", response_model=ProductAdminDetail, summary="상품 수정·비활성화"
+    "/{product_id}",
+    response_model=ProductAdminDetail,
+    summary="상품 수정·비활성화",
+    responses=error_responses(
+        {404: NOT_FOUND, 409: "같은 상품군에 같은 식별 정보의 상품 (CONFLICT)"}
+    ),
 )
 def admin_update_product(db: DB, product_id: uuid.UUID, body: ProductUpdate) -> ProductAdminDetail:
     return ProductAdminDetail.model_validate(service.update(db, product_id, body))
@@ -97,6 +116,7 @@ def admin_update_product(db: DB, product_id: uuid.UUID, body: ProductUpdate) -> 
     response_model=BarcodeItem,
     status_code=status.HTTP_201_CREATED,
     summary="바코드 연결",
+    responses=error_responses({404: NOT_FOUND, 409: "이미 다른 상품에 등록된 바코드 (CONFLICT)"}),
 )
 def admin_add_barcode(db: DB, product_id: uuid.UUID, body: BarcodeCreate) -> BarcodeItem:
     return BarcodeItem.model_validate(service.add_barcode(db, product_id, body))
@@ -107,6 +127,7 @@ def admin_add_barcode(db: DB, product_id: uuid.UUID, body: BarcodeCreate) -> Bar
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="바코드 연결 해제",
+    responses=error_responses({404: NOT_FOUND}),
 )
 def admin_remove_barcode(db: DB, product_id: uuid.UUID, barcode_id: uuid.UUID) -> Response:
     service.remove_barcode(db, product_id, barcode_id)
@@ -118,6 +139,7 @@ def admin_remove_barcode(db: DB, product_id: uuid.UUID, barcode_id: uuid.UUID) -
     response_model=AliasItem,
     status_code=status.HTTP_201_CREATED,
     summary="별칭 추가",
+    responses=error_responses({404: NOT_FOUND, 409: "이미 등록된 별칭 (CONFLICT)"}),
 )
 def admin_add_alias(db: DB, product_id: uuid.UUID, body: AliasCreate) -> AliasItem:
     return AliasItem.model_validate(service.add_alias(db, product_id, body))
@@ -128,6 +150,7 @@ def admin_add_alias(db: DB, product_id: uuid.UUID, body: AliasCreate) -> AliasIt
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="별칭 삭제",
+    responses=error_responses({404: NOT_FOUND}),
 )
 def admin_remove_alias(db: DB, product_id: uuid.UUID, alias_id: uuid.UUID) -> Response:
     service.remove_alias(db, product_id, alias_id)

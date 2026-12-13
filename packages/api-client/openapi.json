@@ -3878,6 +3878,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -3978,6 +3988,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "이미 사용 중인 카테고리 코드 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -4071,6 +4091,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -4285,6 +4315,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -4468,6 +4508,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -4674,6 +4724,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -4877,6 +4937,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -5096,6 +5166,26 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "이미 철회(already_revoked)·정정된 기록(superseded)·일시 충돌(retry) (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5219,6 +5309,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5319,6 +5419,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 카테고리에 같은 이름의 상품군 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5412,6 +5522,26 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 카테고리에 같은 이름의 상품군 (CONFLICT)"
           },
           "422": {
             "content": {
@@ -5574,6 +5704,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -5674,6 +5814,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 상품군에 같은 식별 정보의 상품 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -5757,6 +5907,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -5849,6 +6009,26 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 상품군에 같은 식별 정보의 상품 (CONFLICT)"
           },
           "422": {
             "content": {
@@ -5944,6 +6124,26 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "이미 등록된 별칭 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6030,6 +6230,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -6125,6 +6335,26 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "이미 다른 상품에 등록된 바코드 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6211,6 +6441,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -6347,6 +6587,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6447,6 +6697,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "일시 충돌(retry) (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -6530,6 +6790,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -6622,6 +6892,26 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "일시 충돌(retry) (CONFLICT)"
           },
           "422": {
             "content": {
@@ -6851,6 +7141,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -6951,6 +7251,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "이미 사용 중인 지역 코드 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -7044,6 +7354,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -7187,6 +7507,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7287,6 +7617,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "이미 연결된 마트·상품 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -7380,6 +7720,16 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
           },
           "422": {
             "content": {
@@ -7504,6 +7854,16 @@
             },
             "description": "Successful Response"
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
           "401": {
             "content": {
               "application/json": {
@@ -7604,6 +7964,16 @@
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 지역에 같은 이름의 마트 (CONFLICT)"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -7697,6 +8067,26 @@
               }
             },
             "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 지역에 같은 이름의 마트 (CONFLICT)"
           },
           "422": {
             "content": {

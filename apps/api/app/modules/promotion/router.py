@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.core.errors import error_responses
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.db.integrity import transient_errors
@@ -23,7 +23,12 @@ public_router = APIRouter()
 admin_router = APIRouter(prefix="/promotions", tags=["admin-promotions"])
 
 
-@admin_router.get("", response_model=CursorPage[PromotionAdmin], summary="행사 목록(관리자)")
+@admin_router.get(
+    "",
+    response_model=CursorPage[PromotionAdmin],
+    summary="행사 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
 def admin_list_promotions(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
@@ -39,20 +44,34 @@ def admin_list_promotions(
     )
 
 
-@admin_router.get("/{promotion_id}", response_model=PromotionAdmin, summary="행사 상세")
+@admin_router.get(
+    "/{promotion_id}",
+    response_model=PromotionAdmin,
+    summary="행사 상세",
+    responses=error_responses({404: NOT_FOUND}),
+)
 def admin_get_promotion(db: DB, promotion_id: uuid.UUID) -> PromotionAdmin:
     return PromotionAdmin.model_validate(service.get(db, promotion_id))
 
 
 @admin_router.post(
-    "", response_model=PromotionAdmin, status_code=status.HTTP_201_CREATED, summary="행사 등록"
+    "",
+    response_model=PromotionAdmin,
+    status_code=status.HTTP_201_CREATED,
+    summary="행사 등록",
+    responses=error_responses({409: "일시 충돌(retry) (CONFLICT)"}),
 )
 def admin_create_promotion(db: DB, body: PromotionCreate) -> PromotionAdmin:
     with transient_errors():
         return PromotionAdmin.model_validate(service.create(db, body))
 
 
-@admin_router.patch("/{promotion_id}", response_model=PromotionAdmin, summary="행사 수정")
+@admin_router.patch(
+    "/{promotion_id}",
+    response_model=PromotionAdmin,
+    summary="행사 수정",
+    responses=error_responses({404: NOT_FOUND, 409: "일시 충돌(retry) (CONFLICT)"}),
+)
 def admin_update_promotion(
     db: DB, promotion_id: uuid.UUID, body: PromotionUpdate
 ) -> PromotionAdmin:
