@@ -1,0 +1,149 @@
+# ddooby-mart CI (T10). 무엇을 언제 돌리나·실패하면 무엇을 하나: docs/DEVELOPMENT.md 3절 "CI".
+# - 잡 이름(web·api-static·contract·api-db)은 브랜치 보호의 필수 검사 이름으로 쓴다. 바꾸지 않는다
+# - secrets를 쓰지 않는다. 실제 AI·공공 API를 호출하지 않는다(PLAN)
+# - 외부 action은 전체 커밋 SHA로 고정한다(주석은 그 SHA의 버전 태그)
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # 같은 PR에 새 커밋이 오면 이전 실행을 취소한다. main push는 끝까지 돌린다.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # uv·pnpm 버전은 저장소 기준(packageManager)과 아래 값으로 고정한다.
+  UV_VERSION: "0.13.7"
+
+jobs:
+  web:
+    name: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # 루트 명령은 JS workspace 전체(apps/web·packages/api-client)를 돈다.
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  api-static:
+    name: api-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - run: uv --directory apps/api sync --locked
+      - name: ruff check
+        run: uv --directory apps/api run --locked ruff check .
+      - name: ruff format --check
+        run: uv --directory apps/api run --locked ruff format --check .
+      - name: pyright
+        run: uv --directory apps/api run --locked pyright
+
+  contract:
+    name: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - run: pnpm install --frozen-lockfile
+      - run: uv --directory apps/api sync --locked
+      # OpenAPI 스냅숏·생성 타입을 다시 만들어 커밋된 것과 다르면 실패한다.
+      - run: pnpm contract:check
+
+  api-db:
+    name: api-db
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      # Supabase CLI는 루트 devDependency(supabase, 버전 고정)로 설치된다.
+      - run: pnpm install --frozen-lockfile
+      - run: uv --directory apps/api sync --locked
+      - name: Start local Supabase (migration·seed 적용)
+        # 테스트가 쓰는 DB·Auth(gotrue)·Data API(kong·postgrest)·storage 스키마(storage-api)만 띄운다.
+        # 시작 출력에는 로컬 키가 찍히므로 로그에 남기지 않고, 실패할 때만 키 줄을 빼고 보여 준다.
+        run: |
+          log="$RUNNER_TEMP/supabase-start.log"
+          if ! pnpm exec supabase start \
+              -x realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor \
+              > "$log" 2>&1; then
+            grep -viE 'key|secret|jwt|token|password' "$log" || true
+            exit 1
+          fi
+          echo "local Supabase started"
+      - name: Export test env (masked)
+        run: |
+          sb_env="$(pnpm exec supabase status -o env 2>/dev/null)"
+          get() { printf '%s\n' "$sb_env" | sed -n "s/^$1=\"\(.*\)\"\$/\1/p"; }
+          db_url="$(get DB_URL)"
+          api_url="$(get API_URL)"
+          publishable="$(get PUBLISHABLE_KEY)"
+          secret="$(get SECRET_KEY)"
+          for v in "$db_url" "$publishable" "$secret"; do
+            if [ -z "$v" ]; then echo "supabase status에서 값을 읽지 못했다" >&2; exit 1; fi
+            echo "::add-mask::$v"
+          done
+          if [ -z "$api_url" ]; then echo "API_URL 없음" >&2; exit 1; fi
+          {
+            echo "TEST_DATABASE_URL=$db_url"
+            echo "TEST_SUPABASE_URL=$api_url"
+            echo "TEST_SUPABASE_PUBLISHABLE_KEY=$publishable"
+            echo "TEST_SUPABASE_SECRET_KEY=$secret"
+          } >> "$GITHUB_ENV"
+      - name: pytest (DB·Auth 포함, 건너뜀 금지)
+        env:
+          CI_FORBID_SKIPS: "1"
+        run: uv --directory apps/api run --locked pytest
+      - name: Stop local Supabase
+        if: always()
+        run: pnpm exec supabase stop --no-backup > /dev/null 2>&1 || true

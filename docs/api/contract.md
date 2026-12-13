@@ -2,7 +2,7 @@
 
 > 상태: 2026-12-10 T03 초안 · 작성 claude-2 · 근거 [PLAN 3.2절](../PLAN.md) · 구현 `apps/api/app/core/`
 > 이 문서는 **모든 엔드포인트에 공통인 규칙**만 다룬다. 엔드포인트별 요청·응답은 OpenAPI(`/openapi.json`)가 기준이다.
-> 7절 표에서 "T10"으로 남긴 항목은 아직 정하지 않았다.
+> 7절 표에서 "T10"으로 남긴 항목 중 OpenAPI drift 검사·생성 TS 타입은 T10(2026-12-13)에서 처리했다. timeout·나머지 idempotency는 아직 정하지 않았다.
 
 ## 1. 기본
 
@@ -520,5 +520,5 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
 | timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout → T10(배포 환경과 함께), readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → T10, AI 작업 timeout → T13 |
 | idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 공개·bulk-publish 등 나머지 관리자 POST → T10 |
-| breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사·변경 승인 절차 → T10 |
-| 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 |
+| breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사 → T10 **처리**(`packages/api-client/openapi.json` 커밋, `pnpm contract:check`·CI `contract` 잡, [DEVELOPMENT 3절](../DEVELOPMENT.md)). breaking change 승인 절차는 미정 |
+| 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 **처리**(openapi-typescript 7.13.0, 웹 사용은 T23부터) |
