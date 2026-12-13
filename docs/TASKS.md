@@ -101,10 +101,13 @@
   - 확인 메모: SPEC F·BR v0.1 범위 추적표, 웹 320·API 1554(건너뜀 0)·교차 검증 4, 실제 Auth 관리자 37동작 × 3상태(무토큰·비관리자·비활성) 111응답 거부 확인, 격리 DB에 migration 4개 + 데이터 동반 T04→T08 연속 이관, 실제 쓰기 → T09 정정·철회·행사 경계, Next 빌드·프록시·계약 생성, main CI 4잡. 미확인: 운영 Supabase·호스팅·실기기 흐름(R01·T31).
   - 넘김: 브랜치 보호 규칙 상세 조회가 GitHub 요금제 제약으로 HTTP 403 — 비공개 저장소에서 필수 검사 강제가 가능한지 요금제 확인 필요(사용자 결정).
 
-- [ ] **Q01-F** claude-2 — Q01 후속: 계약 응답 선언·연속 이관 CI·T07 경합 테스트 정리 (T23 전에)
+- [x] **Q01-F** claude-2 — Q01 후속: 계약 응답 선언·연속 이관 CI·T07 경합 테스트 정리 (T23 전에)
   - 선행: Q01; 담당 경로 후보: `apps/api/app/modules/{price,promotion,product}/router.py,apps/api/tests,packages/api-client,docs/api/contract.md`
   - 완료 기준: (1) Q01 S2-1 — 가격 입력·정정·기간 확정의 멱등 200에 `PriceAdmin`/`PeriodConfirmed` 본문을 선언하고 대표 400/404/409를 `ErrorResponse`로 명시, 런타임 응답과 생성 스냅숏 대조 회귀, 계약 §3 204 설명에 T07 바코드·별칭 삭제 예외 기록. (2) Q01 S2-3 — 데이터를 넣은 T04부터 T08까지 연속 이관 회귀를 `api-db` 잡(pytest)에 포함. (3) Q01 S3 — T07 동시 생성 테스트에서 앱·클라이언트를 스레드 시작 전에 준비하고 스레드 예외를 본 테스트로 전달, 201·409 기대값과 무경고 반복 확인.
   - QA: codex-main 리뷰(계약·DB 이관).
+  - 결정(2026-12-13): 사용자 — Q01-F를 v0.2 전에 진행. claude-main — 범위 확장: 다른 관리자 경로 400/404/409도 실제로 나는 경로에만 선언 + 경로 일반 대조 회귀, 같은 스레드 패턴 테스트 2곳 정리. 런타임 동작·migration 변경 없음.
+  - 확인 메모(2026-12-13): 가격 입력·정정·기간 확정 재시도 200 본문과 도메인 404·409, 관리자 경로 400(목록 9)·404·409 선언 23건(발생 안 하는 POST price-sources 409, PATCH categories·regions·store-products 409는 미선언) → [계약](api/contract.md) 2·3절, 7.1 판정 breaking 아님. 대조 회귀 `tests/observed_responses.py`·`tests/test_zz_declared_responses.py`((A) 관찰 4xx ⊆ 선언, (B) 선언 400·404·409 ⊆ 관찰 — 전체 실행·DB일 때). 연속 이관 `tests/db/test_migration_chain.py`(데이터 동반 T04→T06→T07→T08, 빈 DB 전체 적용본과 제약·트리거·ACL 비교, 변형 5/5 검출, CI api-db 포함). 경합 테스트 3곳 앱 선생성·스레드 예외 전달(T07 경고 원인: FastAPI 첫 요청 라우트 매칭의 warnings.catch_warnings()가 Python 3.13에서 스레드 비안전, 운영 무관). CI_FORBID_SKIPS=1 DB·Auth 포함 1569 passed·skip 0·warning 0, 원격 CI 4잡 성공. 한계: 테스트가 만들지 않은 오류 상황은 대조하지 못함, 공개 경로는 대조 대상 밖(T23).
+  - QA(2026-12-13): codex-main 단독 리뷰. 1차 S3 3건(--ff 순서 오판·root_path 누락·스레드 예외 가림), 보류 없음, Q01 S2-1·S2-3·S3 해제 확인 → 수정 1차 → 재리뷰 1: 해제 + 새 S3-4(중첩 기록 제거) → 수정 2차 → 재리뷰 2: **통과**. 원문 [codex](../.codex-out/Q01F-review.md).
 
 ## v0.2 — AI 데이터 수집
 
