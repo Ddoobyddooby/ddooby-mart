@@ -65,8 +65,25 @@ export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fet
 
 // ───────────────────────────── Storage PUT ─────────────────────────────
 
-/** status null = 네트워크 오류(연결 끊김·CORS·CSP 차단). 응답 본문은 Storage 형식이라 읽지 않는다. */
-export type PutResult = { status: number | null };
+/**
+ * status null = 네트워크 오류(연결 끊김·CORS·CSP 차단).
+ * storageCode: Storage 오류 본문의 statusCode(문자열 숫자). 로컬 storage-api는 실패를 모두 HTTP 400으로 주고
+ * 원인(400 토큰·413 크기·415 형식·409 중복)은 본문에만 있다(contract 5.5.2, claude-2 실측). 본문이 없으면 null.
+ */
+export type PutResult = { status: number | null; storageCode?: number | null };
+
+/** Storage 오류 본문에서 statusCode만 꺼낸다(다른 값·메시지는 보지 않는다). */
+export function storageCodeOf(text: string): number | null {
+  if (!text) return null;
+  try {
+    const body: unknown = JSON.parse(text);
+    const code = typeof body === "object" && body !== null ? (body as { statusCode?: unknown }).statusCode : undefined;
+    const value = typeof code === "number" ? code : typeof code === "string" && /^[0-9]{3}$/.test(code) ? Number(code) : null;
+    return value !== null && value >= 400 && value <= 599 ? value : null;
+  } catch {
+    return null;
+  }
+}
 
 export type PutFile = (
   uploadUrl: string,
@@ -92,7 +109,8 @@ export const putFileWithXhr: PutFile = (uploadUrl, file, contentType, onProgress
     xhr.upload.onprogress = (event) => onProgress(event.loaded, event.lengthComputable ? event.total : file.size);
     xhr.onload = () => {
       signal.removeEventListener("abort", onAbort);
-      resolve({ status: xhr.status });
+      const failed = xhr.status < 200 || xhr.status >= 300;
+      resolve({ status: xhr.status, storageCode: failed ? storageCodeOf(xhr.responseText) : null });
     };
     xhr.onerror = () => {
       signal.removeEventListener("abort", onAbort);

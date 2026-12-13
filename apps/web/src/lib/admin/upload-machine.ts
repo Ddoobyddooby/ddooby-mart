@@ -19,7 +19,7 @@ import {
   type RejectionType,
   type UploadContentType,
 } from "@/lib/admin/collections";
-import type { CallResult, CollectionsApi, PutFile } from "@/lib/admin/collections-client";
+import type { CallResult, CollectionsApi, PutFile, PutResult } from "@/lib/admin/collections-client";
 import type { AdminCollection, CollectionType, CollectionUpload } from "@/lib/admin/collections-types";
 
 export type SlotFailure =
@@ -339,22 +339,22 @@ export class UploadController {
         },
         this.abort.signal,
       );
-      const status = result.status;
-      // 409: 같은 경로에 이미 객체가 있다(앞선 시도가 올라감) → verify로
-      if (status !== null && ((status >= 200 && status < 300) || status === 409)) {
+      const outcome = classifyPut(result);
+      if (outcome === "uploaded" || outcome === "exists") {
+        // exists: 같은 경로에 이미 객체가 있다(앞선 시도가 올라감) → verify로
         this.setSlot(position, { uploaded: true });
         return true;
       }
-      if (status === 413) {
-        this.fail(position, { kind: "rejected", type: "file_too_large" });
+      if (outcome === "too_large" || outcome === "bad_type") {
+        this.fail(position, { kind: "rejected", type: outcome === "too_large" ? "file_too_large" : "unsupported_format" });
         return false;
       }
-      // 400·401·403: 토큰 만료·서명 불일치일 수 있다 → URL을 한 번 다시 받아 본다
-      if (!refreshed && status !== null && (status === 400 || status === 401 || status === 403)) {
+      // 토큰 만료·변조 → URL을 한 번 다시 받아 본다
+      if (outcome === "token" && !refreshed) {
         ticket = null;
         continue;
       }
-      this.fail(position, { kind: "upload_failed" }, { ticket: status === null ? ticket : null });
+      this.fail(position, { kind: "upload_failed" }, { ticket: outcome === "network" ? ticket : null });
       return false;
     }
   }
@@ -488,6 +488,26 @@ export class UploadController {
     const { phase, slots } = this.state;
     return phase === "creating" || phase === "finalizing" || phase === "cancelling" || slots.some((slot) => slot.state.kind === "uploading" || slot.state.kind === "verifying");
   }
+}
+
+export type PutOutcome = "uploaded" | "exists" | "too_large" | "bad_type" | "token" | "network" | "failed";
+
+/**
+ * Storage PUT 결과 분류. 원인은 오류 본문의 statusCode로 보고, 본문이 없으면 HTTP status로 본다
+ * (로컬 storage-api는 실패를 모두 HTTP 400으로 준다. 호스팅은 실제 status를 줄 수 있다 — contract 5.5.2).
+ * - 409 이미 객체 있음 → verify / 413 크기 → 거부 / 415 형식 → 거부(재시도 없음)
+ * - 400·401·403 토큰 만료·변조 → URL 1회 재발급 / 그 밖 → 같은 파일로 다시
+ */
+export function classifyPut(result: PutResult): PutOutcome {
+  const { status } = result;
+  if (status === null) return "network";
+  if (status >= 200 && status < 300) return "uploaded";
+  const code = result.storageCode ?? status;
+  if (code === 409) return "exists";
+  if (code === 413) return "too_large";
+  if (code === 415) return "bad_type";
+  if (code === 400 || code === 401 || code === 403) return "token";
+  return "failed";
 }
 
 /** 진행률(0~100, 확인 끝난 장 포함). */

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import type { Schema } from "@ddooby-mart/api-client";
+import { describe, expect, expectTypeOf, it } from "vitest";
 
 import {
   MAX_FILE_BYTES,
@@ -145,9 +146,18 @@ describe("응답 파싱", () => {
     expect(parseCreated({ collection, uploads: [upload] })).toBeNull();
   });
 
-  it("목록", () => {
+  it("목록(next_cursor는 선택 필드)", () => {
     expect(parseCollectionPage({ items: [collection], next_cursor: null })?.items).toHaveLength(1);
+    expect(parseCollectionPage({ items: [collection] })?.next_cursor).toBeNull();
+    expect(parseCollectionPage({ items: [collection], next_cursor: "c1" })?.next_cursor).toBe("c1");
     expect(parseCollectionPage({ items: [collection], next_cursor: 3 })).toBeNull();
+  });
+
+  it("파싱 결과는 api-client 생성 타입(별칭)이다", () => {
+    expectTypeOf(parseCollection).returns.toEqualTypeOf<(Schema<"CollectionSummary"> & { images?: Schema<"Collection">["images"] }) | null>();
+    expectTypeOf(parseCreated).returns.toEqualTypeOf<{ collection: Schema<"CollectionSummary"> & { images?: Schema<"Collection">["images"] }; uploads: Schema<"UploadTarget">[] } | null>();
+    // 상세(Collection)는 목록 항목 자리에 그대로 넣을 수 있다
+    expectTypeOf<Schema<"Collection">>().toExtend<NonNullable<ReturnType<typeof parseCollection>>>();
   });
 
   it("contentHref는 UUID만", () => {

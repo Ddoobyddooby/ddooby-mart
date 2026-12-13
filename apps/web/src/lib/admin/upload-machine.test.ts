@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiErrorBody } from "./api";
 import type { CallResult, CollectionsApi, PutFile, PutResult } from "./collections-client";
 import type { AdminCollection, AdminCollectionImage, CollectionUpload } from "./collections-types";
-import { UploadController, overallProgress, type MachineDeps } from "./upload-machine";
+import { storageCodeOf } from "./collections-client";
+import { UploadController, classifyPut, overallProgress, type MachineDeps } from "./upload-machine";
 
 const ORIGIN = "http://127.0.0.1:54321";
 const COLLECTION_ID = "11111111-1111-4111-8111-111111111111";
@@ -12,7 +13,7 @@ const imageId = (n: number) => `33333333-3333-4333-8333-${String(n).padStart(12,
 const NOW = Date.parse("2026-12-14T00:00:00Z");
 const LATER = "2026-12-14T02:00:00Z";
 
-function image(n: number, status: "PENDING" | "VERIFIED" = "PENDING", lastRejection: string | null = null): AdminCollectionImage {
+function image(n: number, status: "PENDING" | "VERIFIED" = "PENDING", lastRejection: AdminCollectionImage["last_rejection"] = null): AdminCollectionImage {
   return { id: imageId(n), position: n, status, format: status === "VERIFIED" ? "JPEG" : null, byte_size: null, width: null, height: null, sha256: null, verified_at: null, last_rejection: lastRejection };
 }
 
@@ -235,6 +236,64 @@ describe("이미지별 실패·재시도", () => {
     await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
     expect(put).not.toHaveBeenCalled();
     expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "untrusted_url" } });
+  });
+});
+
+describe("Storage 실패 분류(로컬 storage-api는 모두 HTTP 400, 원인은 본문 statusCode — contract 5.5.2)", () => {
+  it.each([
+    [{ status: 200 }, "uploaded"],
+    [{ status: null }, "network"],
+    [{ status: 400, storageCode: 400 }, "token"],
+    [{ status: 400, storageCode: 415 }, "bad_type"],
+    [{ status: 400, storageCode: 413 }, "too_large"],
+    [{ status: 400, storageCode: 409 }, "exists"],
+    [{ status: 400, storageCode: null }, "token"],
+    [{ status: 413 }, "too_large"],
+    [{ status: 409 }, "exists"],
+    [{ status: 403 }, "token"],
+    [{ status: 500 }, "failed"],
+    [{ status: 400, storageCode: 500 }, "failed"],
+  ] as const)("%j → %s", (result, outcome) => {
+    expect(classifyPut(result)).toBe(outcome);
+  });
+
+  it("본문 statusCode 읽기(문자열·숫자, 범위 밖·깨진 JSON은 null)", () => {
+    expect(storageCodeOf('{"statusCode":"415","error":"invalid_mime_type","message":"x"}')).toBe(415);
+    expect(storageCodeOf('{"statusCode":409}')).toBe(409);
+    expect(storageCodeOf('{"statusCode":"abc"}')).toBeNull();
+    expect(storageCodeOf('{"statusCode":"200"}')).toBeNull();
+    expect(storageCodeOf("<html>")).toBeNull();
+    expect(storageCodeOf("")).toBeNull();
+  });
+
+  it("400 + 415(형식 거부)는 URL을 다시 받지 않고 거부로", async () => {
+    const put: PutFile = vi.fn(async () => ({ status: 400, storageCode: 415 }));
+    const { api, controller } = setup({}, put);
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(api.uploadUrl).not.toHaveBeenCalled();
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "rejected", type: "unsupported_format" } });
+  });
+
+  it("400 + 413(크기)는 거부, 400 + 409(이미 있음)는 verify로", async () => {
+    const put: PutFile = vi.fn(async (url) => (url.includes(imageId(1)) ? { status: 400, storageCode: 413 } : { status: 400, storageCode: 409 }));
+    const { api, controller } = setup({}, put);
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.jpg")] });
+    expect(controller.getState().slots.map((slot) => slot.state)).toEqual([
+      { kind: "failed", failure: { kind: "rejected", type: "file_too_large" } },
+      { kind: "verified" },
+    ]);
+    expect(api.uploadUrl).not.toHaveBeenCalled();
+    expect(api.verify).toHaveBeenCalledTimes(1);
+  });
+
+  it("400 + 400(InvalidJWT)은 URL 1회 재발급 뒤 성공", async () => {
+    let n = 0;
+    const put: PutFile = vi.fn(async () => ((n += 1) === 1 ? { status: 400, storageCode: 400 } : { status: 200 }));
+    const { api, controller } = setup({}, put);
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(api.uploadUrl).toHaveBeenCalledTimes(1);
+    expect(controller.getState().phase).toBe("done");
   });
 });
 

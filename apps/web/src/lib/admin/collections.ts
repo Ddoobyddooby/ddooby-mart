@@ -6,9 +6,9 @@
  */
 import type { ApiErrorBody } from "@/lib/admin/api";
 import { UUID_PATTERN, isUuid } from "@/lib/admin/catalog";
-import type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload } from "@/lib/admin/collections-types";
+import type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload, RejectionType } from "@/lib/admin/collections-types";
 
-export type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload };
+export type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload, RejectionType };
 
 // ───────────────────────────── 제한값(contract 5.5.1) ─────────────────────────────
 
@@ -187,17 +187,18 @@ export type CollectionPage = { items: AdminCollection[]; next_cursor: string | n
 
 export function parseCollectionPage(raw: unknown): CollectionPage | null {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
-  if (raw.next_cursor !== null && typeof raw.next_cursor !== "string") return null;
+  // next_cursor는 OpenAPI에서 선택 필드(없으면 마지막 쪽)
+  const nextCursor = raw.next_cursor ?? null;
+  if (nextCursor !== null && typeof nextCursor !== "string") return null;
   const items = raw.items.map(parseCollection);
   if (items.some((item) => item === null)) return null;
-  return { items: items as AdminCollection[], next_cursor: raw.next_cursor };
+  return { items: items as AdminCollection[], next_cursor: nextCursor };
 }
 
 // ───────────────────────────── 오류 → 화면 문구 ─────────────────────────────
 
 /** verify 거부 type(contract 5.5.3). 같은 바이트는 같은 결과라 다른 파일을 골라야 한다. */
-export const REJECTION_TYPES = ["file_too_large", "too_many_pixels", "unsupported_format", "animated", "undecodable", "duplicate_image"] as const;
-export type RejectionType = (typeof REJECTION_TYPES)[number];
+export const REJECTION_TYPES = ["file_too_large", "too_many_pixels", "unsupported_format", "animated", "undecodable", "duplicate_image"] as const satisfies readonly RejectionType[];
 
 export const REJECTION_MESSAGES: Record<RejectionType, string> = {
   file_too_large: "15MB를 넘어요. 더 작은 사진을 골라 주세요.",
