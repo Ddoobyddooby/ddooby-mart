@@ -33,6 +33,8 @@ CHAIN = [
     MIGRATIONS / "20261211120000_t06_catalog_rules.sql",
     MIGRATIONS / "20261212090000_t07_product_rules.sql",
     MIGRATIONS / "20261213090000_t08_price_rules.sql",
+    # T11은 새 표만 만든다(T04 데이터에 손대지 않는다). 버킷 행은 임시 DB의 storage 대역에 들어간다
+    MIGRATIONS / "20261214090000_t11_collections.sql",
 ]
 TABLES = (
     "admin_users",
@@ -131,6 +133,12 @@ def t04_db(migration_connect: Connect) -> Iterator[str]:
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute("create schema auth")
             conn.execute("create table auth.users (id uuid primary key)")
+            # T11 migration이 버킷 행을 넣는 storage.buckets의 최소 대역(Supabase 스키마는 없다)
+            conn.execute("create schema storage")
+            conn.execute(
+                "create table storage.buckets (id text primary key, name text,"
+                " public boolean default false, file_size_limit bigint, allowed_mime_types text[])"
+            )
         _run(url, T04)
         yield url
     finally:

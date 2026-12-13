@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.modules.admin.router import admin_api
 from app.modules.category import router as category
+from app.modules.collection import router as collection
 from app.modules.price import router as price
 from app.modules.price_source import router as price_source
 from app.modules.product import router as product
@@ -27,6 +28,7 @@ for module in (
     price_source,
     promotion,
     price,
+    collection,
 ):
     admin_api.include_router(module.admin_router)
     api_router.include_router(module.public_router)

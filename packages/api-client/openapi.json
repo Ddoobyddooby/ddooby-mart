@@ -390,6 +390,478 @@
         "title": "CategoryUpdate",
         "type": "object"
       },
+      "Collection": {
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "collection_type": {
+            "enum": [
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Collection Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_count": {
+            "title": "Image Count",
+            "type": "integer"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionImage"
+            },
+            "title": "Images",
+            "type": "array"
+          },
+          "originals_delete_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)",
+            "title": "Originals Delete After"
+          },
+          "review_completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "검수 완료(T16·T17). T11은 null",
+            "title": "Review Completed At"
+          },
+          "status": {
+            "enum": [
+              "UPLOADING",
+              "UPLOADED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "verified_count": {
+            "title": "Verified Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "collection_type",
+          "store_id",
+          "store_name",
+          "status",
+          "image_count",
+          "verified_count",
+          "created_by_name",
+          "created_at",
+          "updated_at",
+          "uploaded_at",
+          "cancelled_at",
+          "review_completed_at",
+          "originals_delete_after",
+          "images"
+        ],
+        "title": "Collection",
+        "type": "object"
+      },
+      "CollectionCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "collection_type": {
+            "description": "전단지·영수증·가격표",
+            "enum": [
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Collection Type",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "description": "제출마다 웹이 만드는 키. 8~128자 [A-Za-z0-9._:-]",
+            "examples": [
+              "web:01JF6Q4Z9V7K3M2N8P5R"
+            ],
+            "pattern": "^[A-Za-z0-9._:-]{8,128}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "image_count": {
+            "description": "이미지 수 1~10(전단지 여러 페이지를 한 수집으로)",
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Image Count",
+            "type": "integer"
+          },
+          "store_id": {
+            "description": "실효 활성 마트(마트·지역 모두 활성)",
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_type",
+          "store_id",
+          "image_count",
+          "idempotency_key"
+        ],
+        "title": "CollectionCreate",
+        "type": "object"
+      },
+      "CollectionCreated": {
+        "properties": {
+          "collection": {
+            "$ref": "#/components/schemas/Collection"
+          },
+          "uploads": {
+            "description": "PENDING 슬롯의 업로드 URL(같은 키 재요청이면 새로 발급). 업로드 중이 아니면 빈 목록",
+            "items": {
+              "$ref": "#/components/schemas/UploadTarget"
+            },
+            "title": "Uploads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection",
+          "uploads"
+        ],
+        "title": "CollectionCreated",
+        "type": "object"
+      },
+      "CollectionImage": {
+        "properties": {
+          "byte_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Byte Size"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "enum": [
+                  "JPEG",
+                  "PNG",
+                  "WEBP",
+                  "HEIC"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "매직 바이트·디코드로 판별한 형식. 검증 전에는 null",
+            "title": "Format"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_rejection": {
+            "anyOf": [
+              {
+                "enum": [
+                  "file_too_large",
+                  "too_many_pixels",
+                  "unsupported_format",
+                  "animated",
+                  "undecodable",
+                  "duplicate_image"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "마지막 검증 거부의 type. 슬롯이 다시 PENDING이 된 이유",
+            "title": "Last Rejection"
+          },
+          "position": {
+            "description": "1~10, 수집 안 순서",
+            "title": "Position",
+            "type": "integer"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원본 바이트의 sha256(소문자 16진수 64자)",
+            "title": "Sha256"
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "VERIFIED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "회전(EXIF orientation) 적용 뒤 픽셀",
+            "title": "Width"
+          }
+        },
+        "required": [
+          "id",
+          "position",
+          "status",
+          "format",
+          "byte_size",
+          "width",
+          "height",
+          "sha256",
+          "verified_at",
+          "last_rejection"
+        ],
+        "title": "CollectionImage",
+        "type": "object"
+      },
+      "CollectionSummary": {
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "collection_type": {
+            "enum": [
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Collection Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_count": {
+            "title": "Image Count",
+            "type": "integer"
+          },
+          "originals_delete_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)",
+            "title": "Originals Delete After"
+          },
+          "review_completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "검수 완료(T16·T17). T11은 null",
+            "title": "Review Completed At"
+          },
+          "status": {
+            "enum": [
+              "UPLOADING",
+              "UPLOADED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "verified_count": {
+            "title": "Verified Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "collection_type",
+          "store_id",
+          "store_name",
+          "status",
+          "image_count",
+          "verified_count",
+          "created_by_name",
+          "created_at",
+          "updated_at",
+          "uploaded_at",
+          "cancelled_at",
+          "review_completed_at",
+          "originals_delete_after"
+        ],
+        "title": "CollectionSummary",
+        "type": "object"
+      },
       "Conditions": {
         "additionalProperties": false,
         "description": "조건(보완 1-7). 허용 키만, 그 외 키는 422. 유형별 필수·금지는 서비스가 본다.",
@@ -504,6 +976,34 @@
           "items"
         ],
         "title": "CursorPage[CategoryPublic]",
+        "type": "object"
+      },
+      "CursorPage_CollectionSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CursorPage[CollectionSummary]",
         "type": "object"
       },
       "CursorPage_PriceAdmin_": {
@@ -867,6 +1367,32 @@
       },
       "ErrorDetail": {
         "properties": {
+          "existing_collection_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "같은 이미지(409 duplicate_image)에서만: 그 이미지가 이미 있는 수집 id(T11)",
+            "title": "Existing Collection Id"
+          },
+          "existing_image_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "같은 이미지(409 duplicate_image)에서만: 이미 있는 이미지 id(T11)",
+            "title": "Existing Image Id"
+          },
           "existing_price_id": {
             "anyOf": [
               {
@@ -879,6 +1405,22 @@
             ],
             "description": "중복 가격(409 duplicate_price)에서만: 같은 관측일의 기존 현재 가격 id(T08)",
             "title": "Existing Price Id"
+          },
+          "image_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "확정 불가(409 images_not_verified)에서만: 아직 검증되지 않은 이미지 id(T11)",
+            "title": "Image Ids"
           },
           "latest_price_id": {
             "anyOf": [
@@ -3803,6 +4345,38 @@
         },
         "title": "StoreUpdate",
         "type": "object"
+      },
+      "UploadTarget": {
+        "properties": {
+          "expires_at": {
+            "description": "참고값: 발급 시각 + 2시간(Storage 설정)",
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "image_id": {
+            "format": "uuid",
+            "title": "Image Id",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "upload_url": {
+            "description": "Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다",
+            "title": "Upload Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_id",
+          "position",
+          "upload_url",
+          "expires_at"
+        ],
+        "title": "UploadTarget",
+        "type": "object"
       }
     }
   },
@@ -4137,6 +4711,986 @@
         "tags": [
           "admin",
           "admin-categories"
+        ]
+      }
+    },
+    "/api/v1/admin/collections": {
+      "get": {
+        "operationId": "admin_list_collections_api_v1_admin_collections_get",
+        "parameters": [
+          {
+            "description": "수집 유형",
+            "in": "query",
+            "name": "collection_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "FLYER",
+                    "RECEIPT",
+                    "PRICE_TAG"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "수집 유형",
+              "title": "Collection Type"
+            }
+          },
+          {
+            "description": "마트 id",
+            "in": "query",
+            "name": "store_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "마트 id",
+              "title": "Store Id"
+            }
+          },
+          {
+            "description": "상태",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "UPLOADING",
+                    "UPLOADED",
+                    "CANCELLED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "상태",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CursorPage_CollectionSummary_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "수집 목록(관리자)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      },
+      "post": {
+        "operationId": "admin_create_collection_api_v1_admin_collections_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CollectionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionCreated"
+                }
+              }
+            },
+            "description": "같은 키·같은 본문 재요청(같은 수집)"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 키·다른 본문 (idempotency_mismatch), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
+          }
+        },
+        "summary": "수집 생성 + 이미지 슬롯별 서명 업로드 URL",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}": {
+      "get": {
+        "operationId": "admin_get_collection_api_v1_admin_collections__collection_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "수집 상세(관리자)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/cancel": {
+      "post": {
+        "operationId": "admin_cancel_collection_api_v1_admin_collections__collection_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "업로드 중인 수집이 아님 (CONFLICT not_uploading), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "업로드 중인 수집 취소(객체 삭제)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/finalize": {
+      "post": {
+        "operationId": "admin_finalize_collection_api_v1_admin_collections__collection_id__finalize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Collection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "업로드 중인 수집이 아님 (CONFLICT not_uploading), 검증 안 된 이미지 (images_not_verified), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "업로드 확정(모든 이미지 검증 뒤)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/images/{image_id}/content": {
+      "get": {
+        "operationId": "admin_collection_image_content_api_v1_admin_collections__collection_id__images__image_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부",
+            "in": "query",
+            "name": "variant",
+            "required": false,
+            "schema": {
+              "default": "display",
+              "description": "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부",
+              "enum": [
+                "display",
+                "original"
+              ],
+              "title": "Variant",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/heic": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "이미지 바이트"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND) · 취소된 수집 · 객체 없음"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "검증 전 이미지 (not_verified)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
+          }
+        },
+        "summary": "이미지 바이트(보기용 JPEG 또는 원본 첨부)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/images/{image_id}/upload-url": {
+      "post": {
+        "operationId": "admin_collection_upload_url_api_v1_admin_collections__collection_id__images__image_id__upload_url_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadTarget"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "업로드 중인 수집이 아님 (CONFLICT not_uploading), 이미 검증됨 (already_verified)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
+          }
+        },
+        "summary": "이미지 슬롯의 서명 업로드 URL 다시 받기",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/images/{image_id}/verify": {
+      "post": {
+        "operationId": "admin_verify_collection_image_api_v1_admin_collections__collection_id__images__image_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionImage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "15MiB 초과·픽셀 수 초과 (file_too_large, too_many_pixels)"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "허용 밖 형식·움직이는 이미지 (unsupported_format, animated)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "디코드 실패 (undecodable)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
+          }
+        },
+        "summary": "올린 이미지 검증·보기용 파생본 생성",
+        "tags": [
+          "admin",
+          "admin-collections"
         ]
       }
     },

@@ -27,9 +27,14 @@ class Settings(BaseSettings):
     # 운영 API 서버 환경에는 넣지 않는다(docs/DEVELOPMENT.md 3절).
     admin_setup_database_url: SecretStr | None = None
 
-    # 관리자 인증(T05): JWKS 위치·iss·aud 검증. 비밀 키는 관리자 생성 스크립트만 쓴다.
+    # 관리자 인증(T05): JWKS 위치·iss·aud 검증.
+    # 비밀 키는 관리자 생성 스크립트와 수집 이미지 Storage 호출(T11)만 쓴다. 웹에 넘기지 않는다.
     supabase_url: str | None = None
     supabase_secret_key: SecretStr | None = None
+    # 브라우저가 서명 업로드 URL로 PUT할 Supabase 주소(T11). 웹의 NEXT_PUBLIC_SUPABASE_URL과 같은
+    # origin이어야 한다(웹이 다른 origin의 URL을 거부한다). 없으면 supabase_url을 쓴다.
+    # API 자신의 Storage 호출은 항상 supabase_url로 한다(배포에서 내부 주소를 쓸 수 있게).
+    supabase_storage_public_url: str | None = None
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str | None = None
 

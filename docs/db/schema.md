@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절 초안)·collection_items·review_logs(T13~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 **지금 만들지 않는다**. collection_items를 만드는 migration에서 FK와 함께 추가한다(데이터가 있으면 `NOT VALID` → `VALIDATE CONSTRAINT`).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items·review_logs(T13~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 **지금 만들지 않는다**. collection_items를 만드는 migration에서 FK와 함께 추가한다(데이터가 있으면 `NOT VALID` → `VALIDATE CONSTRAINT`).
 
 ## 3. 표
 
@@ -419,9 +419,9 @@ T04 정정 트리거가 원본을 잠그고 `superseded_at`을 채운다. 철회
     Figure 2-1의 예시 값(LAC `001000000052`~`007999000097`, RZSC `001000001004`~`005000009992`, Velocity `000000000000`~`000000009997`)은 모두 거부된다. 경계값(`000999`·`001000`·`007999`·`008000`)·Python↔DB 판정 일치는 `tests/db/test_product_api.py`
 - 한 상품에 바코드 여러 개 허용
 
-## 5.1 수집·수집 이미지 (T11, 2026-12-14 · **1단계 초안**)
+## 5.1 수집·수집 이미지 (T11, 2026-12-14)
 
-> 상태: 표 초안(migration 전). API 계약은 [contract 5.5절](../api/contract.md). migration 예정 이름 `20261214090000_t11_collections.sql`.
+> 상태: 구현(2026-12-14). API 계약은 [contract 5.5절](../api/contract.md). migration [`20261214090000_t11_collections.sql`](../../supabase/migrations/20261214090000_t11_collections.sql). 테스트 `tests/db/test_collection_api.py`·`test_collection_storage_privacy.py`, 카탈로그는 `test_privileges.py`·`test_contract.py`·`test_migration_chain.py`(T04 → T06 → T07 → T08 → T11, 임시 DB에는 `storage.buckets` 최소 대역을 만든다)
 
 PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이미지는 별도 표 `collection_images`로 둔다. `price_records.collection_item_id`는 여전히 만들지 않는다(collection_items migration에서).
 
@@ -443,8 +443,8 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `created_at`, `updated_at` | timestamptz | `updated_at`은 `app.touch_updated_at` |
 
 - 불변: `collection_type`·`store_id`·`image_count`·`idempotency_key`·`created_by`(열 권한으로 막고, 소유자 수정은 트리거 `collections_immutable_columns`로 막는다 — T06~T08과 같은 방식)
-- 상태 전이 트리거 `collections_status_transition`(제안): `UPLOADING → UPLOADED | CANCELLED`만. `CANCELLED`는 끝. 같은 상태로의 UPDATE는 허용(멱등). T14가 전이 표를 넓힌다
-- 인덱스: 목록 `(created_at desc, id desc)`, 필터 `(store_id, created_at desc)`
+- 상태 전이 트리거 `collections_status_transition`: `UPLOADING → UPLOADED | CANCELLED`만. `CANCELLED`는 끝. 같은 상태로의 UPDATE는 허용(멱등). `UPLOADED`로 바꿀 때 슬롯이 `image_count`개이고 모두 `VERIFIED`인지 DB도 확인한다(API가 먼저 409 `images_not_verified`). T14가 전이 표를 넓힌다
+- 인덱스: 목록 `collections_created_idx (created_at desc, id desc)`, 필터 `collections_store_created_idx (store_id, created_at desc, id desc)`, FK `collections_created_by_idx`·`collections_cancelled_by_idx`
 
 **`collection_images`** — 이미지 슬롯(생성 때 `image_count`개를 한 트랜잭션에서 만든다)
 
@@ -468,7 +468,8 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 - `collection_images_verified_consistent`: `VERIFIED` ⇔ `format`·`byte_size`·`sha256`·`width`·`height`·`display_path`·`verified_at`이 모두 있음. `PENDING`이면 모두 null
 - **중복 방지**: 부분 고유 인덱스 `collection_images_sha256_key` = `(sha256) where sha256 is not null and released_at is null`. 동시 verify 경합도 DB가 막는다(23505 → 409 `duplicate_image`). 보관 기한 삭제(T14) 뒤에도 행이 남아 같은 이미지를 다시 받지 않는다. 반려(T16) 수집을 풀지는 T16이 정한다
-- 슬롯 수 = `image_count`는 API가 생성 트랜잭션에서 지킨다(DB 트리거는 두지 않는다. 테스트로 확인)
+- 슬롯 수 = `image_count`는 API가 생성 트랜잭션에서 지킨다. DB는 `UPLOADED` 전이 때 확인한다
+- 트리거 `collection_images_status_rules`: `PENDING → VERIFIED`는 수집이 `UPLOADING`일 때만. `VERIFIED`가 된 검증 결과(경로·형식·크기·sha256·픽셀·시각·`last_rejection`)는 바꿀 수 없고 `released_at`만 바뀐다(보관 기한 삭제 표시는 T14가 넓힌다). `collection_id`·`position`은 불변(`collection_images_immutable_columns`)
 - 행은 지우지 않는다(취소도 상태로 남긴다)
 
 **권한**(6절 표에 추가): `anon`·`authenticated`·`service_role`·PUBLIC 없음. `app_api`:
@@ -493,7 +494,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
 | `price_sources` | 없음 | SELECT, INSERT (UPDATE 없음. 마트·유형은 소유자에게도 불변) |
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
-| `collections`, `collection_images` (T11 초안) | 없음 | 5.1절 "권한" |
+| `collections`, `collection_images` (T11) | 없음 | 5.1절 "권한" |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |

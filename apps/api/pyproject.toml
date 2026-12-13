@@ -5,6 +5,9 @@ description = "ddooby-mart FastAPI 서버"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "fastapi>=0.166.0",
+    "httpx2==2.18.1",
+    "pi-heif==1.4.0",
+    "pillow==13.0.0",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",
     "pyjwt[crypto]>=2.10",
@@ -13,7 +16,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.18.1",
     "hypothesis>=6.173.2",
     "pyright>=1.1.414",
     "pytest>=9.2.0",

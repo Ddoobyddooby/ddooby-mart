@@ -61,6 +61,21 @@ class ErrorDetail(BaseModel):
         exclude_if=lambda value: value is None,
         description="기간 확정 중 실효 비활성 가격(422 inactive)에서만: 해당 가격 id 전부(T08)",
     )
+    existing_collection_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="같은 이미지(409 duplicate_image)에서만: 그 이미지가 이미 있는 수집 id(T11)",
+    )
+    existing_image_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="같은 이미지(409 duplicate_image)에서만: 이미 있는 이미지 id(T11)",
+    )
+    image_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="확정 불가(409 images_not_verified)에서만: 아직 검증되지 않은 이미지 id(T11)",
+    )
 
 
 class ErrorBody(BaseModel):
@@ -177,7 +192,12 @@ _CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 # 5xx 응답·로그에 쓸 수 있는 공개 코드 등록부. 등록되지 않은 값은 형식이 맞아도
 # 내부 문자열일 수 있으므로 상태별 기본 코드로 바꾸고, 로그에도 원문을 남기지 않는다.
 # 새 5xx 코드는 docs/api/contract.md 3절에 적고 register_error_codes()로 등록한다.
-_PUBLIC_5XX_CODES: set[str] = {"INTERNAL_ERROR", "SERVICE_UNAVAILABLE", "DATABASE_UNAVAILABLE"}
+_PUBLIC_5XX_CODES: set[str] = {
+    "INTERNAL_ERROR",
+    "SERVICE_UNAVAILABLE",
+    "DATABASE_UNAVAILABLE",
+    "STORAGE_UNAVAILABLE",  # T11: Supabase Storage 장애·시간 초과
+}
 
 
 def register_error_codes(*codes: str) -> None:

@@ -61,3 +61,36 @@ def get_db(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[Con
 
 
 DB = Annotated[Conn, Depends(get_db, scope="function")]
+
+
+def get_db_autocommit(settings: Annotated[Settings, Depends(get_settings)]) -> Iterator[Conn]:
+    """트랜잭션을 서비스가 직접 여는 연결(T11 수집).
+
+    Storage 호출(내려받기·디코드·삭제)은 DB 트랜잭션 밖에서 하고, DB 쓰기를 먼저 커밋한 뒤
+    객체를 지우는 순서(contract 5.5.5절)가 필요해서 요청 단위 트랜잭션(`DB`)을 쓰지 않는다.
+    서비스는 쓰기마다 `with conn.transaction():`으로 감싼다. 실패 처리는 `get_db`와 같다.
+    """
+    if settings.database_url is None:
+        raise _unavailable()
+    try:
+        conn = psycopg.Connection[DictRow].connect(
+            settings.database_url.get_secret_value(),
+            connect_timeout=CONNECT_TIMEOUT_SECONDS,
+            application_name="ddooby-mart-api",
+            options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}",
+            row_factory=dict_row,
+            autocommit=True,
+        )
+    except psycopg.OperationalError as exc:
+        logger.warning("db_connect_failed error_type=%s", type(exc).__name__)
+        raise _unavailable() from None
+    try:
+        yield conn
+    except psycopg.OperationalError as exc:
+        logger.warning("db_query_failed error_type=%s", type(exc).__name__)
+        raise _unavailable() from None
+    finally:
+        conn.close()
+
+
+AutocommitDB = Annotated[Conn, Depends(get_db_autocommit, scope="function")]

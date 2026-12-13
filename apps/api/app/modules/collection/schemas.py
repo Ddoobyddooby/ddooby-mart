@@ -1,0 +1,95 @@
+"""수집 이미지 업로드 스키마 (T11, docs/api/contract.md 5.5절)."""
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
+
+from app.core.fields import CreateModel, UtcTimestamp
+from app.modules.price.schemas import IdempotencyKey
+
+CollectionType = Literal["FLYER", "RECEIPT", "PRICE_TAG"]
+CollectionStatus = Literal["UPLOADING", "UPLOADED", "CANCELLED"]
+ImageStatus = Literal["PENDING", "VERIFIED"]
+ImageFormat = Literal["JPEG", "PNG", "WEBP", "HEIC"]
+Rejection = Literal[
+    "file_too_large",
+    "too_many_pixels",
+    "unsupported_format",
+    "animated",
+    "undecodable",
+    "duplicate_image",
+]
+Variant = Literal["display", "original"]
+
+MAX_IMAGES = 10
+
+
+class CollectionCreate(CreateModel):
+    collection_type: CollectionType = Field(description="전단지·영수증·가격표")
+    store_id: uuid.UUID = Field(description="실효 활성 마트(마트·지역 모두 활성)")
+    image_count: Annotated[int, Field(ge=1, le=MAX_IMAGES, strict=True)] = Field(
+        description="이미지 수 1~10(전단지 여러 페이지를 한 수집으로)"
+    )
+    idempotency_key: IdempotencyKey
+
+
+class CollectionImage(BaseModel):
+    id: uuid.UUID
+    position: int = Field(description="1~10, 수집 안 순서")
+    status: ImageStatus
+    format: ImageFormat | None = Field(
+        description="매직 바이트·디코드로 판별한 형식. 검증 전에는 null"
+    )
+    byte_size: int | None
+    width: int | None = Field(description="회전(EXIF orientation) 적용 뒤 픽셀")
+    height: int | None
+    sha256: str | None = Field(description="원본 바이트의 sha256(소문자 16진수 64자)")
+    verified_at: UtcTimestamp | None
+    last_rejection: Rejection | None = Field(
+        description="마지막 검증 거부의 type. 슬롯이 다시 PENDING이 된 이유"
+    )
+
+
+class CollectionSummary(BaseModel):
+    id: uuid.UUID
+    collection_type: CollectionType
+    store_id: uuid.UUID
+    store_name: str
+    status: CollectionStatus
+    image_count: int
+    verified_count: int
+    created_by_name: str | None
+    created_at: UtcTimestamp
+    updated_at: UtcTimestamp
+    uploaded_at: UtcTimestamp | None
+    cancelled_at: UtcTimestamp | None
+    review_completed_at: UtcTimestamp | None = Field(description="검수 완료(T16·T17). T11은 null")
+    originals_delete_after: UtcTimestamp | None = Field(
+        description="원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)"
+    )
+
+
+class Collection(CollectionSummary):
+    images: list[CollectionImage]
+
+
+class UploadTarget(BaseModel):
+    image_id: uuid.UUID
+    position: int
+    upload_url: str = Field(
+        description=(
+            "Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다"
+        )
+    )
+    expires_at: datetime = Field(description="참고값: 발급 시각 + 2시간(Storage 설정)")
+
+
+class CollectionCreated(BaseModel):
+    collection: Collection
+    uploads: list[UploadTarget] = Field(
+        description=(
+            "PENDING 슬롯의 업로드 URL(같은 키 재요청이면 새로 발급). 업로드 중이 아니면 빈 목록"
+        )
+    )
