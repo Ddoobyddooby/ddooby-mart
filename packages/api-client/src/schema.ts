@@ -2693,7 +2693,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PriceAdmin"];
+                };
             };
             /** @description Successful Response */
             201: {
@@ -2715,6 +2717,15 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 같은 날 같은 내용(duplicate_price)·멱등 키 내용 불일치(idempotency_mismatch)·일시 충돌(retry) (CONFLICT) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2838,7 +2849,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PriceAdmin"];
+                };
             };
             /** @description Successful Response */
             201: {
@@ -2860,6 +2873,24 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 정정할 가격 기록 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 철회·정정된 기록(revoked·superseded)·무변경(no_change)·같은 날 같은 내용(duplicate_price)·멱등 키 내용 불일치(idempotency_mismatch)·일시 충돌(retry) (CONFLICT) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4043,7 +4074,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["PeriodConfirmed"];
+                };
             };
             /** @description Successful Response */
             201: {
@@ -4065,6 +4098,24 @@ export interface operations {
             };
             /** @description 관리자 아님·비활성 (FORBIDDEN) */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 행사 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 이미 확정한 행사(already_confirmed)·연결 가격의 철회·정정 경합(revoked·superseded)·멱등 키 내용 불일치(idempotency_mismatch)·일시 충돌(retry) (CONFLICT) */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

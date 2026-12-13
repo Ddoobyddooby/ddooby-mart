@@ -363,3 +363,11 @@ COMMON_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"model": ErrorResponse, "description": "입력값 검증 실패 (VALIDATION_ERROR)"},
     500: {"model": ErrorResponse, "description": "서버 내부 오류 (INTERNAL_ERROR)"},
 }
+
+
+def error_responses(descriptions: Mapping[int, str]) -> dict[int | str, dict[str, Any]]:
+    """경로별 도메인 오류 선언(OpenAPI). 런타임 응답은 바꾸지 않는다(Q01-F S2-1)."""
+    return {
+        status: {"model": ErrorResponse, "description": text}
+        for status, text in descriptions.items()
+    }

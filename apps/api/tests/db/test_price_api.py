@@ -4,6 +4,7 @@
 시각 기준 값은 테스트 실행 시점에 계산한다(수집 시점 계산 금지, T07 수정 4차).
 """
 
+import json
 import secrets
 import threading
 import time
@@ -11,6 +12,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -18,12 +20,15 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from psycopg import sql
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 from app.core.config import Settings
+from app.core.errors import ErrorResponse
 from app.main import create_app
 from app.modules.admin.dependencies import require_admin
 from app.modules.admin.repository import AdminUser
+from app.modules.price.schemas import PriceAdmin
+from app.modules.promotion.schemas import PeriodConfirmed
 from tests.db.conftest import ApiLogin, Connect
 from tests.db.test_product_api import cleanup as catalog_cleanup
 
@@ -1361,3 +1366,96 @@ def test_admin_only_and_no_store(api_login: ApiLogin) -> None:
             r = client.request(method, f"{ADMIN}{path}")
             assert r.status_code == 401, path
             assert r.headers["cache-control"] == "no-store"
+
+
+# ══ 계약: 런타임 응답 ↔ 생성 스냅숏 (Q01-F S2-1) ══
+
+SNAPSHOT = Path(__file__).parents[4] / "packages" / "api-client" / "openapi.json"
+CONTRACT_MODELS: dict[str, type[BaseModel]] = {
+    "PriceAdmin": PriceAdmin,
+    "PeriodConfirmed": PeriodConfirmed,
+    "ErrorResponse": ErrorResponse,
+}
+
+
+def assert_declared(method: str, template: str, r: Response) -> str:
+    """응답 status가 스냅숏에 선언돼 있고 본문이 선언한 스키마를 따르는지. 스키마 이름을 준다."""
+    spec: dict[str, Any] = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    responses: dict[str, Any] = spec["paths"][f"{ADMIN}/{template}"][method]["responses"]
+    declared = responses.get(str(r.status_code))
+    assert declared is not None, (template, r.status_code, sorted(responses))
+    ref: str = declared["content"]["application/json"]["schema"]["$ref"]
+    name = ref.rsplit("/", 1)[1]
+    schema: dict[str, Any] = spec["components"]["schemas"][name]
+    body: dict[str, Any] = r.json()
+    assert set(schema.get("required", [])) <= set(body) <= set(schema["properties"]), name
+    CONTRACT_MODELS[name].model_validate(body)
+    return name
+
+
+def test_price_create_responses_match_snapshot(api: Api) -> None:
+    w = api.world()
+    body = api.price_body(w, sale_price="0001290")
+    created = api.post("prices", body)
+    assert created.status_code == 201 and created.json()["sale_price"] == "1290"
+    assert assert_declared("post", "prices", created) == "PriceAdmin"
+    replay = api.post("prices", body)
+    assert replay.status_code == 200 and replay.json() == created.json()
+    assert assert_declared("post", "prices", replay) == "PriceAdmin"
+    mismatch = api.post("prices", {**body, "sale_price": "1300"})
+    assert types_of(mismatch) == ["idempotency_mismatch"]
+    assert assert_declared("post", "prices", mismatch) == "ErrorResponse"
+    number = api.post("prices", {**api.price_body(w), "sale_price": 1290})
+    assert number.status_code == 422
+    assert assert_declared("post", "prices", number) == "ErrorResponse"
+
+
+def test_price_correct_responses_match_snapshot(api: Api) -> None:
+    w = api.world()
+    original = api.ok_price(w)
+    template = "prices/{price_id}/correct"
+    body = {**api.price_body(w, sale_price="1300"), "idempotency_key": f"q01f:{uuid.uuid4().hex}"}
+    body.pop("store_product_id")
+    created = api.post(f"prices/{original['id']}/correct", body)
+    assert created.status_code == 201
+    assert assert_declared("post", template, created) == "PriceAdmin"
+    replay = api.post(f"prices/{original['id']}/correct", body)
+    assert replay.status_code == 200 and replay.json() == created.json()
+    assert assert_declared("post", template, replay) == "PriceAdmin"
+    missing = api.post(f"prices/{uuid.uuid4()}/correct", body)
+    assert missing.status_code == 404
+    assert assert_declared("post", template, missing) == "ErrorResponse"
+    other = api.ok_price(w, sale_price="1500")
+    api.ok(api.revoke(other["id"]), 200)
+    revoked = api.correct(other["id"], api.price_body(w, sale_price="1600"))
+    assert types_of(revoked) == ["revoked"] and revoked.status_code == 409
+    assert assert_declared("post", template, revoked) == "ErrorResponse"
+
+
+def test_confirm_period_responses_match_snapshot(api: Api) -> None:
+    w = api.world()
+    promo = api.promotion(w)
+    template = "promotions/{promotion_id}/confirm-period"
+    body = {
+        "valid_from": "2026-12-08T00:00:00+09:00",
+        "valid_until": "2026-12-14T00:00:00+09:00",
+        "idempotency_key": f"q01f:{uuid.uuid4().hex}",
+    }
+    created = api.post(f"promotions/{promo['id']}/confirm-period", body)
+    assert created.status_code == 201
+    assert assert_declared("post", template, created) == "PeriodConfirmed"
+    replay = api.post(f"promotions/{promo['id']}/confirm-period", body)
+    assert replay.status_code == 200 and replay.json() == created.json()
+    assert assert_declared("post", template, replay) == "PeriodConfirmed"
+    again = api.post(
+        f"promotions/{promo['id']}/confirm-period",
+        {**body, "idempotency_key": f"q01f:{uuid.uuid4().hex}"},
+    )
+    assert again.status_code == 409 and types_of(again) == ["already_confirmed"]
+    assert assert_declared("post", template, again) == "ErrorResponse"
+    missing = api.post(
+        f"promotions/{uuid.uuid4()}/confirm-period",
+        body | {"idempotency_key": f"q01f:{uuid.uuid4().hex}"},
+    )
+    assert missing.status_code == 404
+    assert assert_declared("post", template, missing) == "ErrorResponse"

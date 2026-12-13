@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.core.errors import error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.db.integrity import transient_errors
@@ -64,7 +65,17 @@ def admin_update_promotion(
     response_model=PeriodConfirmed,
     status_code=status.HTTP_201_CREATED,
     summary="기간 확정(새 행사로 대체)",
-    responses={200: {"description": "같은 멱등 키의 같은 요청(기존 결과)"}},
+    responses={
+        200: {"model": PeriodConfirmed, "description": "같은 멱등 키의 같은 요청(기존 결과)"},
+        **error_responses(
+            {
+                404: "행사 없음 (NOT_FOUND)",
+                409: "이미 확정한 행사(already_confirmed)·연결 가격의 철회·정정 경합"
+                "(revoked·superseded)·멱등 키 내용 불일치(idempotency_mismatch)·일시 충돌(retry)"
+                " (CONFLICT)",
+            }
+        ),
+    },
 )
 def admin_confirm_period(
     db: DB,

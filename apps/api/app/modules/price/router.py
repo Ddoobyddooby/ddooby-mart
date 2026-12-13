@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.core.errors import error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.db.integrity import transient_errors
@@ -63,7 +64,15 @@ def admin_get_price(db: DB, price_id: uuid.UUID) -> PriceDetail:
     response_model=PriceAdmin,
     status_code=status.HTTP_201_CREATED,
     summary="가격 입력",
-    responses={200: {"description": "같은 멱등 키의 같은 요청(기존 기록)"}},
+    responses={
+        200: {"model": PriceAdmin, "description": "같은 멱등 키의 같은 요청(기존 기록)"},
+        **error_responses(
+            {
+                409: "같은 날 같은 내용(duplicate_price)·멱등 키 내용 불일치"
+                "(idempotency_mismatch)·일시 충돌(retry) (CONFLICT)",
+            }
+        ),
+    },
 )
 def admin_create_price(
     db: DB, admin: CurrentAdmin, body: PriceCreate, response: Response
@@ -80,7 +89,17 @@ def admin_create_price(
     response_model=PriceAdmin,
     status_code=status.HTTP_201_CREATED,
     summary="가격 정정(새 기록)",
-    responses={200: {"description": "같은 멱등 키의 같은 요청(기존 정정 기록)"}},
+    responses={
+        200: {"model": PriceAdmin, "description": "같은 멱등 키의 같은 요청(기존 정정 기록)"},
+        **error_responses(
+            {
+                404: "정정할 가격 기록 없음 (NOT_FOUND)",
+                409: "철회·정정된 기록(revoked·superseded)·무변경(no_change)·같은 날 같은 내용"
+                "(duplicate_price)·멱등 키 내용 불일치(idempotency_mismatch)·일시 충돌(retry)"
+                " (CONFLICT)",
+            }
+        ),
+    },
 )
 def admin_correct_price(
     db: DB, admin: CurrentAdmin, price_id: uuid.UUID, body: PriceCorrect, response: Response
