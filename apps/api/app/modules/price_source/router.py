@@ -5,6 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.modules.admin.actor import CurrentAdmin, admin_id
@@ -16,7 +17,12 @@ public_router = APIRouter()
 admin_router = APIRouter(prefix="/price-sources", tags=["admin-price-sources"])
 
 
-@admin_router.get("", response_model=CursorPage[PriceSourceAdmin], summary="출처 목록(관리자)")
+@admin_router.get(
+    "",
+    response_model=CursorPage[PriceSourceAdmin],
+    summary="출처 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
 def admin_list_price_sources(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
@@ -35,7 +41,12 @@ def admin_list_price_sources(
     )
 
 
-@admin_router.get("/{source_id}", response_model=PriceSourceAdmin, summary="출처 상세(관리자)")
+@admin_router.get(
+    "/{source_id}",
+    response_model=PriceSourceAdmin,
+    summary="출처 상세(관리자)",
+    responses=error_responses({404: NOT_FOUND}),
+)
 def admin_get_price_source(db: DB, source_id: uuid.UUID) -> PriceSourceAdmin:
     row = service.get(db, source_id)
     if row is None:

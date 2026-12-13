@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.fields import CODE_PATTERN
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
@@ -33,7 +34,12 @@ def get_store(db: DB, store_id: uuid.UUID) -> StorePublic:
     return StorePublic.model_validate(service.get_public(db, store_id))
 
 
-@admin_router.get("", response_model=CursorPage[StoreAdmin], summary="마트 목록(관리자)")
+@admin_router.get(
+    "",
+    response_model=CursorPage[StoreAdmin],
+    summary="마트 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
 def admin_list_stores(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
@@ -45,12 +51,21 @@ def admin_list_stores(
 
 
 @admin_router.post(
-    "", response_model=StoreAdmin, status_code=status.HTTP_201_CREATED, summary="마트 추가"
+    "",
+    response_model=StoreAdmin,
+    status_code=status.HTTP_201_CREATED,
+    summary="마트 추가",
+    responses=error_responses({409: "같은 지역에 같은 이름의 마트 (CONFLICT)"}),
 )
 def admin_create_store(db: DB, body: StoreCreate) -> StoreAdmin:
     return StoreAdmin.model_validate(service.create(db, body))
 
 
-@admin_router.patch("/{store_id}", response_model=StoreAdmin, summary="마트 수정·비활성화")
+@admin_router.patch(
+    "/{store_id}",
+    response_model=StoreAdmin,
+    summary="마트 수정·비활성화",
+    responses=error_responses({404: NOT_FOUND, 409: "같은 지역에 같은 이름의 마트 (CONFLICT)"}),
+)
 def admin_update_store(db: DB, store_id: uuid.UUID, body: StoreUpdate) -> StoreAdmin:
     return StoreAdmin.model_validate(service.update(db, store_id, body))

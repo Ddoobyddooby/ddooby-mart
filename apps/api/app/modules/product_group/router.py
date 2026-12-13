@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.fields import CODE_PATTERN
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
@@ -36,7 +37,12 @@ def list_product_groups(
     return CursorPage(items=[ProductGroupPublic.model_validate(r) for r in rows], next_cursor=None)
 
 
-@admin_router.get("", response_model=CursorPage[ProductGroupAdmin], summary="상품군 목록(관리자)")
+@admin_router.get(
+    "",
+    response_model=CursorPage[ProductGroupAdmin],
+    summary="상품군 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
 def admin_list_product_groups(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
@@ -54,12 +60,20 @@ def admin_list_product_groups(
     response_model=ProductGroupAdmin,
     status_code=status.HTTP_201_CREATED,
     summary="상품군 추가",
+    responses=error_responses({409: "같은 카테고리에 같은 이름의 상품군 (CONFLICT)"}),
 )
 def admin_create_product_group(db: DB, body: ProductGroupCreate) -> ProductGroupAdmin:
     return ProductGroupAdmin.model_validate(service.create(db, body))
 
 
-@admin_router.patch("/{group_id}", response_model=ProductGroupAdmin, summary="상품군 수정·비활성화")
+@admin_router.patch(
+    "/{group_id}",
+    response_model=ProductGroupAdmin,
+    summary="상품군 수정·비활성화",
+    responses=error_responses(
+        {404: NOT_FOUND, 409: "같은 카테고리에 같은 이름의 상품군 (CONFLICT)"}
+    ),
+)
 def admin_update_product_group(
     db: DB, group_id: uuid.UUID, body: ProductGroupUpdate
 ) -> ProductGroupAdmin:

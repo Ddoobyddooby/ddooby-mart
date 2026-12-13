@@ -12,6 +12,7 @@ import threading
 import unicodedata
 import uuid
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -229,21 +230,35 @@ def test_store_name_is_cleaned_before_save(api: Api) -> None:
 
 
 def test_concurrent_duplicate_store_creation_one_wins(api: Api, api_login: ApiLogin) -> None:
+    """앱·클라이언트는 스레드 전에 만들고 준비 요청까지 보낸다. 스레드 예외는 본 테스트로 전달한다
+    (Q01-F: 첫 요청의 라우트 준비가 쓰는 warnings.catch_warnings()가 스레드 안전하지 않음,
+    tests/db/test_product_api.py 경합 테스트 설명)."""
     region = api.region()
-    barrier = threading.Barrier(2)
+    barrier = threading.Barrier(2, timeout=20)
     results: list[int] = []
+    errors: list[BaseException] = []
 
-    def create() -> None:
-        with make_client(api_login) as client:
+    def create(client: TestClient) -> None:
+        try:
             barrier.wait()
             r = client.post(f"{ADMIN}/stores", json={"region_id": region["id"], "name": "경합마트"})
             results.append(r.status_code)
+        except BaseException as exc:  # 본 테스트로 전달한다
+            errors.append(exc)
+            barrier.abort()
 
-    threads = [threading.Thread(target=create) for _ in range(2)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=20)
+    with ExitStack() as stack:
+        clients = [stack.enter_context(make_client(api_login)) for _ in range(2)]
+        for client in clients:  # 같은 경로의 첫 요청(본문 없음 → 422, DB 쓰기 없음)
+            assert client.post(f"{ADMIN}/stores", json={}).status_code == 422
+        threads = [threading.Thread(target=create, args=(c,)) for c in clients]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        assert not any(t.is_alive() for t in threads), "스레드가 끝나지 않음"
+    if errors:
+        raise errors[0]
     assert sorted(results) == [201, 409]
 
 

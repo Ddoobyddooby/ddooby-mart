@@ -8,6 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.modules.store_product import service
@@ -22,7 +23,10 @@ admin_router = APIRouter(prefix="/store-products", tags=["admin-store-products"]
 
 
 @admin_router.get(
-    "", response_model=CursorPage[StoreProductAdmin], summary="마트별 상품 목록(관리자)"
+    "",
+    response_model=CursorPage[StoreProductAdmin],
+    summary="마트별 상품 목록(관리자)",
+    responses=error_responses({400: BAD_CURSOR}),
 )
 def admin_list_store_products(
     db: DB,
@@ -46,13 +50,17 @@ def admin_list_store_products(
     response_model=StoreProductAdmin,
     status_code=status.HTTP_201_CREATED,
     summary="마트별 상품 연결",
+    responses=error_responses({409: "이미 연결된 마트·상품 (CONFLICT)"}),
 )
 def admin_create_store_product(db: DB, body: StoreProductCreate) -> StoreProductAdmin:
     return StoreProductAdmin.model_validate(service.create(db, body))
 
 
 @admin_router.patch(
-    "/{store_product_id}", response_model=StoreProductAdmin, summary="마트별 상품 수정·비활성화"
+    "/{store_product_id}",
+    response_model=StoreProductAdmin,
+    summary="마트별 상품 수정·비활성화",
+    responses=error_responses({404: NOT_FOUND}),
 )
 def admin_update_store_product(
     db: DB, store_product_id: uuid.UUID, body: StoreProductUpdate

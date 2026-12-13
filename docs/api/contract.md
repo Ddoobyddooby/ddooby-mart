@@ -73,6 +73,8 @@
 - 미들웨어 순서(바깥 → 안쪽): 요청 ID → CORS → 미처리 예외 → 라우터. 허용 출처의 500에도 CORS 헤더가 붙어 브라우저가 오류 본문을 읽을 수 있다.
 - 도메인 오류는 `AppError(status, code, message)`로 던져 더 구체적인 `code`를 쓴다(예: `409 PRICE_ALREADY_REVOKED`). 도메인 코드는 각 모듈 태스크(T06~)에서 추가하고 이 문서 3절 표에 적는다.
 - OpenAPI에서는 모든 경로에 422·500을 `ErrorResponse`로 선언한다(FastAPI 기본 `HTTPValidationError` 대체).
+- 경로별 도메인 오류(400·404·409)는 `app.core.errors.error_responses()`로 **실제로 그 status가 나는 경로에만** `ErrorResponse`를 선언한다(관리자 경로, Q01-F). 멱등 재시도 200도 201과 같은 본문 모델로 선언한다(가격 입력·정정·행사 기간 확정, 회귀 `tests/db/test_price_api.py`의 `*_responses_match_snapshot`).
+  - 대조 회귀 `tests/test_zz_declared_responses.py`: 테스트 세션이 실제로 관찰한 응답(`tests/observed_responses.py`)과 커밋된 `openapi.json`을 비교한다. 관리자 경로에서 관찰한 4xx는 모두 선언돼 있어야 하고(모든 실행), 경로별로 선언한 400·404·409는 한 번 이상 관찰돼야 한다(전체 실행 + DB 테스트일 때만, CI api-db 잡). 대조 테스트는 수집이 모두 끝난 뒤(`--ff`·`--nf` 재정렬 이후) 맨 끝으로 옮기고, 다른 테스트가 모두 끝나지 않았으면 판정하지 않는다. 경로는 ASGI `root_path`를 뗀 앱 기준으로 묶는다. 한계: 테스트가 만든 상황만 보고 공개 경로는 대상이 아니다
 
 ## 3. HTTP status 규칙
 
@@ -93,7 +95,7 @@
 | 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
 | 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애 |
 
-- 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다.
+- 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다. 예외: T07 바코드·별칭 삭제(`DELETE /admin/products/{id}/barcodes/{barcode_id}`·`/aliases/{alias_id}`)는 204(5.2절).
 - 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
 
 ## 4. 목록 pagination

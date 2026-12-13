@@ -12,6 +12,7 @@ import secrets
 import threading
 import uuid
 from collections.abc import Iterator, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -393,9 +394,16 @@ def test_rename_or_move_into_existing_identity_conflicts(api: Api) -> None:
 
 
 def test_concurrent_duplicate_product_creation_one_wins(api: Api, api_login: ApiLogin) -> None:
+    """앱·클라이언트는 스레드 시작 전에 본 스레드에서 만들고 준비 요청까지 보낸다(Q01-F S3).
+
+    FastAPI(0.166)는 첫 요청의 라우트 매칭 때 라우트 상태를 만들며 그 안에서
+    warnings.catch_warnings()를 쓴다. Python 3.13에서 이 전역 필터 교체는 스레드 안전하지 않아,
+    두 앱의 첫 요청이 동시에 오면 숨긴 pydantic 경고가 새거나 오류로 승격된 경고가 500이 된다.
+    스레드 안 예외는 모아서 본 테스트에서 다시 던진다."""
     group = api.group()
-    barrier = threading.Barrier(2)
+    barrier = threading.Barrier(2, timeout=20)
     results: list[int] = []
+    errors: list[BaseException] = []
     payload = {
         "group_id": group["id"],
         "product_type": "STANDARD",
@@ -404,19 +412,32 @@ def test_concurrent_duplicate_product_creation_one_wins(api: Api, api_login: Api
         "quantity_unit": "kg",
     }
 
-    def create(quantity: str, unit: str) -> None:
-        with make_client(api_login) as client:
+    def create(client: TestClient, quantity: str, unit: str) -> None:
+        try:
             barrier.wait()
             r = client.post(
                 f"{ADMIN}/products", json={**payload, "quantity": quantity, "quantity_unit": unit}
             )
             results.append(r.status_code)
+        except BaseException as exc:  # 본 테스트로 전달한다
+            errors.append(exc)
+            barrier.abort()
 
-    threads = [threading.Thread(target=create, args=a) for a in (("1", "kg"), ("1000", "g"))]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(timeout=20)
+    with ExitStack() as stack:
+        clients = [stack.enter_context(make_client(api_login)) for _ in range(2)]
+        for client in clients:  # 같은 경로의 첫 요청(본문 없음 → 422, DB 쓰기 없음)
+            assert client.post(f"{ADMIN}/products", json={}).status_code == 422
+        threads = [
+            threading.Thread(target=create, args=(c, *a))
+            for c, a in zip(clients, (("1", "kg"), ("1000", "g")), strict=True)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30)
+        assert not any(t.is_alive() for t in threads), "스레드가 끝나지 않음"
+    if errors:
+        raise errors[0]
     assert sorted(results) == [201, 409]
 
 

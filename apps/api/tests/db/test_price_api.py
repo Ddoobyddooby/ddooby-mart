@@ -4,13 +4,15 @@
 시각 기준 값은 테스트 실행 시점에 계산한다(수집 시점 계산 금지, T07 수정 4차).
 """
 
+import json
 import secrets
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -18,12 +20,15 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from psycopg import sql
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 from app.core.config import Settings
+from app.core.errors import ErrorResponse
 from app.main import create_app
 from app.modules.admin.dependencies import require_admin
 from app.modules.admin.repository import AdminUser
+from app.modules.price.schemas import PriceAdmin
+from app.modules.promotion.schemas import PeriodConfirmed
 from tests.db.conftest import ApiLogin, Connect
 from tests.db.test_product_api import cleanup as catalog_cleanup
 
@@ -538,10 +543,17 @@ def test_unknown_store_product_rejected(api: Api) -> None:
 
 
 def wait_for_lock_wait(
-    conn: psycopg.Connection[tuple[object, ...]], role: str, waiting: int = 1
+    conn: psycopg.Connection[tuple[object, ...]],
+    role: str,
+    waiting: int = 1,
+    stop: Callable[[], bool] | None = None,
 ) -> None:
+    """실행 역할 요청이 잠금 대기에 들어갈 때까지 기다린다. stop()이 참이면(예: 작업 스레드 실패)
+    바로 끝낸다. 판정은 호출자가 한다."""
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
+        if stop is not None and stop():
+            return
         row = conn.execute(
             "select count(*) from pg_stat_activity where usename = %s and wait_event_type = 'Lock'",
             (role,),
@@ -556,11 +568,22 @@ def wait_for_lock_wait(
 def test_deactivation_racing_price_insert(
     api: Api, api_login: ApiLogin, migration_connect: Connect, price_admin: uuid.UUID, target: str
 ) -> None:
-    """비활성화가 커밋 전이면 가격 입력은 잠금에서 기다렸다가 비활성을 보고 422가 된다."""
+    """비활성화가 커밋 전이면 가격 입력은 잠금에서 기다렸다가 비활성을 보고 422가 된다.
+
+    앱·클라이언트는 스레드 전에 만들고 준비 요청까지 보낸다(Q01-F, tests/db/test_product_api.py
+    경합 테스트 설명). 작업 스레드가 실패하면 잠금 관찰을 바로 끝내고, 차단 트랜잭션 정리·join 뒤
+    그 원래 예외를 잠금 대기 실패보다 먼저 다시 던진다(Q01-F 리뷰 S3-3)."""
     w = api.world()
     table = {"store": "stores", "product": "products", "sp": "store_products"}[target]
     results: list[Response] = []
-    with migration_connect() as blocker, migration_connect() as observer:
+    errors: list[BaseException] = []
+    with (
+        client_for(api_login, price_admin) as client,
+        migration_connect() as blocker,
+        migration_connect() as observer,
+    ):
+        # 같은 경로의 첫 요청(본문 없음 → 422, DB 쓰기 없음)
+        assert client.post(f"{ADMIN}/prices", json={}).status_code == 422
         observer.autocommit = True
         blocker.execute(
             sql.SQL("update app.{} set active = false where id = %s").format(sql.Identifier(table)),
@@ -568,14 +591,26 @@ def test_deactivation_racing_price_insert(
         )
 
         def run() -> None:
-            with client_for(api_login, price_admin) as client:
+            try:
                 results.append(client.post(f"{ADMIN}/prices", json=api.price_body(w)))
+            except BaseException as exc:  # 본 테스트로 전달한다
+                errors.append(exc)
 
         thread = threading.Thread(target=run)
         thread.start()
-        wait_for_lock_wait(observer, api_login.role)
-        blocker.commit()
-        thread.join(timeout=20)
+        lock_wait_failure: AssertionError | None = None
+        try:
+            wait_for_lock_wait(observer, api_login.role, stop=lambda: bool(errors))
+        except AssertionError as exc:
+            lock_wait_failure = exc
+        finally:
+            blocker.commit()
+            thread.join(timeout=20)
+    if errors:
+        raise errors[0]
+    if lock_wait_failure is not None:
+        raise lock_wait_failure
+    assert not thread.is_alive(), "스레드가 끝나지 않음"
     assert len(results) == 1
     assert error_of(results[0])[2] == [["body", "store_product_id"]]
 
@@ -1346,6 +1381,68 @@ def test_retry_mapping(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
     assert error_of(r) == (409, "CONFLICT", [["body"]]) and types_of(r) == ["retry"]
 
 
+# ══ 관리자 경로 오류 status (Q01-F 확장) ══
+# 선언한 400·404·409를 실제로 관찰한다. 선언·관찰 대조는 tests/test_zz_declared_responses.py.
+
+ADMIN_LISTS = (
+    "categories",
+    "price-sources",
+    "prices",
+    "product-groups",
+    "products",
+    "promotions",
+    "regions",
+    "store-products",
+    "stores",
+)
+
+
+def test_admin_lists_reject_broken_cursor(api: Api) -> None:
+    w = api.world()
+    needs_store = {"prices", "store-products"}
+    for kind in ADMIN_LISTS:
+        params = {"cursor": "abc"} | ({"store_id": w.store} if kind in needs_store else {})
+        r = api.client.get(f"{ADMIN}/{kind}", params=params)
+        assert error_of(r)[:2] == (400, "BAD_REQUEST"), kind
+
+
+def test_unknown_ids_are_404(api: Api) -> None:
+    missing = uuid.uuid4()
+    for kind in ("price-sources", "prices", "promotions"):
+        assert error_of(api.client.get(f"{ADMIN}/{kind}/{missing}"))[:2] == (404, "NOT_FOUND")
+    for kind in ("product-groups", "promotions"):
+        r = api.patch(kind, str(missing), {"active": False})
+        assert error_of(r)[:2] == (404, "NOT_FOUND"), kind
+
+
+def test_product_group_rename_into_existing_name_conflicts(api: Api) -> None:
+    category = api.category()
+    api.ok(api.post("product-groups", {"category_id": category, "name": "봉지 라면"}))
+    other = api.group(category)
+    r = api.patch("product-groups", other, {"name": "봉지 라면"})
+    assert error_of(r)[:2] == (409, "CONFLICT")
+
+
+@pytest.mark.parametrize("action", ["create", "update"])
+def test_promotion_retry_mapping(api: Api, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    from app.modules.promotion import service as promotion_service
+
+    w = api.world()
+    promo = api.promotion(w)
+
+    def serialization_failure(*_: Any, **__: Any) -> None:
+        raise psycopg.errors.SerializationFailure("could not serialize access")
+
+    monkeypatch.setattr(promotion_service, action, serialization_failure)
+    if action == "create":
+        r = api.post(
+            "promotions", {"store_id": w.store, "source_id": w.source, "title": "주말 특가"}
+        )
+    else:
+        r = api.patch("promotions", promo["id"], {"title": "평일 특가"})
+    assert error_of(r)[:2] == (409, "CONFLICT") and types_of(r) == ["retry"]
+
+
 def test_admin_only_and_no_store(api_login: ApiLogin) -> None:
     settings = Settings.model_validate(
         {"database_url": SecretStr(api_login.url), "cors_allowed_origins": ""}
@@ -1361,3 +1458,96 @@ def test_admin_only_and_no_store(api_login: ApiLogin) -> None:
             r = client.request(method, f"{ADMIN}{path}")
             assert r.status_code == 401, path
             assert r.headers["cache-control"] == "no-store"
+
+
+# ══ 계약: 런타임 응답 ↔ 생성 스냅숏 (Q01-F S2-1) ══
+
+SNAPSHOT = Path(__file__).parents[4] / "packages" / "api-client" / "openapi.json"
+CONTRACT_MODELS: dict[str, type[BaseModel]] = {
+    "PriceAdmin": PriceAdmin,
+    "PeriodConfirmed": PeriodConfirmed,
+    "ErrorResponse": ErrorResponse,
+}
+
+
+def assert_declared(method: str, template: str, r: Response) -> str:
+    """응답 status가 스냅숏에 선언돼 있고 본문이 선언한 스키마를 따르는지. 스키마 이름을 준다."""
+    spec: dict[str, Any] = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    responses: dict[str, Any] = spec["paths"][f"{ADMIN}/{template}"][method]["responses"]
+    declared = responses.get(str(r.status_code))
+    assert declared is not None, (template, r.status_code, sorted(responses))
+    ref: str = declared["content"]["application/json"]["schema"]["$ref"]
+    name = ref.rsplit("/", 1)[1]
+    schema: dict[str, Any] = spec["components"]["schemas"][name]
+    body: dict[str, Any] = r.json()
+    assert set(schema.get("required", [])) <= set(body) <= set(schema["properties"]), name
+    CONTRACT_MODELS[name].model_validate(body)
+    return name
+
+
+def test_price_create_responses_match_snapshot(api: Api) -> None:
+    w = api.world()
+    body = api.price_body(w, sale_price="0001290")
+    created = api.post("prices", body)
+    assert created.status_code == 201 and created.json()["sale_price"] == "1290"
+    assert assert_declared("post", "prices", created) == "PriceAdmin"
+    replay = api.post("prices", body)
+    assert replay.status_code == 200 and replay.json() == created.json()
+    assert assert_declared("post", "prices", replay) == "PriceAdmin"
+    mismatch = api.post("prices", {**body, "sale_price": "1300"})
+    assert types_of(mismatch) == ["idempotency_mismatch"]
+    assert assert_declared("post", "prices", mismatch) == "ErrorResponse"
+    number = api.post("prices", {**api.price_body(w), "sale_price": 1290})
+    assert number.status_code == 422
+    assert assert_declared("post", "prices", number) == "ErrorResponse"
+
+
+def test_price_correct_responses_match_snapshot(api: Api) -> None:
+    w = api.world()
+    original = api.ok_price(w)
+    template = "prices/{price_id}/correct"
+    body = {**api.price_body(w, sale_price="1300"), "idempotency_key": f"q01f:{uuid.uuid4().hex}"}
+    body.pop("store_product_id")
+    created = api.post(f"prices/{original['id']}/correct", body)
+    assert created.status_code == 201
+    assert assert_declared("post", template, created) == "PriceAdmin"
+    replay = api.post(f"prices/{original['id']}/correct", body)
+    assert replay.status_code == 200 and replay.json() == created.json()
+    assert assert_declared("post", template, replay) == "PriceAdmin"
+    missing = api.post(f"prices/{uuid.uuid4()}/correct", body)
+    assert missing.status_code == 404
+    assert assert_declared("post", template, missing) == "ErrorResponse"
+    other = api.ok_price(w, sale_price="1500")
+    api.ok(api.revoke(other["id"]), 200)
+    revoked = api.correct(other["id"], api.price_body(w, sale_price="1600"))
+    assert types_of(revoked) == ["revoked"] and revoked.status_code == 409
+    assert assert_declared("post", template, revoked) == "ErrorResponse"
+
+
+def test_confirm_period_responses_match_snapshot(api: Api) -> None:
+    w = api.world()
+    promo = api.promotion(w)
+    template = "promotions/{promotion_id}/confirm-period"
+    body = {
+        "valid_from": "2026-12-08T00:00:00+09:00",
+        "valid_until": "2026-12-14T00:00:00+09:00",
+        "idempotency_key": f"q01f:{uuid.uuid4().hex}",
+    }
+    created = api.post(f"promotions/{promo['id']}/confirm-period", body)
+    assert created.status_code == 201
+    assert assert_declared("post", template, created) == "PeriodConfirmed"
+    replay = api.post(f"promotions/{promo['id']}/confirm-period", body)
+    assert replay.status_code == 200 and replay.json() == created.json()
+    assert assert_declared("post", template, replay) == "PeriodConfirmed"
+    again = api.post(
+        f"promotions/{promo['id']}/confirm-period",
+        {**body, "idempotency_key": f"q01f:{uuid.uuid4().hex}"},
+    )
+    assert again.status_code == 409 and types_of(again) == ["already_confirmed"]
+    assert assert_declared("post", template, again) == "ErrorResponse"
+    missing = api.post(
+        f"promotions/{uuid.uuid4()}/confirm-period",
+        body | {"idempotency_key": f"q01f:{uuid.uuid4().hex}"},
+    )
+    assert missing.status_code == 404
+    assert assert_declared("post", template, missing) == "ErrorResponse"
