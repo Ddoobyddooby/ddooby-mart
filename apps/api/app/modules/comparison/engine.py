@@ -11,6 +11,7 @@
 """
 
 from collections import defaultdict
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
@@ -332,6 +333,29 @@ def _stats(
     )
 
 
+def _utc(value: datetime | None) -> datetime | None:
+    return None if value is None else value.astimezone(UTC)
+
+
+def to_utc(record: PriceRecord) -> PriceRecord:
+    """기록의 모든 시각을 UTC로. 같은 ZoneInfo끼리의 뺄셈·비교는 벽시계 연산이라 일광 절약 시간에
+    한 시간이 어긋난다(재리뷰 2 S1-R1-1). 계산은 UTC 시각끼리만 한다."""
+    promo = record.promotion
+    if promo is not None:
+        promo = replace(
+            promo, valid_from=_utc(promo.valid_from), valid_until=_utc(promo.valid_until)
+        )
+    observed = _utc(record.observed_at)
+    assert observed is not None
+    return replace(
+        record,
+        observed_at=observed,
+        valid_from=_utc(record.valid_from),
+        valid_until=_utc(record.valid_until),
+        promotion=promo,
+    )
+
+
 def compare(data: ComparisonInput, now: datetime) -> ComparisonResult:
     """now: 현재 스냅숏의 평가 시각(보완 3-8). 시스템 시계는 읽지 않는다."""
     if now.tzinfo is None or now.utcoffset() is None:
@@ -344,7 +368,7 @@ def compare(data: ComparisonInput, now: datetime) -> ComparisonResult:
     vkind = value_kind(base)
 
     rows: list[tuple[RecordResult, PriceRecord]] = []
-    for record in sorted(data.records, key=lambda r: str(r.id)):
+    for record in sorted((to_utc(r) for r in data.records), key=lambda r: str(r.id)):
         product = products.get(record.product_id)
         if product is None or product.group_id != base.group_id:
             continue  # 같은 상품군 밖의 기록은 비교 대상이 아니다

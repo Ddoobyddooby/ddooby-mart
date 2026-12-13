@@ -9,10 +9,10 @@
   넘겨 제외 사유를 만든다. 다른 지역 마트·다른 상품군은 읽지 않는다
 - 읽기 창(리뷰 1차 claude S2-1): 통계 후보가 될 수 있는 기록 = `observed_at >= now - 168시간`(경계
   포함, 하한은 Python에서 절대 시각으로 계산해 세션 TimeZone과 무관) 또는 now가 연결 행사 기간
-  안인 행사가. 그 밖의 기록은 (마트별 상품, 가격 묶음)마다 (a) 철회되지 않은 최신본 중 가장 최근
-  1건(재확인 표시) + (b) 전체 중 가장 최근 1건(감사)(재리뷰 1 S2-R1-1). 비활성 매핑 기록도
-  같은 범위다. 가격 묶음 매핑은
-  `engine.BUCKET_OF`와 같다(테스트가 확인)
+  안인 행사가. 그 밖의 기록은 (마트별 상품, 가격 묶음)마다 (a) 철회 아님 ∧ 기록 기간이 now에
+  ACTIVE인 최신본 중 가장 최근 1건(재확인 표시, 재리뷰 2) + (b) 전체 중 가장 최근 1건(감사,
+  재리뷰 1 S2-R1-1). 비활성 매핑 기록도 같은 범위다. 가격 묶음 매핑은 `engine.BUCKET_OF`와
+  같다(테스트가 확인). now와 읽은 시각은 모두 UTC로 바꿔 쓴다(재리뷰 2)
 - 해석할 수 없는 시각(±infinity, Python datetime 범위 밖)은 행 단위로 `unreadable_time` 표시하고
   나머지 행은 그대로 계산한다(리뷰 1차 codex S2-1)
 - 텍스트 키는 T07 `app.product_text_key`(DB와 같은 정규화)
@@ -79,7 +79,8 @@ with base as (
       on pr.promotion_id = pm.id and pr.store_id = m.store_id and pr.store_product_id = m.id
      and pr.superseded_at is null and pr.price_type = 'PROMOTION'
   union
-  -- 창 밖: (마트별 상품, 가격 묶음)마다 (a) 철회되지 않은 최신본 중 가장 최근 1건(재확인 표시)
+  -- 창 밖: (마트별 상품, 가격 묶음)마다 (a) 재확인 표시 가능한(철회 아님, 기록 기간이 now에
+  --        ACTIVE) 최신본 중 가장 최근 1건
   --        + (b) 전체 중 가장 최근 1건(감사). 같으면 UNION이 1건으로 합친다
   select x.id, m.product_id, m.mapping_active
     from maps m
@@ -92,7 +93,9 @@ with base as (
       where pr.store_product_id = m.id and pr.store_id = m.store_id
         and pr.superseded_at is null
         and pr.observed_at < %(since)s::timestamptz
-        and (not k.live or pr.revoked_at is null)
+        and (not k.live or (pr.revoked_at is null
+                            and (pr.valid_from is null or pr.valid_from <= %(now)s::timestamptz)
+                            and (pr.valid_until is null or %(now)s::timestamptz < pr.valid_until)))
         and case pr.price_type when 'REGULAR' then 'REGULAR' when 'PROMOTION' then 'PROMOTION'
                  else 'CONDITIONAL' end = b.bucket
         and not coalesce(pr.price_type = 'PROMOTION'
@@ -139,7 +142,7 @@ def _ts(value: Any) -> datetime | None:
         raise _Unreadable from None
     if parsed.tzinfo is None or not _READABLE_MIN <= parsed < _READABLE_MAX:
         raise _Unreadable
-    return parsed
+    return parsed.astimezone(UTC)
 
 
 def _times(row: dict[str, Any], *names: str) -> tuple[dict[str, datetime | None], bool]:
@@ -235,6 +238,7 @@ def load_comparison_input(
     """
     if now.tzinfo is None or now.utcoffset() is None:
         raise ValueError("now는 시간대가 있는 시각이어야 합니다")
+    now = now.astimezone(UTC)  # 168시간 하한을 절대 시간으로(DST ZoneInfo 벽시계 연산 방지)
     # 창 하한은 Python에서 절대 시각으로 계산해 넘긴다. SQL의 interval '7 days'는 세션 TimeZone의
     # 일광 절약 시간에 따라 168시간이 아니게 된다(재리뷰 1 S1-R1-1). 엔진과 같은 상수를 쓴다
     params = {

@@ -5,9 +5,10 @@
 """
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from fractions import Fraction
+from zoneinfo import ZoneInfo
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -89,6 +90,43 @@ def inputs(draw: st.DrawFn) -> list[PriceRecord]:
     return [draw(candidate(i)) for i in ids]
 
 
+# 재리뷰 2: DST가 있는 시간대(전환 직후 7일 창 포함)와 고정 오프셋
+ZONES: list[tzinfo] = [
+    UTC,
+    ZoneInfo("America/New_York"),
+    ZoneInfo("Europe/London"),
+    ZoneInfo("Australia/Sydney"),
+    ZoneInfo("Asia/Seoul"),
+    timezone(timedelta(hours=-10)),
+]
+# N 대신 쓸 평가 순간: 뉴욕 DST 시작(3/8) 직후, 런던 종료(10/25)·뉴욕 종료(11/1) 직후
+INSTANTS = [
+    N,
+    datetime(2026, 3, 10, 12, 0, tzinfo=UTC),
+    datetime(2026, 10, 27, 12, 0, tzinfo=UTC),
+    datetime(2026, 11, 3, 12, 0, tzinfo=UTC),
+    datetime(2026, 4, 6, 12, 0, tzinfo=UTC),  # 시드니 DST 종료(4/5) 직후
+]
+
+
+def _moved(record: PriceRecord, delta: timedelta, zone: tzinfo) -> PriceRecord:
+    def at(value: datetime | None) -> datetime | None:
+        return None if value is None else (value + delta).astimezone(zone)
+
+    promo = record.promotion
+    if promo is not None:
+        promo = replace(promo, valid_from=at(promo.valid_from), valid_until=at(promo.valid_until))
+    observed = at(record.observed_at)
+    assert observed is not None
+    return replace(
+        record,
+        observed_at=observed,
+        valid_from=at(record.valid_from),
+        valid_until=at(record.valid_until),
+        promotion=promo,
+    )
+
+
 def _run(records: list[PriceRecord], now: datetime = N) -> ComparisonResult:
     return compare(ComparisonInput(P_ID, PRODUCTS, tuple(records)), now)
 
@@ -101,6 +139,18 @@ def test_order_invariant_and_deterministic(records: list[PriceRecord], rnd: obje
     assert _run(records) == _run(shuffled) == _run(records)
     # 같은 순간의 다른 오프셋 표현
     assert _run(records) == _run(records, N.astimezone(UTC))
+
+
+@settings(max_examples=200, deadline=None)
+@given(inputs(), st.sampled_from(INSTANTS), st.sampled_from(ZONES))
+def test_dst_zone_representation_invariant(
+    records: list[PriceRecord], instant: datetime, zone: tzinfo
+) -> None:
+    """같은 순간을 DST 시간대 벽시계로 표현해도(now·관측·기간 모두) 결과가 UTC 표현과 같다."""
+    delta = instant - N
+    in_utc = [_moved(r, delta, UTC) for r in records]
+    in_zone = [_moved(r, delta, zone) for r in records]
+    assert _run(in_zone, instant.astimezone(zone)) == _run(in_utc, instant.astimezone(UTC))
 
 
 @settings(max_examples=150, deadline=None)

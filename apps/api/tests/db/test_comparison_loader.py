@@ -5,9 +5,10 @@ codex 사전 전략 4절 L01~L06. 기대값은 손계산(기준 100g, 120g 1팩)
 
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -311,6 +312,62 @@ def test_window_is_absolute_168_hours_in_any_session_zone(
     assert g.representatives == (a,) and s2(g.single) == "1000.00"  # D1: 같은 날 → 낮은 값
     assert result.record(b).excluded is None
     assert result.record(c).excluded == Exclusion.STALE
+
+
+@pytest.mark.parametrize(
+    "zone",
+    [UTC, ZoneInfo("America/New_York"), ZoneInfo("Asia/Seoul"), timezone(timedelta(hours=-10))],
+    ids=["UTC", "New_York", "Seoul", "minus10"],
+)
+def test_now_in_any_zone_gives_same_result(adb: Conn, aworld: World, zone: tzinfo) -> None:
+    """재리뷰 2 S1-R1-1: DST ZoneInfo의 aware now도 UTC로 정규화해 168시간 창이 같다."""
+    w = aworld
+    instant = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+    edge = instant - timedelta(hours=168)
+    a = price(adb, w, 1200, observed_at=edge)
+    b = price(adb, w, 2400, observed_at=edge + timedelta(minutes=30))
+    c = price(adb, w, 600, observed_at=edge - timedelta(microseconds=1))
+    now = instant.astimezone(zone)
+    data = load_comparison_input(adb, w.product, w.region, now)
+    assert data is not None
+    assert {r.id for r in data.records} == {a, b, c}
+    result = compare(data, now)
+    g = result.group(EXACT, Bucket.REGULAR)
+    assert (g.representatives, g.store_count, s2(g.single)) == ((a,), 1, "1000.00")
+    assert result.record(c).excluded == Exclusion.STALE
+    assert result.now == instant
+
+
+def test_window_outside_live_pick_needs_active_period(adb: Conn, aworld: World) -> None:
+    """재리뷰 2 S2-R1-1: (a)는 철회 아님 ∧ 기간 ACTIVE. 만료가가 (a)를 차지하지 않는다."""
+    w = aworld
+    valid = price(adb, w, 1200, observed_at=N - timedelta(days=10))
+    expired = price(
+        adb, w, 1100, observed_at=N - timedelta(days=9), valid_until=N - timedelta(days=1)
+    )
+    gone = price(adb, w, 600, observed_at=N - timedelta(days=8))
+    revoke(adb, w, gone)
+    data = load_comparison_input(adb, w.product, w.region, N)
+    assert data is not None
+    assert {r.id for r in data.records} == {valid, gone}  # 만료가는 (a)도 (b)도 아님
+    result = compare(data, N)
+    assert result.record(valid).status == PriceStatus.STALE
+    assert result.record(gone).excluded == Exclusion.REVOKED
+    assert expired not in {r.id for r in data.records}
+
+
+def test_window_outside_upcoming_does_not_take_live_pick(adb: Conn, aworld: World) -> None:
+    w = aworld
+    valid = price(adb, w, 1200, store="b", observed_at=N - timedelta(days=10))
+    upcoming = price(
+        adb, w, 900, store="b", observed_at=N - timedelta(days=9), valid_from=N + timedelta(days=1)
+    )
+    data = load_comparison_input(adb, w.product, w.region, N)
+    assert data is not None
+    assert {r.id for r in data.records} == {valid, upcoming}  # (a) 유효가 + (b) 최근 감사
+    result = compare(data, N)
+    assert result.record(valid).status == PriceStatus.STALE
+    assert result.record(upcoming).status == PriceStatus.UPCOMING
 
 
 def test_window_outside_keeps_live_and_audit(adb: Conn, aworld: World) -> None:
