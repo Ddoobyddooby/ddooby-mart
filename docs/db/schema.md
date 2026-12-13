@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_items·review_logs(T11~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 **지금 만들지 않는다**. collection_items를 만드는 migration에서 FK와 함께 추가한다(데이터가 있으면 `NOT VALID` → `VALIDATE CONSTRAINT`).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절 초안)·collection_items·review_logs(T13~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 **지금 만들지 않는다**. collection_items를 만드는 migration에서 FK와 함께 추가한다(데이터가 있으면 `NOT VALID` → `VALIDATE CONSTRAINT`).
 
 ## 3. 표
 
@@ -419,6 +419,65 @@ T04 정정 트리거가 원본을 잠그고 `superseded_at`을 채운다. 철회
     Figure 2-1의 예시 값(LAC `001000000052`~`007999000097`, RZSC `001000001004`~`005000009992`, Velocity `000000000000`~`000000009997`)은 모두 거부된다. 경계값(`000999`·`001000`·`007999`·`008000`)·Python↔DB 판정 일치는 `tests/db/test_product_api.py`
 - 한 상품에 바코드 여러 개 허용
 
+## 5.1 수집·수집 이미지 (T11, 2026-12-14 · **1단계 초안**)
+
+> 상태: 표 초안(migration 전). API 계약은 [contract 5.5절](../api/contract.md). migration 예정 이름 `20261214090000_t11_collections.sql`.
+
+PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이미지는 별도 표 `collection_images`로 둔다. `price_records.collection_item_id`는 여전히 만들지 않는다(collection_items migration에서).
+
+**`collections`** — 수집 1건(이미지 1~10장)
+
+| 열 | 타입 | 규칙 |
+|---|---|---|
+| `id` | uuid PK | |
+| `collection_type` | text | `FLYER`·`RECEIPT`·`PRICE_TAG`(`collections_type_known`) |
+| `store_id` | uuid | FK `stores` RESTRICT, NOT NULL |
+| `status` | text | `UPLOADING`·`UPLOADED`·`CANCELLED`(`collections_status_known`). T13·T14가 이 CHECK를 새 migration에서 넓힌다 |
+| `image_count` | smallint | 1~10(`collections_image_count_range`) |
+| `idempotency_key` | text | UNIQUE(`collections_idempotency_key_key`), 8~128자 `[A-Za-z0-9._:-]`(`collections_idempotency_key_format`) |
+| `created_by` | uuid | FK `admin_users` RESTRICT, NOT NULL |
+| `uploaded_at` | timestamptz | `status = UPLOADED`(이후 상태 포함)면 NOT NULL |
+| `cancelled_at`, `cancelled_by` | timestamptz, uuid | 둘 다 있거나 둘 다 없음. `status = CANCELLED` ⇔ 있음(`collections_cancelled_consistent`). `cancelled_by` FK `admin_users` |
+| `review_completed_at` | timestamptz | 보관 판단. T11은 항상 null. T16·T17이 기록 |
+| `originals_delete_after` | timestamptz | 보관 판단 = `review_completed_at` + 30일(30 × 24시간). `review_completed_at`과 둘 다 있거나 둘 다 없음, 있으면 `>` 검수 완료(`collections_retention_consistent`). 열로 저장하는 이유: 건별 보류·연장이 생겨도 T14 쿼리는 이 열만 본다 |
+| `created_at`, `updated_at` | timestamptz | `updated_at`은 `app.touch_updated_at` |
+
+- 불변: `collection_type`·`store_id`·`image_count`·`idempotency_key`·`created_by`(열 권한으로 막고, 소유자 수정은 트리거 `collections_immutable_columns`로 막는다 — T06~T08과 같은 방식)
+- 상태 전이 트리거 `collections_status_transition`(제안): `UPLOADING → UPLOADED | CANCELLED`만. `CANCELLED`는 끝. 같은 상태로의 UPDATE는 허용(멱등). T14가 전이 표를 넓힌다
+- 인덱스: 목록 `(created_at desc, id desc)`, 필터 `(store_id, created_at desc)`
+
+**`collection_images`** — 이미지 슬롯(생성 때 `image_count`개를 한 트랜잭션에서 만든다)
+
+| 열 | 타입 | 규칙 |
+|---|---|---|
+| `id` | uuid PK | |
+| `collection_id` | uuid | FK `collections` RESTRICT |
+| `position` | smallint | 1~10, `(collection_id, position)` UNIQUE(`collection_images_position_key`) |
+| `status` | text | `PENDING`·`VERIFIED`(`collection_images_status_known`) |
+| `upload_id` | uuid | 현재 업로드 시도. 검증 거부 때 새 값 |
+| `original_path` | text | `originals/{collection_id}/{id}/{upload_id}`와 같아야 함(`collection_images_original_path_format`) |
+| `display_path` | text | `VERIFIED`면 `display/{collection_id}/{id}/{upload_id}.jpg`, 아니면 null |
+| `format` | text | `JPEG`·`PNG`·`WEBP`·`HEIC` |
+| `byte_size` | integer | 1~15,728,640 |
+| `sha256` | text | `^[0-9a-f]{64}$` |
+| `width`, `height` | integer | > 0, `width::bigint * height` ≤ 50,000,000 |
+| `verified_at` | timestamptz | |
+| `last_rejection` | text | null 또는 contract 5.5.3의 verify 거부 type |
+| `released_at` | timestamptz | 수집 취소 때 기록. 중복 판정에서 뺀다 |
+| `created_at`, `updated_at` | timestamptz | |
+
+- `collection_images_verified_consistent`: `VERIFIED` ⇔ `format`·`byte_size`·`sha256`·`width`·`height`·`display_path`·`verified_at`이 모두 있음. `PENDING`이면 모두 null
+- **중복 방지**: 부분 고유 인덱스 `collection_images_sha256_key` = `(sha256) where sha256 is not null and released_at is null`. 동시 verify 경합도 DB가 막는다(23505 → 409 `duplicate_image`). 보관 기한 삭제(T14) 뒤에도 행이 남아 같은 이미지를 다시 받지 않는다. 반려(T16) 수집을 풀지는 T16이 정한다
+- 슬롯 수 = `image_count`는 API가 생성 트랜잭션에서 지킨다(DB 트리거는 두지 않는다. 테스트로 확인)
+- 행은 지우지 않는다(취소도 상태로 남긴다)
+
+**권한**(6절 표에 추가): `anon`·`authenticated`·`service_role`·PUBLIC 없음. `app_api`:
+- `collections`: SELECT, INSERT, UPDATE(`status`, `uploaded_at`, `cancelled_at`, `cancelled_by`). 보관 열 UPDATE는 T16·T17 migration이 준다
+- `collection_images`: SELECT, INSERT, UPDATE(`status`, `upload_id`, `original_path`, `display_path`, `format`, `byte_size`, `sha256`, `width`, `height`, `verified_at`, `last_rejection`, `released_at`). DELETE 없음
+- RLS 켬, 정책 `app_api_all`. 새 트리거 함수는 `revoke all … from public`
+
+**Storage**(DB 밖이지만 같은 migration): 버킷 `collection-images` 행을 `storage.buckets`에 넣는다(`public = false`, `file_size_limit = 15728640`, `allowed_mime_types` 5개). `storage.objects`에 이 버킷 정책을 두지 않는다. 테스트: (1) 버킷 설정값, (2) `storage.objects`·`storage.buckets`에 anon·authenticated가 이 버킷 행을 보거나 쓰게 하는 정책이 없음(`pg_policies`), (3) publishable key·로그인 사용자 토큰으로 Storage REST 목록·다운로드·업로드·서명 발급이 모두 실패, (4) 서버 비밀 키로는 됨. 테스트 객체는 끝에 지운다
+
 ## 6. 역할과 권한
 
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
@@ -434,11 +493,12 @@ T04 정정 트리거가 원본을 잠그고 `superseded_at`을 채운다. 철회
 | `product_barcodes`, `product_aliases` | 없음 | SELECT, INSERT, UPDATE, DELETE |
 | `price_sources` | 없음 | SELECT, INSERT (UPDATE 없음. 마트·유형은 소유자에게도 불변) |
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
+| `collections`, `collection_images` (T11 초안) | 없음 | 5.1절 "권한" |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |
 | TRUNCATE · REFERENCES · TRIGGER, CREATE(스키마·DB) | 없음 | 없음 |
-| `auth`·`storage` 스키마 | (Supabase 기본) | 없음 |
+| `auth`·`storage` 스키마 | (Supabase 기본) | 없음. 버킷 `collection-images`는 정책 없음(API가 서버 비밀 키로만 접근, T11 5.1절) |
 
 - 표 소유자는 migration 역할(로컬·운영 모두 `postgres`). 소유자는 RLS를 적용받지 않으므로 API가 `postgres`로 접속하면 안 된다
 - 기본 권한: 새 표·시퀀스는 PostgreSQL 기본값으로 소유자 외 권한이 없고, `app`에는 Supabase 스키마 단위 기본 권한이 없다. 함수는 기본값이 **PUBLIC EXECUTE**라서, 스키마 단위로는 거둘 수 없어 `ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`(**전역**)으로 거둔다. 이후 `postgres`가 만드는 함수는 어느 스키마든 PUBLIC EXECUTE 없이 생긴다. `public` 등 Supabase 스키마는 스키마 단위 기본 권한으로 anon·authenticated·service_role에 EXECUTE를 따로 주므로 그 역할들의 호출에는 영향이 없다(리뷰 1차 S2·S3-1에서 이전 설명이 틀렸던 것을 고침)
