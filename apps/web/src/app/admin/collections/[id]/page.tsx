@@ -79,7 +79,8 @@ export default async function CollectionDetailPage({ params, searchParams }: Pag
 
 function CollectionFacts({ collection }: { collection: AdminCollection }) {
   const facts: [string, string][] = [
-    ["사진", collection.status === "UPLOADING" ? `${collection.verified_count}/${collection.image_count}장 확인` : `${collection.image_count}장`],
+    // 올리는 중의 확인 장수는 이어 올리기의 진행 표시(같은 상태에서 계산)에만 둔다
+    ["사진", `${collection.image_count}장`],
     ["만든 시각", formatKstDateTime(collection.created_at) ?? "확인 불가"],
   ];
   if (collection.uploaded_at) facts.push(["올린 시각", formatKstDateTime(collection.uploaded_at) ?? "확인 불가"]);

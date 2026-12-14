@@ -179,7 +179,7 @@ function SlotStatus({ slot, id }: { slot: Slot; id: string }) {
     case "on_server":
       return (
         <p id={id} className="text-sm">
-          앞에서 올린 사진이 서버에 있어요(아직 확인 전). 그 사진으로 확인하거나 다른 사진으로 바꿀 수 있어요.
+          서버에 올라간 사진이 있어요(아직 확인 전, 이 화면에서 올린 것인지 알 수 없어요). 그 사진으로 확인하거나 다른 사진으로 바꿀 수 있어요.
         </p>
       );
     case "ready":
@@ -213,7 +213,7 @@ function SlotStatus({ slot, id }: { slot: Slot; id: string }) {
       return (
         <p id={id} className="flex items-center gap-1 text-sm font-medium text-primary">
           <CircleCheck aria-hidden className="size-4" />
-          {slot.elsewhere ? "다른 화면에서 이미 확인된 사진이에요. 사진을 보고 완료해 주세요." : slot.serverCopy ? "이미 올라간 사진으로 확인했어요" : "확인 완료"}
+          {slot.own ? "확인 완료" : slot.serverCopy ? "올라간 사진으로 확인했어요" : "앞서(또는 다른 화면에서) 확인된 사진이에요. 사진을 보고 완료해 주세요."}
         </p>
       );
     case "failed":

@@ -70,11 +70,11 @@ export type Slot = {
    */
   attemptId: string | null;
   /**
-   * 이 화면이 고르거나 확인하지 않았는데 서버에서 이미 확인(VERIFIED)된 장(다른 화면이 확인).
-   * 이런 장이 있으면 자동으로 완료하지 않는다: 관리자가 서버 사진을 보고 '완료하기'를 누른다
+   * 이 화면이 이 시도로 PUT을 성공시켰고(2xx를 받았고) 그 시도를 이 화면이 verify했다.
+   * 자동 verify·자동 finalize는 이런 장만이다(claude-main 원칙). 그 밖의 확인된 장은 관리자가 서버 사진을 보고 '완료하기'
    */
-  elsewhere: boolean;
-  /** 이 화면이 지금 파일을 PUT한 시도. 같은 시도 경로에 객체가 이미 있을 때(PUT 409) 내 것인지 가르는 데 쓴다 */
+  own: boolean;
+  /** 이 화면이 PUT을 성공시킨(2xx) 시도. 이 시도의 원본만 이 화면의 파일이라고 안다 */
   putAttemptId: string | null;
   /**
    * 서버에 이미 있던 원본으로 확인했다(이 화면에서 고른 파일과 같다고 보장할 수 없음).
@@ -170,7 +170,7 @@ const blankSlot = (position: number): Omit<Slot, "state"> => ({
   serverCopy: false,
   attemptId: null,
   putAttemptId: null,
-  elsewhere: false,
+  own: false,
 });
 
 export class UploadController {
@@ -320,10 +320,11 @@ export class UploadController {
       slots: slots.map((slot) => {
         const image = images.find((entry) => entry.position === slot.position);
         const ticket = uploads.find((upload) => upload.image_id === image?.id) ?? null;
-        if (image?.status === "VERIFIED") return { ...slot, imageId: image.id, ticket: null, uploaded: true, state: { kind: "verified" } };
-        // 같은 키 재요청: 앞 시도에서 이 파일이 올라갔다(uploaded=true) → PUT 없이 확인만
+        // 같은 키 재요청: 이 화면이 확인하지 않은 VERIFIED 장 → 서버 사진으로 보이고 자동 완료하지 않는다
+        if (image?.status === "VERIFIED") return { ...slot, imageId: image.id, ticket: null, uploaded: true, file: null, contentType: null, state: { kind: "verified" } };
+        // uploaded=true인데 이 화면은 이 시도로 PUT한 적이 없다(앞 응답 유실 사이 다른 화면이 올렸을 수 있음) → 관리자가 고른다
         const attemptId = ticket?.attempt_id ?? null;
-        if (ticket?.uploaded) return { ...slot, imageId: image?.id ?? null, ticket: null, uploaded: true, attemptId, putAttemptId: attemptId };
+        if (ticket?.uploaded) return { ...slot, imageId: image?.id ?? null, ticket: null, uploaded: false, file: null, contentType: null, attemptId, state: { kind: "on_server" } };
         return { ...slot, imageId: image?.id ?? null, ticket, attemptId };
       }),
     });
@@ -448,7 +449,7 @@ export class UploadController {
     if (isStale(result)) return this.markStale();
     // 화면을 연 뒤 서버에서 이미 VERIFIED가 됐다(다른 화면의 확인 또는 사라진 verify 응답) → 확인된 장으로 보이되 자동 완료는 하지 않는다
     if (result.status === 409 && errorType(result.error) === "already_verified") {
-      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, serverCopy: true, elsewhere: true, file: null, contentType: null });
+      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, serverCopy: false, own: false, file: null, contentType: null });
       return;
     }
     this.fail(position, { kind: "check_failed" });
@@ -460,6 +461,11 @@ export class UploadController {
     if (this.state.phase !== "uploading" || slot?.state.kind !== "on_server" || !slot.attemptId) return;
     this.setSlot(position, { uploaded: true, serverCopy: true, file: null, contentType: null, state: { kind: "ready" } });
     await this.schedule([position]);
+  }
+
+  /** 이 시도 경로에 원본이 있지만 이 화면이 올린 것인지 모른다: 자동 확인하지 않고 관리자가 고르게(올라간 사진으로 확인 / 다른 사진 고르기). */
+  private unknownOnServer(position: number, attemptId: string) {
+    this.setSlot(position, { state: { kind: "on_server" }, uploaded: false, ticket: null, attemptId, file: null, contentType: null, serverCopy: false, own: false });
   }
 
   /** 시도가 바뀐 것을 알았다: 멈추고 관리자가 사진을 다시 고르게 한다(자동 재확인·확정 없음). */
@@ -494,7 +500,9 @@ export class UploadController {
       if (!this.alive(run)) return;
     }
     if (result.ok) {
-      this.setSlot(position, { state: { kind: "verified" }, ticket: null, uploaded: true });
+      // 이 화면이 PUT을 성공시킨 그 시도를 확인했으면 '내 장'(자동 완료 대상)
+      const own = this.slot(position)?.putAttemptId === attemptId && !this.slot(position)?.serverCopy;
+      this.setSlot(position, { state: { kind: "verified" }, ticket: null, uploaded: true, own });
       return;
     }
     if (result.status === 401) {
@@ -544,12 +552,12 @@ export class UploadController {
           return false;
         }
         if (issued.uploaded || !issued.upload_url) {
-          // 이 시도 경로에 원본이 이미 있다: 이 화면이 이 시도로 PUT한 적이 있으면(응답만 못 받음) 내 파일 → 확인만. 아니면 출처 불명 → 멈춘다
+          // 이 시도 경로에 원본이 이미 있다: 이 화면이 이 시도로 PUT을 성공시켰으면 내 파일 → 확인만. 아니면 출처를 모른다 → 관리자가 고른다
           if (this.slot(position)?.putAttemptId === issued.attempt_id) {
             this.setSlot(position, { uploaded: true, ticket: null, attemptId: issued.attempt_id });
             return true;
           }
-          this.conflict(position);
+          this.unknownOnServer(position, issued.attempt_id);
           return false;
         }
         ticket = issued;
@@ -561,9 +569,8 @@ export class UploadController {
         this.fail(position, { kind: "untrusted_url" }, { ticket: null });
         return false;
       }
-      const putBefore = this.slot(position)?.putAttemptId === ticket.attempt_id;
       const total = slot.file!.size;
-      this.setSlot(position, { ticket, putAttemptId: ticket.attempt_id, state: { kind: "uploading", loaded: 0, total } });
+      this.setSlot(position, { ticket, state: { kind: "uploading", loaded: 0, total } });
       const result = await this.deps.put(
         uploadUrl,
         slot.file!,
@@ -577,16 +584,12 @@ export class UploadController {
       if (!this.alive(run)) return false;
       const outcome = classifyPut(result);
       if (outcome === "uploaded") {
-        this.setSlot(position, { uploaded: true });
+        this.setSlot(position, { uploaded: true, putAttemptId: ticket.attempt_id });
         return true;
       }
       if (outcome === "exists") {
-        // 같은 시도 경로에 이미 객체가 있다: 앞서 이 화면이 이 파일을 올렸으면(응답만 못 받음) 확인으로, 아니면 출처 불명 → 멈춘다
-        if (putBefore) {
-          this.setSlot(position, { uploaded: true });
-          return true;
-        }
-        this.conflict(position);
+        // 같은 시도 경로에 이미 객체가 있다. 이 화면은 그 PUT의 성공을 모른다(앞선 응답 유실이었더라도) → 관리자가 고른다
+        this.unknownOnServer(position, ticket.attempt_id);
         return false;
       }
       if (outcome === "too_large" || outcome === "bad_type") {
@@ -644,7 +647,7 @@ export class UploadController {
     }
     // 이 장은 다른 화면에서 이미 확인됐다(이 화면이 고른 파일은 올리지 않음) → 서버 사진을 보여 주고 자동 완료는 하지 않는다
     if (result.status === 409 && type === "already_verified") {
-      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, ticket: null, serverCopy: true, elsewhere: true, file: null, contentType: null });
+      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, ticket: null, serverCopy: false, own: false, file: null, contentType: null });
       return null;
     }
     this.fail(position, { kind: "upload_failed" });
@@ -707,8 +710,8 @@ export class UploadController {
     const { phase, collectionId, slots } = this.state;
     if (phase !== "uploading" || !collectionId || slots.length === 0) return;
     if (!slots.every((slot) => slot.state.kind === "verified")) return;
-    // 이 화면이 고르지 않은 사진이 확인돼 있으면 관리자가 보고 직접 완료한다
-    if (slots.some((slot) => slot.elsewhere)) return;
+    // 자동 완료는 모든 장이 '이 화면이 PUT을 성공시키고 그 시도를 확인한 장'일 때만. 아니면 관리자가 서버 사진을 보고 '완료하기'
+    if (!slots.every((slot) => slot.own)) return;
     await this.finalize();
   }
 
