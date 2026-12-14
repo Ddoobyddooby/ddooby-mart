@@ -7,7 +7,7 @@ const I = "33333333-3333-4333-8333-000000000001";
 const A = "55555555-5555-4555-8555-000000000100";
 
 function recorder(body: unknown = {}) {
-  const fetchImpl = vi.fn(async (_input: string, _init: RequestInit) => new Response(JSON.stringify(body), { status: 409, headers: { "content-type": "application/json" } }));
+  const fetchImpl = vi.fn<(input: string, init: RequestInit) => Promise<Response>>(async () => new Response(JSON.stringify(body), { status: 409, headers: { "content-type": "application/json" } }));
   return { fetchImpl, api: createCollectionsApi(fetchImpl) };
 }
 

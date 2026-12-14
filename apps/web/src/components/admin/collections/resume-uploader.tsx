@@ -38,7 +38,7 @@ export function ResumeUploader({ collection, storageOrigin }: { collection: Admi
           이어 올리기
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          확인되지 않은 사진만 이어서 해요. 이미 올라간 사진은 그대로 확인하거나 다른 사진으로 바꿀 수 있어요. 이 화면에서 올려 확인한 사진만 있으면 자동으로 완료되고, 그 밖의 사진이 있으면 사진을 보고 '완료하기'를 눌러요.
+          확인되지 않은 사진만 이어서 해요. 이미 올라간 사진은 그대로 확인하거나 다른 사진으로 바꿀 수 있어요. 이 화면에서 올려 확인한 사진만 있으면 자동으로 완료되고, 그 밖의 사진이 있으면 사진을 보고 &lsquo;완료하기&rsquo;를 눌러요.
         </p>
       </div>
       <UploadNotice state={state} retryPath={path} />
