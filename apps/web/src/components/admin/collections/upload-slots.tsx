@@ -213,7 +213,7 @@ function SlotStatus({ slot, id }: { slot: Slot; id: string }) {
       return (
         <p id={id} className="flex items-center gap-1 text-sm font-medium text-primary">
           <CircleCheck aria-hidden className="size-4" />
-          {slot.serverCopy ? "이미 올라간 사진으로 확인했어요" : "확인 완료"}
+          {slot.elsewhere ? "다른 화면에서 이미 확인된 사진이에요. 사진을 보고 완료해 주세요." : slot.serverCopy ? "이미 올라간 사진으로 확인했어요" : "확인 완료"}
         </p>
       );
     case "failed":

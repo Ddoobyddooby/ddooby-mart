@@ -97,9 +97,9 @@ export function NewCollectionForm({ stores, storageOrigin, initialStoreId }: { s
           }}
         />
         <div className="flex flex-wrap gap-2">
-          {state.phase === "uploading" && state.notice?.kind === "finalize_failed" ? (
+          {state.phase === "uploading" && state.slots.length > 0 && state.slots.every((slot) => slot.state.kind === "verified") ? (
             <Button type="button" onClick={() => void controller.finalize()}>
-              다시 완료하기
+              {state.notice?.kind === "finalize_failed" ? "다시 완료하기" : "완료하기"}
             </Button>
           ) : null}
           <CancelCollectionControl state={state} onConfirm={() => void controller.cancel()} />

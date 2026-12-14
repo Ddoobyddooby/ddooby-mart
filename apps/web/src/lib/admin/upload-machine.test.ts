@@ -533,14 +533,27 @@ describe("이어 올리기 세 경계(리뷰 S1-3)", () => {
     expect(controller.getState().phase).toBe("done");
   });
 
-  it("verify 응답 소실: 서버가 이미 VERIFIED(upload-url 409 already_verified)면 확인된 장으로 보고 확정", async () => {
+  it("화면을 연 뒤 서버에서 VERIFIED가 됨(upload-url 409 already_verified): 확인된 장으로 보이되 자동 완료하지 않고 관리자가 완료", async () => {
     const d = deps({ uploadUrl: vi.fn(async () => err(409, "already_verified")) });
     const controller = UploadController.forExisting(d, collection(1));
     await controller.resume();
-    expect(controller.getState().slots[0]).toMatchObject({ serverCopy: true, state: { kind: "verified" } });
+    expect(controller.getState().slots[0]).toMatchObject({ serverCopy: true, elsewhere: true, state: { kind: "verified" } });
     expect(d.api.verify).not.toHaveBeenCalled();
-    expect(d.api.finalize).toHaveBeenCalledTimes(1);
+    expect(d.api.finalize).not.toHaveBeenCalled();
+    await controller.finalize();
     expect(controller.getState().phase).toBe("done");
+  });
+
+  it("다른 화면이 이미 확인한 장에 새 파일을 고르면(replace 409 already_verified) 올리지 않고, 서버 사진으로 보이며 자동 완료하지 않는다", async () => {
+    const d = deps({
+      uploadUrl: vi.fn(async (_id, _img, options) => (options.replace ? err(409, "already_verified") : ok(uploadedTicket(1)))),
+    });
+    const controller = UploadController.forExisting(d, collection(1));
+    await controller.resume();
+    await controller.replaceFile(1, file("mine.jpg"));
+    expect(d.put).not.toHaveBeenCalled();
+    expect(controller.getState().slots[0]).toMatchObject({ file: null, elsewhere: true, state: { kind: "verified" } });
+    expect(d.api.finalize).not.toHaveBeenCalled();
   });
 
   it("verify 응답 소실(새로 고침 뒤 모두 VERIFIED): 상세를 열면 확정만", async () => {
@@ -821,7 +834,7 @@ describe("취소 결과 표시(리뷰 S2-5)", () => {
 
 describe("overallProgress", () => {
   it("확인 끝난 장과 올리는 중인 장을 합친다", () => {
-    const base = { imageId: null, file: null, contentType: null, ticket: null, uploaded: false, replace: false, serverCopy: false, attemptId: null, putAttemptId: null };
+    const base = { imageId: null, file: null, contentType: null, ticket: null, uploaded: false, replace: false, serverCopy: false, attemptId: null, putAttemptId: null, elsewhere: false };
     expect(
       overallProgress([
         { ...base, position: 1, state: { kind: "verified" } },

@@ -69,6 +69,11 @@ export type Slot = {
    * 서버의 현재 시도와 다르면(다른 화면이 바꿈) 서버가 409 attempt_mismatch로 막고, 이 화면은 멈춘다. null = 모름(다시 알아봐야 함)
    */
   attemptId: string | null;
+  /**
+   * 이 화면이 고르거나 확인하지 않았는데 서버에서 이미 확인(VERIFIED)된 장(다른 화면이 확인).
+   * 이런 장이 있으면 자동으로 완료하지 않는다: 관리자가 서버 사진을 보고 '완료하기'를 누른다
+   */
+  elsewhere: boolean;
   /** 이 화면이 지금 파일을 PUT한 시도. 같은 시도 경로에 객체가 이미 있을 때(PUT 409) 내 것인지 가르는 데 쓴다 */
   putAttemptId: string | null;
   /**
@@ -165,6 +170,7 @@ const blankSlot = (position: number): Omit<Slot, "state"> => ({
   serverCopy: false,
   attemptId: null,
   putAttemptId: null,
+  elsewhere: false,
 });
 
 export class UploadController {
@@ -440,9 +446,9 @@ export class UploadController {
       return this.unauthenticated();
     }
     if (isStale(result)) return this.markStale();
-    // verify 응답이 사라진 경우: 서버는 이미 VERIFIED
+    // 화면을 연 뒤 서버에서 이미 VERIFIED가 됐다(다른 화면의 확인 또는 사라진 verify 응답) → 확인된 장으로 보이되 자동 완료는 하지 않는다
     if (result.status === 409 && errorType(result.error) === "already_verified") {
-      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, serverCopy: true });
+      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, serverCopy: true, elsewhere: true, file: null, contentType: null });
       return;
     }
     this.fail(position, { kind: "check_failed" });
@@ -636,8 +642,9 @@ export class UploadController {
       this.conflict(position);
       return null;
     }
+    // 이 장은 다른 화면에서 이미 확인됐다(이 화면이 고른 파일은 올리지 않음) → 서버 사진을 보여 주고 자동 완료는 하지 않는다
     if (result.status === 409 && type === "already_verified") {
-      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, ticket: null, serverCopy: true });
+      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, ticket: null, serverCopy: true, elsewhere: true, file: null, contentType: null });
       return null;
     }
     this.fail(position, { kind: "upload_failed" });
@@ -700,6 +707,8 @@ export class UploadController {
     const { phase, collectionId, slots } = this.state;
     if (phase !== "uploading" || !collectionId || slots.length === 0) return;
     if (!slots.every((slot) => slot.state.kind === "verified")) return;
+    // 이 화면이 고르지 않은 사진이 확인돼 있으면 관리자가 보고 직접 완료한다
+    if (slots.some((slot) => slot.elsewhere)) return;
     await this.finalize();
   }
 
