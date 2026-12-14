@@ -86,6 +86,15 @@ def lock_collection(conn: Conn, collection_id: uuid.UUID, mode: str) -> Row | No
     ).fetchone()
 
 
+def lock_image(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID) -> Row | None:
+    """같은 슬롯의 검증·거부·다시 올리기끼리 순서를 맞춘다."""
+    return conn.execute(
+        f"select {IMAGE_COLUMNS} from app.collection_images"
+        " where id = %s and collection_id = %s for update",
+        (image_id, collection_id),
+    ).fetchone()
+
+
 def images(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
     return conn.execute(
         f"select {IMAGE_COLUMNS} from app.collection_images"
@@ -145,9 +154,10 @@ def rotate_upload(
     collection_id: uuid.UUID,
     image_id: uuid.UUID,
     old_upload_id: uuid.UUID,
-    rejection: str,
+    rejection: str | None,
 ) -> bool:
-    """거부된 시도의 경로를 버리고 새 업로드 시도로 바꾼다. 이미 바뀌었으면 False."""
+    """시도의 경로를 버리고 새 업로드 시도로 바꾼다(거부면 `rejection`, 다시 올리기면 None).
+    이미 바뀌었거나 VERIFIED면 False."""
     new_upload_id = uuid.uuid4()
     cur = conn.execute(
         "update app.collection_images set upload_id = %s, original_path = %s,"
@@ -208,11 +218,8 @@ def cancel(conn: Conn, collection_id: uuid.UUID, admin_id: uuid.UUID) -> None:
         " where id = %s",
         (admin_id, collection_id),
     )
-    conn.execute(
-        "update app.collection_images set released_at = now()"
-        " where collection_id = %s and released_at is null",
-        (collection_id,),
-    )
+    # 이미지의 released_at(중복 판정 해제)은 DB 트리거 collections_release_images가 같은
+    # 트랜잭션에서 채운다(취소 전이와 같은 규칙, T11 리뷰 S2-3)
 
 
 def object_paths(rows: Sequence[Row]) -> list[str]:

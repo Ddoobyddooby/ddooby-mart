@@ -9,6 +9,7 @@
 - 이미지 바이트는 테스트마다 다르게 만든다(sha256 중복 판정은 전역이다)
 """
 
+import hashlib
 import io
 import logging
 import os
@@ -18,7 +19,8 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, LiteralString, cast
+from urllib.parse import urlsplit
 
 import httpx2
 import psycopg
@@ -31,7 +33,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.modules.admin.dependencies import require_admin
 from app.modules.admin.repository import AdminUser
-from app.modules.collection import images, repository
+from app.modules.collection import images, repository, service
 from app.modules.collection.storage import (
     BUCKET,
     ObjectStream,
@@ -132,7 +134,16 @@ def collection_objects(collection_id: str) -> list[str]:
     return list_objects(f"originals/{collection_id}") + list_objects(f"display/{collection_id}")
 
 
+def assert_test_storage(url: str) -> None:
+    """테스트가 보내는 Storage 요청은 TEST_SUPABASE_URL 인스턴스(같은 포트의 loopback)로만."""
+    assert SUPABASE_URL
+    target, test = urlsplit(url), urlsplit(SUPABASE_URL)
+    assert target.port == test.port, "테스트 Storage 밖으로 요청하지 않는다"
+    assert target.hostname in {test.hostname, "127.0.0.1", "localhost"}
+
+
 def put(upload_url: str, data: bytes, content_type: str = "image/jpeg") -> httpx2.Response:
+    assert_test_storage(upload_url)
     with httpx2.Client(timeout=30) as client:
         return client.put(upload_url, content=data, headers={"content-type": content_type})
 
@@ -555,6 +566,7 @@ def test_storage_upload_failures_report_status_in_body(env: Env) -> None:
 @pytest.mark.parametrize("origin", ["http://127.0.0.1:3000", "http://localhost:3000"])
 def test_browser_preflight_for_signed_put_is_allowed(env: Env, origin: str) -> None:
     url = env.created()["uploads"][0]["upload_url"]
+    assert_test_storage(url)
     r = httpx2.options(
         url,
         headers={
@@ -752,11 +764,20 @@ def test_sign_failure_leaves_rows_and_retry_recovers(env: Env) -> None:
     assert len(again.json()["uploads"]) == 1
 
 
+def _public_alias(url: str) -> str:
+    """테스트 Storage와 같은 포트의 다른 loopback 이름(격리 인스턴스 밖으로 나가지 않는다)."""
+    parts = urlsplit(url)
+    alias = {"127.0.0.1": "localhost", "localhost": "127.0.0.1"}.get(parts.hostname or "")
+    host = alias or parts.hostname or ""
+    return f"{parts.scheme}://{host}:{parts.port}/"
+
+
 def test_upload_url_uses_public_base(env: Env) -> None:
     """서명 URL은 브라우저용 주소로 만들고, API 자신의 Storage 호출은 SUPABASE_URL로 한다."""
     assert SUPABASE_URL
+    public = _public_alias(SUPABASE_URL)
     settings = settings_for(env.api_login).model_copy(
-        update={"supabase_storage_public_url": "http://localhost:54321/"}
+        update={"supabase_storage_public_url": public}
     )
     with client_for(settings, env.user_id) as client:
         r = client.post(
@@ -771,7 +792,7 @@ def test_upload_url_uses_public_base(env: Env) -> None:
         assert r.status_code == 201, r.text
         env.collections.append(r.json()["collection"]["id"])
         url = r.json()["uploads"][0]["upload_url"]
-        assert url.startswith("http://localhost:54321/storage/v1/object/upload/sign/")
+        assert url.startswith(f"{public}storage/v1/object/upload/sign/")
         # 같은 Storage라 브라우저 주소로도 올라가고, API는 SUPABASE_URL로 내려받아 검증한다
         assert put(url, jpeg()).status_code == 200
         cid = r.json()["collection"]["id"]
@@ -985,3 +1006,372 @@ def test_logs_have_no_tokens_paths_or_keys(env: Env, caplog: pytest.LogCaptureFi
     assert "token=" not in text
     assert cid not in text and slot["image_id"] not in text
     assert "collection_image_rejected type=unsupported_format" in text
+
+
+# ═════════════════════════════ 리뷰 1차 회귀 (T11 리뷰 S1·S2·S3) ═════════════════════════════
+
+
+def content_bytes(env: Env, cid: str, iid: str, variant: str = "display") -> httpx2.Response:
+    return env.client.get(f"{C}/{cid}/images/{iid}/content", params={"variant": variant})
+
+
+def test_late_verify_after_finalize_keeps_display(env: Env) -> None:
+    """codex S1-2: 같은 슬롯 verify 두 건 + finalize 경합 → 둘 다 200, 파생본이 남는다."""
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    iid = slot["image_id"]
+    env.upload(slot, jpeg())
+    faulty = Faulty(real_storage())
+    early: list[httpx2.Response] = []
+
+    def other_verify_and_finalize() -> None:
+        faulty.before_upload = None  # 먼저 끝나는 검증은 끼어들기 없이
+        early.append(env.verify(cid, iid))
+        early.append(env.client.post(f"{C}/{cid}/finalize"))
+
+    faulty.before_upload = other_verify_and_finalize
+    with env.storage_override(faulty):
+        late = env.verify(cid, iid)
+    assert [r.status_code for r in early] == [200, 200]
+    assert early[1].json()["status"] == "UPLOADED"
+    assert late.status_code == 200, late.text
+    assert late.json()["status"] == "VERIFIED"
+    assert content_bytes(env, cid, iid).status_code == 200
+    assert len(collection_objects(cid)) == 2
+
+
+def test_stale_duplicate_rejection_keeps_verified_original(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """claude-review S3-1: 중복 거부 도중 막던 수집이 취소되고 같은 이미지가 다른 검증으로 통과하면
+    늦은 거부는 그 결과(200)를 주고 원본을 지우지 않는다."""
+    data = jpeg()
+    holder_cid, _ = env.uploaded(data)
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    iid = slot["image_id"]
+    env.upload(slot, data)
+    real_holder_of = repository.holder_of
+    fired: list[bool] = []
+
+    def holder_then_race(conn: Any, sha256: str, except_image: uuid.UUID) -> Any:
+        found = real_holder_of(conn, sha256, except_image)
+        if found is not None and not fired:
+            fired.append(True)
+            assert env.client.post(f"{C}/{holder_cid}/cancel").status_code == 200
+            assert env.verify(cid, iid).status_code == 200
+        return found
+
+    monkeypatch.setattr(repository, "holder_of", holder_then_race)
+    late = env.verify(cid, iid)
+    monkeypatch.undo()
+    assert fired
+    assert late.status_code == 200, late.text
+    assert env.image_row(iid)["status"] == "VERIFIED"
+    original = content_bytes(env, cid, iid, "original")
+    assert original.status_code == 200 and original.content == data
+    assert content_bytes(env, cid, iid).status_code == 200
+
+
+def test_verify_replaced_mid_flight_cleans_its_display(env: Env) -> None:
+    """검증 도중 슬롯이 replace되면 409 upload_replaced, 옛 시도의 파생본을 남기지 않는다."""
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    iid = slot["image_id"]
+    env.upload(slot, jpeg())
+    faulty = Faulty(real_storage())
+
+    def replace_now() -> None:
+        faulty.before_upload = None
+        r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})
+        assert r.status_code == 200 and r.json()["uploaded"] is False
+
+    faulty.before_upload = replace_now
+    with env.storage_override(faulty):
+        assert err(env.verify(cid, iid)) == (409, "CONFLICT", "upload_replaced")
+    assert collection_objects(cid) == []
+    assert env.image_row(iid)["status"] == "PENDING"
+
+
+# ── 이어 올리기 세 경계 (codex S1-3, claude-review 웹 S2-2) ──
+
+
+def test_resume_after_put_before_verify(env: Env) -> None:
+    key = f"t11:{secrets.token_hex(8)}"
+    first = env.create(key=key)
+    assert first.status_code == 201
+    cid, slot = first.json()["collection"]["id"], first.json()["uploads"][0]
+    iid = slot["image_id"]
+    data = jpeg()
+    env.upload(slot, data)
+    # upload-url: 503이 아니라 "이미 올라감"
+    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url")
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "image_id": iid,
+        "position": 1,
+        "uploaded": True,
+        "upload_url": None,
+        "expires_at": None,
+    }
+    # 같은 키 생성 재요청도 같은 안내
+    again = env.create(key=key)
+    assert again.status_code == 200
+    assert [(u["image_id"], u["uploaded"], u["upload_url"]) for u in again.json()["uploads"]] == [
+        (iid, True, None)
+    ]
+    verified = env.verify(cid, iid)
+    assert verified.status_code == 200
+    assert verified.json()["sha256"] == hashlib.sha256(data).hexdigest()
+
+
+def test_resume_after_lost_verify_response(env: Env) -> None:
+    key = f"t11:{secrets.token_hex(8)}"
+    first = env.create(key=key)
+    cid, slot = first.json()["collection"]["id"], first.json()["uploads"][0]
+    iid = slot["image_id"]
+    env.upload(slot, jpeg())
+    assert env.verify(cid, iid).status_code == 200  # 응답을 못 받았다고 치고 다시 들어온다
+    assert err(env.client.post(f"{C}/{cid}/images/{iid}/upload-url")) == (
+        409,
+        "CONFLICT",
+        "already_verified",
+    )
+    again = env.create(key=key)
+    assert again.status_code == 200 and again.json()["uploads"] == []
+    assert env.verify(cid, iid).status_code == 200
+
+
+def test_resume_without_object(env: Env) -> None:
+    body = env.created()
+    cid, iid = body["collection"]["id"], body["uploads"][0]["image_id"]
+    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url")
+    assert r.status_code == 200
+    assert r.json()["uploaded"] is False and r.json()["upload_url"]
+    assert err(env.verify(cid, iid)) == (409, "CONFLICT", "not_uploaded")
+
+
+def test_replace_switches_to_newly_chosen_file(env: Env) -> None:
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    iid = slot["image_id"]
+    env.upload(slot, jpeg())
+    old_path = env.image_row(iid)["original_path"]
+    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["uploaded"] is False
+    row = env.image_row(iid)
+    assert row["original_path"] != old_path and row["last_rejection"] is None
+    assert collection_objects(cid) == []  # 옛 원본은 지웠다
+    chosen = png()
+    env.upload(r.json(), chosen, "image/png")
+    verified = env.verify(cid, iid)
+    assert verified.status_code == 200
+    assert verified.json()["sha256"] == hashlib.sha256(chosen).hexdigest()
+    assert content_bytes(env, cid, iid, "original").content == chosen
+    # 검증된 슬롯은 바꿀 수 없다
+    assert err(env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})) == (
+        409,
+        "CONFLICT",
+        "already_verified",
+    )
+
+
+def test_upload_url_body_is_strict(env: Env) -> None:
+    body = env.created()
+    cid, iid = body["collection"]["id"], body["uploads"][0]["image_id"]
+    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": "yes"})
+    assert r.status_code == 422
+    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"filename": "a.jpg"})
+    assert r.status_code == 422
+
+
+# ── MPO·ICC (claude-review S2-1·S3-3) ──
+
+
+def mpo_jpeg() -> bytes:
+    """MPF(APP2)에 보조 이미지가 든 일반 JPEG(카메라 미리보기와 같은 구조)."""
+    main = picture(300, 200)
+    out = io.BytesIO()
+    main.save(out, "MPO", save_all=True, append_images=[picture(60, 40)])
+    return out.getvalue()
+
+
+def test_mpo_jpeg_is_accepted(env: Env) -> None:
+    data = mpo_jpeg()
+    assert data.startswith(b"\xff\xd8\xff")
+    with Image.open(io.BytesIO(data)) as probe:
+        assert getattr(probe, "n_frames", 1) == 2
+    cid, iid = env.uploaded(data)
+    row = env.image_row(iid)
+    assert (row["format"], row["width"], row["height"]) == ("JPEG", 300, 200)
+    assert len(collection_objects(cid)) == 2
+
+
+def fake_icc(space: bytes) -> bytes:
+    header = bytearray(128)
+    header[0:4] = (128).to_bytes(4, "big")
+    header[12:16] = b"mntr"
+    header[16:20] = space
+    header[36:40] = b"acsp"
+    return bytes(header)
+
+
+@pytest.mark.parametrize(
+    ("mode", "space", "kept"),
+    [("RGB", b"RGB ", True), ("CMYK", b"CMYK", False), ("L", b"GRAY", False)],
+)
+def test_display_keeps_only_rgb_icc(mode: str, space: bytes, kept: bool) -> None:
+    image = Image.new(mode, (40, 30))
+    data = encode(image, "JPEG", icc_profile=fake_icc(space))
+    result = images.inspect(data)
+    with Image.open(io.BytesIO(result.display_jpeg)) as display:
+        assert display.mode == "RGB"
+        icc = display.info.get("icc_profile")
+    assert (icc == fake_icc(space)) if kept else (icc is None)
+
+
+# ── 디코드 자원 (claude-review S3-2) ──
+
+
+def test_verify_busy_when_slots_are_taken(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    monkeypatch.setattr(service, "VERIFY_WAIT_SECONDS", 0.05)
+    held = [service._VERIFY_SLOTS.acquire(timeout=1) for _ in range(service.VERIFY_CONCURRENCY)]  # pyright: ignore[reportPrivateUsage]
+    try:
+        r = env.verify(cid, slot["image_id"])
+    finally:
+        for ok in held:
+            if ok:
+                service._VERIFY_SLOTS.release()  # pyright: ignore[reportPrivateUsage]
+    assert all(held)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "VERIFY_BUSY"
+    assert r.headers["retry-after"] == "5"
+    assert env.image_row(slot["image_id"])["status"] == "PENDING"
+    assert env.verify(cid, slot["image_id"]).status_code == 200  # 비면 다시 된다
+
+
+def test_verify_busy_when_decoder_is_taken(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    monkeypatch.setattr(images, "DECODE_WAIT_SECONDS", 0.05)
+    lock = images._DECODE_LOCK  # pyright: ignore[reportPrivateUsage]
+    assert lock.acquire(timeout=1)
+    try:
+        r = env.verify(cid, slot["image_id"])
+    finally:
+        lock.release()
+    assert r.status_code == 503 and r.json()["error"]["code"] == "VERIFY_BUSY"
+    assert len(collection_objects(cid)) == 1  # 원본은 그대로(거부 아님)
+
+
+def test_heic_decoder_has_fixed_libheif() -> None:
+    """CVE-2026-84383(libheif 1.22.0~1.23.1)의 수정 버전 1.23.2 이상이 로드된다(CI x64 포함)."""
+    import pillow_heif  # pyright: ignore[reportMissingTypeStubs]
+
+    info = cast(dict[str, Any], pillow_heif.libheif_info())  # pyright: ignore[reportUnknownMemberType]
+    version = tuple(int(x) for x in str(info["libheif"]).split(".")[:3])
+    assert version >= (1, 23, 2), info["libheif"]
+
+
+# ── 취소 응답·선언 (codex S3-1) ──
+
+
+def test_cancel_reports_object_deletion(env: Env) -> None:
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    with env.storage_override(Faulty(real_storage(), fail={"delete"})):
+        failed = env.client.post(f"{C}/{cid}/cancel")
+    assert failed.status_code == 200 and failed.json()["status"] == "CANCELLED"
+    assert failed.json()["objects_deleted"] is False
+    assert len(collection_objects(cid)) == 1
+    retried = env.client.post(f"{C}/{cid}/cancel")
+    assert retried.status_code == 200 and retried.json()["objects_deleted"] is True
+    assert collection_objects(cid) == []
+
+
+def test_cancel_without_storage_config_is_503(env: Env) -> None:
+    body = env.created()
+    cid = body["collection"]["id"]
+    settings = settings_for(env.api_login, None)
+    with client_for(settings, env.user_id) as client:
+        r = client.post(f"{C}/{cid}/cancel")
+    assert r.status_code == 503 and r.json()["error"]["code"] == "STORAGE_UNAVAILABLE"
+    assert env.client.get(f"{C}/{cid}").json()["status"] == "UPLOADING"
+
+
+# ── DB 제약 (codex S2-3) ──
+
+
+def _db_error(env: Env, sql: LiteralString, params: tuple[object, ...]) -> str | None:
+    with env.migration_connect() as conn:
+        try:
+            with conn.transaction():
+                conn.execute(sql, params)
+        except psycopg.errors.IntegrityError as exc:
+            return exc.diag.constraint_name
+    return None
+
+
+def test_db_requires_width_and_height_together(env: Env) -> None:
+    body = env.created()
+    iid = body["uploads"][0]["image_id"]
+    assert (
+        _db_error(env, "update app.collection_images set width = 10 where id = %s", (iid,))
+        == "collection_images_pixels_range"
+    )
+    # PENDING → VERIFIED에서 height만 빠지면(가로만 있음) 막힌다
+    body = env.created()
+    cid, pending = body["collection"]["id"], body["uploads"][0]["image_id"]
+    upload_id = env.image_row(pending)["upload_id"]
+    assert _db_error(
+        env,
+        "update app.collection_images set status = 'VERIFIED', display_path = %s,"
+        " format = 'JPEG', byte_size = 1, sha256 = %s, width = 10, height = null,"
+        " verified_at = now() where id = %s",
+        (f"display/{cid}/{pending}/{upload_id}.jpg", "0" * 64, pending),
+    ) in ("collection_images_pixels_range", "collection_images_verified_consistent")
+
+
+def test_db_release_follows_cancellation_only(env: Env) -> None:
+    data = jpeg()
+    cid, iid = env.uploaded(data)
+    assert (
+        _db_error(env, "update app.collection_images set released_at = now() where id = %s", (iid,))
+        == "collection_images_status_rules"
+    )
+    # 취소 전이가 같은 트랜잭션에서 해제한다(API가 아니라 DB 규칙)
+    with env.migration_connect() as conn:
+        conn.execute(
+            "update app.collections set status = 'CANCELLED', cancelled_at = now(),"
+            " cancelled_by = created_by where id = %s",
+            (cid,),
+        )
+    released = env.image_row(iid)["released_at"]
+    assert released is not None
+    assert (
+        _db_error(env, "update app.collection_images set released_at = null where id = %s", (iid,))
+        == "collection_images_status_rules"
+    )
+    # 해제됐으니 같은 바이트를 다른 수집에 올릴 수 있다
+    env.uploaded(data)
+
+
+def test_db_new_slot_must_be_pending_and_unreleased(env: Env) -> None:
+    body = env.created(count=1)
+    cid = body["collection"]["id"]
+    image_id, upload_id = uuid.uuid4(), uuid.uuid4()
+    path = f"originals/{cid}/{image_id}/{upload_id}"
+    assert (
+        _db_error(
+            env,
+            "insert into app.collection_images (id, collection_id, position, upload_id,"
+            " original_path, released_at) values (%s, %s, 2, %s, %s, now())",
+            (image_id, cid, upload_id, path),
+        )
+        == "collection_images_status_rules"
+    )

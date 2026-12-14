@@ -134,7 +134,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 이미지 슬롯의 서명 업로드 URL 다시 받기 */
+        /** 이미지 슬롯의 서명 업로드 URL 다시 받기(이미 올라갔으면 uploaded=true) */
         post: operations["admin_collection_upload_url_api_v1_admin_collections__collection_id__images__image_id__upload_url_post"];
         delete?: never;
         options?: never;
@@ -813,6 +813,68 @@ export interface components {
             id: string;
             /** Raw Code */
             raw_code: string;
+        };
+        /** CancelledCollection */
+        CancelledCollection: {
+            /** Cancelled At */
+            cancelled_at: string | null;
+            /**
+             * Collection Type
+             * @enum {string}
+             */
+            collection_type: "FLYER" | "RECEIPT" | "PRICE_TAG";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By Name */
+            created_by_name: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Image Count */
+            image_count: number;
+            /** Images */
+            images: components["schemas"]["CollectionImage"][];
+            /**
+             * Objects Deleted
+             * @description 이번 요청에서 Storage 객체 삭제까지 끝났는지. false면 취소는 됐고 객체는 나중에 정리된다(T14). 다시 취소하면 다시 지운다
+             */
+            objects_deleted: boolean;
+            /**
+             * Originals Delete After
+             * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
+             */
+            originals_delete_after: string | null;
+            /**
+             * Review Completed At
+             * @description 검수 완료(T16·T17). T11은 null
+             */
+            review_completed_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED";
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Store Name */
+            store_name: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Uploaded At */
+            uploaded_at: string | null;
+            /** Verified Count */
+            verified_count: number;
         };
         /** CategoryAdmin */
         CategoryAdmin: {
@@ -2435,10 +2497,9 @@ export interface components {
         UploadTarget: {
             /**
              * Expires At
-             * Format: date-time
-             * @description 참고값: 발급 시각 + 2시간(Storage 설정)
+             * @description 참고값: 발급 시각 + 2시간(Storage 설정). uploaded=true면 null
              */
-            expires_at: string;
+            expires_at: string | null;
             /**
              * Image Id
              * Format: uuid
@@ -2448,9 +2509,23 @@ export interface components {
             position: number;
             /**
              * Upload Url
-             * @description Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다
+             * @description Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다. uploaded=true면 null
              */
-            upload_url: string;
+            upload_url: string | null;
+            /**
+             * Uploaded
+             * @description true면 이 슬롯에 원본이 이미 올라가 있다(PUT 뒤 verify 전에 끊긴 경우). URL 없이 verify를 부르거나, 다른 파일로 바꾸려면 upload-url에 replace=true
+             */
+            uploaded: boolean;
+        };
+        /** UploadUrlRequest */
+        UploadUrlRequest: {
+            /**
+             * Replace
+             * @description true면 이 슬롯의 업로드 시도를 새로 만들고(옛 원본 삭제) 새 경로의 URL을 준다. 이미 올라간 파일을 다른 파일로 바꿀 때 쓴다
+             * @default false
+             */
+            replace: boolean;
         };
     };
     responses: never;
@@ -2965,7 +3040,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Collection"];
+                    "application/json": components["schemas"]["CancelledCollection"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -3022,7 +3097,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            /** @description Storage 설정 없음 (STORAGE_UNAVAILABLE). 객체 삭제 실패는 200(취소 유지) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -3220,7 +3295,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UploadUrlRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3344,7 +3423,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
+            /** @description 업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 슬롯 파일이 바뀜 (upload_replaced), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3389,7 +3468,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE) */
+            /** @description Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE), 검증 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After) */
             503: {
                 headers: {
                     [name: string]: unknown;

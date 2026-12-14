@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.core.fields import CreateModel, UtcTimestamp
 from app.modules.price.schemas import IdempotencyKey
@@ -75,15 +75,43 @@ class Collection(CollectionSummary):
     images: list[CollectionImage]
 
 
+class CancelledCollection(Collection):
+    objects_deleted: bool = Field(
+        description=(
+            "이번 요청에서 Storage 객체 삭제까지 끝났는지. "
+            "false면 취소는 됐고 객체는 나중에 정리된다(T14). 다시 취소하면 다시 지운다"
+        )
+    )
+
+
 class UploadTarget(BaseModel):
     image_id: uuid.UUID
     position: int
-    upload_url: str = Field(
+    uploaded: bool = Field(
         description=(
-            "Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다"
+            "true면 이 슬롯에 원본이 이미 올라가 있다(PUT 뒤 verify 전에 끊긴 경우). "
+            "URL 없이 verify를 부르거나, 다른 파일로 바꾸려면 upload-url에 replace=true"
         )
     )
-    expires_at: datetime = Field(description="참고값: 발급 시각 + 2시간(Storage 설정)")
+    upload_url: str | None = Field(
+        description=(
+            "Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다. "
+            "uploaded=true면 null"
+        )
+    )
+    expires_at: datetime | None = Field(
+        description="참고값: 발급 시각 + 2시간(Storage 설정). uploaded=true면 null"
+    )
+
+
+class UploadUrlRequest(CreateModel):
+    replace: StrictBool = Field(
+        default=False,
+        description=(
+            "true면 이 슬롯의 업로드 시도를 새로 만들고(옛 원본 삭제) 새 경로의 URL을 준다. "
+            "이미 올라간 파일을 다른 파일로 바꿀 때 쓴다"
+        ),
+    )
 
 
 class CollectionCreated(BaseModel):

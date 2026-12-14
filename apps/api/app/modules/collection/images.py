@@ -6,8 +6,8 @@
   Pillow는 판별한 형식의 디코더만 쓰게 한다
 - 픽셀 상한은 디코드 전에 헤더 크기로 먼저 본다(압축 폭탄)
 - 디코드는 프로세스 전체에서 한 번에 하나(메모리 상한, claude-main 확인)
-- 파생본: 회전 적용 → RGB(투명은 흰 배경) → 긴 변 최대 4096px → JPEG 품질 85.
-  ICC 프로필만 남기고 EXIF·XMP·GPS는 넣지 않는다
+- 파생본: 긴 변 최대 4096px로 축소 → 회전 적용 → RGB(투명은 흰 배경) → JPEG 품질 85.
+  RGB ICC 프로필만 남기고 EXIF·XMP·GPS는 넣지 않는다
 - 원본은 이 모듈이 바꾸지 않는다(받은 그대로 보관, 2026-12-14 사용자 결정)
 """
 
@@ -18,10 +18,10 @@ import threading
 from dataclasses import dataclass
 from typing import Literal
 
-import pi_heif  # pyright: ignore[reportMissingTypeStubs]
+import pillow_heif  # pyright: ignore[reportMissingTypeStubs]
 from PIL import Image, ImageOps
 
-pi_heif.register_heif_opener()  # pyright: ignore[reportUnknownMemberType]
+pillow_heif.register_heif_opener()  # pyright: ignore[reportUnknownMemberType]
 
 ImageFormat = Literal["JPEG", "PNG", "WEBP", "HEIC"]
 RejectionKind = Literal[
@@ -48,8 +48,14 @@ _PILLOW_FORMAT: dict[ImageFormat, str] = {
     "HEIC": "HEIF",
 }
 _DECODE_LOCK = threading.Lock()
+# 디코드 차례를 기다리는 상한. 웹 프록시의 응답 헤더 대기(15초) 안에 503을 돌려준다(리뷰 S3-2)
+DECODE_WAIT_SECONDS = 10.0
 # 디코더가 깨진 입력에 던지는 예외. 그 밖의 예외(메모리 부족 등)는 500으로 드러나게 둔다
 _DECODE_ERRORS = (OSError, ValueError, SyntaxError, EOFError, struct.error, IndexError)
+
+
+class Busy(Exception):
+    """디코드 차례를 `DECODE_WAIT_SECONDS` 안에 얻지 못했다 → 503 VERIFY_BUSY."""
 
 
 class Rejection(Exception):
@@ -99,8 +105,12 @@ def inspect(data: bytes) -> Inspected:
     fmt = sniff(data)
     if fmt is None:
         raise Rejection("unsupported_format")
-    with _DECODE_LOCK:
+    if not _DECODE_LOCK.acquire(timeout=DECODE_WAIT_SECONDS):
+        raise Busy
+    try:
         width, height, display = _decode(data, fmt)
+    finally:
+        _DECODE_LOCK.release()
     return Inspected(
         format=fmt,
         byte_size=len(data),
@@ -121,11 +131,11 @@ def _decode(data: bytes, fmt: ImageFormat) -> tuple[int, int, bytes]:
     with image:
         if image.width * image.height > MAX_PIXELS:
             raise Rejection("too_many_pixels")
-        # HEIC의 여러 이미지(연사 등)는 주 이미지만 쓴다. 움직이는 PNG·WebP는 받지 않는다
-        if fmt != "HEIC" and getattr(image, "n_frames", 1) > 1:
+        # 움직이는 PNG(APNG)·WebP만 거부한다. JPEG의 MPF 보조 이미지(카메라 미리보기·게인맵)와
+        # HEIC의 여러 이미지(연사 등)는 주 이미지만 쓴다(T11 리뷰 S2-1)
+        if fmt in ("PNG", "WEBP") and getattr(image, "n_frames", 1) > 1:
             raise Rejection("animated")
         try:
-            image.load()  # 첫 프레임 전체를 픽셀까지 읽는다(잘림·깨짐 확인)
             return _display(image)
         except Image.DecompressionBombError:
             raise Rejection("too_many_pixels") from None
@@ -134,20 +144,45 @@ def _decode(data: bytes, fmt: ImageFormat) -> tuple[int, int, bytes]:
 
 
 def _display(image: Image.Image) -> tuple[int, int, bytes]:
-    icc = image.info.get("icc_profile")
+    """주 이미지 전체를 디코드하고(잘림·깨짐 확인) 보기용 JPEG를 만든다.
+
+    메모리(T11 리뷰 S3-2): 큰 사본을 만들지 않게 **먼저 줄이고** 회전·색 변환은 작은 이미지에 한다.
+    JPEG는 DCT 축소 디코드(draft)를 쓸 수 있다 — 데이터는 끝까지 읽으므로
+    잘림은 그대로 잡힌다.
+    """
+    width, height = image.size
+    icc = _rgb_icc(image.info.get("icc_profile"))
+    if image.mode == "P":
+        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
+    if max(image.size) > DISPLAY_MAX_SIDE:
+        # JPEG는 1/2·1/4·1/8 축소 디코드(긴 변이 4096 이상으로 남는 만큼만)
+        image.draft(None, (DISPLAY_MAX_SIDE, DISPLAY_MAX_SIDE))
+        image.thumbnail(
+            (DISPLAY_MAX_SIDE, DISPLAY_MAX_SIDE), Image.Resampling.LANCZOS, reducing_gap=None
+        )
+    else:
+        image.load()
+    before = image.size
     oriented = ImageOps.exif_transpose(image)  # HEIC는 디코더가 이미 회전을 적용했다
+    if before[0] != before[1] and oriented.size == (before[1], before[0]):
+        width, height = height, width
     rgb = _to_rgb(oriented)
-    width, height = rgb.size
-    rgb.thumbnail((DISPLAY_MAX_SIDE, DISPLAY_MAX_SIDE), Image.Resampling.LANCZOS)
     # 새 이미지에 픽셀만 옮겨 원본의 info(EXIF·XMP·GPS 등)를 끊는다
     clean = Image.new("RGB", rgb.size)
     clean.paste(rgb)
     out = io.BytesIO()
     options: dict[str, object] = {"quality": DISPLAY_QUALITY, "optimize": True}
-    if isinstance(icc, bytes) and icc:
+    if icc is not None:
         options["icc_profile"] = icc
     clean.save(out, format="JPEG", **options)
     return width, height, out.getvalue()
+
+
+def _rgb_icc(icc: object) -> bytes | None:
+    """RGB 색공간 ICC만 파생본에 붙인다. CMYK·GRAY 프로필은 RGB 픽셀과 맞지 않는다(리뷰 S3-3)."""
+    if isinstance(icc, bytes) and len(icc) >= 20 and icc[16:20] == b"RGB ":
+        return icc
+    return None
 
 
 def _to_8bit(value: float) -> float:
@@ -155,8 +190,6 @@ def _to_8bit(value: float) -> float:
 
 
 def _to_rgb(image: Image.Image) -> Image.Image:
-    if image.mode == "P":
-        image = image.convert("RGBA" if "transparency" in image.info else "RGB")
     if image.mode in ("RGBA", "LA", "RGBa", "La", "PA"):
         rgba = image.convert("RGBA")
         background = Image.new("RGB", rgba.size, (255, 255, 255))

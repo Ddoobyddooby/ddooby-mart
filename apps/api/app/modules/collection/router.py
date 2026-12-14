@@ -8,7 +8,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
-from starlette.background import BackgroundTask
+from starlette.types import Receive, Scope, Send
 
 from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
@@ -16,6 +16,7 @@ from app.db.connection import AutocommitDB
 from app.modules.admin.actor import CurrentAdmin, admin_id
 from app.modules.collection import service
 from app.modules.collection.schemas import (
+    CancelledCollection,
     Collection,
     CollectionCreate,
     CollectionCreated,
@@ -24,9 +25,15 @@ from app.modules.collection.schemas import (
     CollectionSummary,
     CollectionType,
     UploadTarget,
+    UploadUrlRequest,
     Variant,
 )
-from app.modules.collection.storage import StorageDep, StorageUnavailable, storage_unavailable
+from app.modules.collection.storage import (
+    ObjectStream,
+    StorageDep,
+    StorageUnavailable,
+    storage_unavailable,
+)
 
 public_router = APIRouter()
 admin_router = APIRouter(prefix="/collections", tags=["admin-collections"])
@@ -42,6 +49,24 @@ CONTENT_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "Cross-Origin-Resource-Policy": "same-origin",
 }
+
+
+class ObjectResponse(StreamingResponse):
+    """Storage 스트림을 응답이 어떻게 끝나든(정상·클라이언트 끊김·전송 오류) 닫는다.
+
+    StreamingResponse의 background는 전송 오류 때 실행되지 않고, 청크 이터레이터의 finally는
+    이터레이터가 끝나야 실행된다(T11 리뷰 S2-2). 그래서 응답 호출 전체를 finally로 감싼다.
+    """
+
+    def __init__(self, stream: ObjectStream, media_type: str, headers: dict[str, str]) -> None:
+        super().__init__(stream.chunks(), media_type=media_type, headers=headers)
+        self._stream = stream
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._stream.close()
 
 
 def _created(result: dict[str, object], uploads: list[service.Upload]) -> CollectionCreated:
@@ -110,7 +135,7 @@ def admin_create_collection(
 @admin_router.post(
     "/{collection_id}/images/{image_id}/upload-url",
     response_model=UploadTarget,
-    summary="이미지 슬롯의 서명 업로드 URL 다시 받기",
+    summary="이미지 슬롯의 서명 업로드 URL 다시 받기(이미 올라갔으면 uploaded=true)",
     responses=error_responses(
         {
             404: NOT_FOUND,
@@ -120,9 +145,14 @@ def admin_create_collection(
     ),
 )
 def admin_collection_upload_url(
-    db: AutocommitDB, storage: StorageDep, collection_id: uuid.UUID, image_id: uuid.UUID
+    db: AutocommitDB,
+    storage: StorageDep,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    body: UploadUrlRequest | None = None,
 ) -> UploadTarget:
-    upload = service.upload_url(db, storage, collection_id, image_id)
+    replace = body.replace if body is not None else False
+    upload = service.upload_url(db, storage, collection_id, image_id, replace)
     return UploadTarget.model_validate(upload, from_attributes=True)
 
 
@@ -135,11 +165,12 @@ def admin_collection_upload_url(
             404: NOT_FOUND,
             409: NOT_UPLOADING
             + ", 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), "
+            + "슬롯 파일이 바뀜 (upload_replaced), "
             + RETRY,
             413: "15MiB 초과·픽셀 수 초과 (file_too_large, too_many_pixels)",
             415: "허용 밖 형식·움직이는 이미지 (unsupported_format, animated)",
             422: "디코드 실패 (undecodable)",
-            503: STORAGE_503,
+            503: STORAGE_503 + ", 검증 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After)",
         }
     ),
 )
@@ -166,14 +197,20 @@ def admin_finalize_collection(db: AutocommitDB, collection_id: uuid.UUID) -> Col
 
 @admin_router.post(
     "/{collection_id}/cancel",
-    response_model=Collection,
+    response_model=CancelledCollection,
     summary="업로드 중인 수집 취소(객체 삭제)",
-    responses=error_responses({404: NOT_FOUND, 409: NOT_UPLOADING + ", " + RETRY}),
+    responses=error_responses(
+        {
+            404: NOT_FOUND,
+            409: NOT_UPLOADING + ", " + RETRY,
+            503: "Storage 설정 없음 (STORAGE_UNAVAILABLE). 객체 삭제 실패는 200(취소 유지)",
+        }
+    ),
 )
 def admin_cancel_collection(
     db: AutocommitDB, storage: StorageDep, admin: CurrentAdmin, collection_id: uuid.UUID
-) -> Collection:
-    return Collection.model_validate(
+) -> CancelledCollection:
+    return CancelledCollection.model_validate(
         service.cancel(db, storage, collection_id, admin_id(db, admin))
     )
 
@@ -222,9 +259,4 @@ def admin_collection_image_content(
     else:
         # 원본은 받은 그대로라 EXIF·GPS(촬영 위치)가 들어 있을 수 있다(2026-12-14 사용자 결정)
         headers["Content-Disposition"] = f'attachment; filename="{found.filename}"'
-    return StreamingResponse(
-        stream.chunks(),
-        media_type=found.content_type,
-        headers=headers,
-        background=BackgroundTask(stream.close),
-    )
+    return ObjectResponse(stream, found.content_type, headers)

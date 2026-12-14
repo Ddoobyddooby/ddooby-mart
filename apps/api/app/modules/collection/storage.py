@@ -5,7 +5,10 @@
 - 실패·시간 초과는 `StorageUnavailable` → 503 `STORAGE_UNAVAILABLE`
 - 로그에는 동작 이름·HTTP status·예외 종류만 남긴다.
   경로(수집·이미지 id 포함)·서명 토큰·키는 남기지 않는다
-- Storage는 "객체 없음"을 HTTP 400 + 본문 `statusCode: "404"`로 답한다(storage-api v1.106.5 확인)
+- Storage는 실패를 HTTP 400 + 본문 `statusCode`(문자열)로 답한다: 객체 없음 "404", 이미 있음 "409"
+  (storage-api v1.106.5 확인)
+- 응답(헤더·오류 본문·스트림)과 클라이언트는 한 소유 범위에서 닫는다. 오류 본문을 읽다 끊겨도
+  닫고 `StorageUnavailable`이 된다(T11 리뷰 S2-2)
 """
 
 import json
@@ -36,6 +39,10 @@ class TooLarge(Exception):
     """내려받는 객체가 상한을 넘었다(그 자리에서 끊음)."""
 
 
+class AlreadyUploaded(Exception):
+    """서명하려는 경로에 객체가 이미 있다(upsert 없는 서명은 Storage가 거절한다)."""
+
+
 def storage_unavailable() -> AppError:
     return AppError(503, "STORAGE_UNAVAILABLE", DEFAULT_MESSAGES[503])
 
@@ -54,8 +61,11 @@ class ObjectStream:
             self.close()
 
     def close(self) -> None:
-        self.response.close()
-        self.client.close()
+        """여러 번 불러도 된다(정상 끝·중간 끊김·응답 뒤 정리가 모두 부른다)."""
+        try:
+            self.response.close()
+        finally:
+            self.client.close()
 
 
 class Storage(Protocol):
@@ -66,16 +76,20 @@ class Storage(Protocol):
     def open(self, path: str) -> ObjectStream | None: ...
 
 
-def _not_found(response: httpx2.Response) -> bool:
-    if response.status_code == 404:
-        return True
+def _failure(response: httpx2.Response) -> str | None:
+    """실패 원인(본문 `statusCode`, 없으면 HTTP status). 400이면 본문을 읽는다 — 읽기 오류는
+    httpx2.HTTPError로 올라가므로 부르는 쪽의 try 안에서 부른다."""
     if response.status_code != 400:
-        return False
+        return str(response.status_code)
     try:
         body: object = json.loads(response.read())
     except ValueError:
-        return False
-    return isinstance(body, dict) and cast(dict[str, object], body).get("statusCode") == "404"
+        return "400"
+    if isinstance(body, dict):
+        code = cast(dict[str, object], body).get("statusCode")
+        if isinstance(code, str):
+            return code
+    return "400"
 
 
 class SupabaseStorage:
@@ -103,12 +117,18 @@ class SupabaseStorage:
         try:
             with self._client() as client:
                 r = client.post(f"{self._base}/object/upload/sign/{BUCKET}/{path}")
+                failure = None if r.status_code == 200 else _failure(r)
         except httpx2.HTTPError as exc:
             self._fail("sign", exc)
             raise
-        if r.status_code != 200:
+        if failure == "409":
+            raise AlreadyUploaded
+        if failure is not None:
             self._fail("sign", status=r.status_code)
-        url = r.json().get("url")
+        try:
+            url = r.json().get("url")
+        except ValueError:
+            self._fail("sign", status=r.status_code)
         if not isinstance(url, str) or not url.startswith("/object/upload/sign/"):
             self._fail("sign", status=r.status_code)
         assert isinstance(url, str)
@@ -121,9 +141,9 @@ class SupabaseStorage:
                 self._client() as client,
                 client.stream("GET", f"{self._base}/object/{BUCKET}/{path}") as r,
             ):
-                if _not_found(r):
-                    return None
                 if r.status_code != 200:
+                    if _failure(r) == "404":
+                        return None
                     self._fail("download", status=r.status_code)
                 data = bytearray()
                 for chunk in r.iter_bytes(CHUNK):
@@ -165,22 +185,34 @@ class SupabaseStorage:
             self._fail("delete", status=r.status_code)
 
     def open(self, path: str) -> ObjectStream | None:
+        """200이면 열린 스트림(넘겨받은 쪽이 닫는다). 그 밖에는 여기서 닫고 None 또는 실패."""
         client = self._client()
+        response: httpx2.Response | None = None
         try:
             request = client.build_request("GET", f"{self._base}/object/{BUCKET}/{path}")
-            r = client.send(request, stream=True)
+            response = client.send(request, stream=True)
+            if response.status_code == 200:
+                return ObjectStream(response, client)
+            failure = _failure(response)  # 오류 본문 읽기도 이 범위에서 닫힌다
         except httpx2.HTTPError as exc:
-            client.close()
+            _close(response, client)
             self._fail("open", exc)
             raise
-        stream = ObjectStream(r, client)
-        if _not_found(r):
-            stream.close()
+        except BaseException:
+            _close(response, client)
+            raise
+        _close(response, client)
+        if failure == "404":
             return None
-        if r.status_code != 200:
-            stream.close()
-            self._fail("open", status=r.status_code)
-        return stream
+        self._fail("open", status=response.status_code)
+
+
+def _close(response: httpx2.Response | None, client: httpx2.Client) -> None:
+    try:
+        if response is not None:
+            response.close()
+    finally:
+        client.close()
 
 
 def get_storage(settings: Annotated[Settings, Depends(get_settings)]) -> Storage:

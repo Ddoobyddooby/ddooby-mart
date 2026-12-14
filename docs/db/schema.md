@@ -421,7 +421,7 @@ T04 정정 트리거가 원본을 잠그고 `superseded_at`을 채운다. 철회
 
 ## 5.1 수집·수집 이미지 (T11, 2026-12-14)
 
-> 상태: 구현(2026-12-14). API 계약은 [contract 5.5절](../api/contract.md). migration [`20261214090000_t11_collections.sql`](../../supabase/migrations/20261214090000_t11_collections.sql). 테스트 `tests/db/test_collection_api.py`·`test_collection_storage_privacy.py`, 카탈로그는 `test_privileges.py`·`test_contract.py`·`test_migration_chain.py`(T04 → T06 → T07 → T08 → T11, 임시 DB에는 `storage.buckets` 최소 대역을 만든다)
+> 상태: 구현(2026-12-14), 리뷰 1차 수정 반영(미병합 migration을 고쳐 공유 DB에 재적용 — 표 2개·함수만 다시 만듦, 사전·사후 공지). API 계약은 [contract 5.5절](../api/contract.md). migration [`20261214090000_t11_collections.sql`](../../supabase/migrations/20261214090000_t11_collections.sql). 테스트 `tests/db/test_collection_api.py`·`test_collection_storage_privacy.py`, 카탈로그는 `test_privileges.py`·`test_contract.py`·`test_migration_chain.py`(T04 → T06 → T07 → T08 → T11, 임시 DB에는 `storage.buckets` 최소 대역을 만든다)
 
 PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이미지는 별도 표 `collection_images`로 둔다. `price_records.collection_item_id`는 여전히 만들지 않는다(collection_items migration에서).
 
@@ -454,21 +454,22 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `collection_id` | uuid | FK `collections` RESTRICT |
 | `position` | smallint | 1~10, `(collection_id, position)` UNIQUE(`collection_images_position_key`) |
 | `status` | text | `PENDING`·`VERIFIED`(`collection_images_status_known`) |
-| `upload_id` | uuid | 현재 업로드 시도. 검증 거부 때 새 값 |
+| `upload_id` | uuid | 현재 업로드 시도. 검증 거부·다시 올리기(replace) 때 새 값 |
 | `original_path` | text | `originals/{collection_id}/{id}/{upload_id}`와 같아야 함(`collection_images_original_path_format`) |
 | `display_path` | text | `VERIFIED`면 `display/{collection_id}/{id}/{upload_id}.jpg`, 아니면 null |
 | `format` | text | `JPEG`·`PNG`·`WEBP`·`HEIC` |
 | `byte_size` | integer | 1~15,728,640 |
 | `sha256` | text | `^[0-9a-f]{64}$` |
-| `width`, `height` | integer | > 0, `width::bigint * height` ≤ 50,000,000 |
+| `width`, `height` | integer | 둘 다 있거나 둘 다 없음. 있으면 > 0, `width::bigint * height` ≤ 50,000,000(`collection_images_pixels_range` — 한쪽만 NULL이면 범위 식이 UNKNOWN으로 통과하므로 따로 막는다, 리뷰 1차 S2-3) |
 | `verified_at` | timestamptz | |
 | `last_rejection` | text | null 또는 contract 5.5.3의 verify 거부 type |
-| `released_at` | timestamptz | 수집 취소 때 기록. 중복 판정에서 뺀다 |
+| `released_at` | timestamptz | 수집 취소 때 DB 트리거가 기록. 중복 판정에서 뺀다 |
 | `created_at`, `updated_at` | timestamptz | |
 
 - `collection_images_verified_consistent`: `VERIFIED` ⇔ `format`·`byte_size`·`sha256`·`width`·`height`·`display_path`·`verified_at`이 모두 있음. `PENDING`이면 모두 null
 - **중복 방지**: 부분 고유 인덱스 `collection_images_sha256_key` = `(sha256) where sha256 is not null and released_at is null`. 동시 verify 경합도 DB가 막는다(23505 → 409 `duplicate_image`). 보관 기한 삭제(T14) 뒤에도 행이 남아 같은 이미지를 다시 받지 않는다. 반려(T16) 수집을 풀지는 T16이 정한다
 - 슬롯 수 = `image_count`는 API가 생성 트랜잭션에서 지킨다. DB는 `UPLOADED` 전이 때 확인한다
+- 취소 전이와 중복 해제는 한 규칙(리뷰 1차 S2-3): 트리거 `collections_release_images`(AFTER UPDATE OF status, `CANCELLED`가 될 때)가 같은 트랜잭션에서 그 수집의 이미지 `released_at`을 채운다. `collection_images_status_rules`는 `released_at`이 수집이 `CANCELLED`일 때만 null → 값으로 바뀌게 하고 되돌리지 못하게 한다. 새 슬롯은 `PENDING`·미해제로만 넣는다(INSERT도 검사)
 - 트리거 `collection_images_status_rules`: `PENDING → VERIFIED`는 수집이 `UPLOADING`일 때만. `VERIFIED`가 된 검증 결과(경로·형식·크기·sha256·픽셀·시각·`last_rejection`)는 바꿀 수 없고 `released_at`만 바뀐다(보관 기한 삭제 표시는 T14가 넓힌다). `collection_id`·`position`은 불변(`collection_images_immutable_columns`)
 - 행은 지우지 않는다(취소도 상태로 남긴다)
 

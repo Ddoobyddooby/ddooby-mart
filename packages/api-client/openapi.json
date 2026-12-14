@@ -165,6 +165,153 @@
         "title": "BarcodeItem",
         "type": "object"
       },
+      "CancelledCollection": {
+        "properties": {
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "collection_type": {
+            "enum": [
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Collection Type",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Name"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "image_count": {
+            "title": "Image Count",
+            "type": "integer"
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/CollectionImage"
+            },
+            "title": "Images",
+            "type": "array"
+          },
+          "objects_deleted": {
+            "description": "이번 요청에서 Storage 객체 삭제까지 끝났는지. false면 취소는 됐고 객체는 나중에 정리된다(T14). 다시 취소하면 다시 지운다",
+            "title": "Objects Deleted",
+            "type": "boolean"
+          },
+          "originals_delete_after": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)",
+            "title": "Originals Delete After"
+          },
+          "review_completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "검수 완료(T16·T17). T11은 null",
+            "title": "Review Completed At"
+          },
+          "status": {
+            "enum": [
+              "UPLOADING",
+              "UPLOADED",
+              "CANCELLED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "verified_count": {
+            "title": "Verified Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "collection_type",
+          "store_id",
+          "store_name",
+          "status",
+          "image_count",
+          "verified_count",
+          "created_by_name",
+          "created_at",
+          "updated_at",
+          "uploaded_at",
+          "cancelled_at",
+          "review_completed_at",
+          "originals_delete_after",
+          "images",
+          "objects_deleted"
+        ],
+        "title": "CancelledCollection",
+        "type": "object"
+      },
       "CategoryAdmin": {
         "properties": {
           "active": {
@@ -4349,10 +4496,17 @@
       "UploadTarget": {
         "properties": {
           "expires_at": {
-            "description": "참고값: 발급 시각 + 2시간(Storage 설정)",
-            "format": "date-time",
-            "title": "Expires At",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "참고값: 발급 시각 + 2시간(Storage 설정). uploaded=true면 null",
+            "title": "Expires At"
           },
           "image_id": {
             "format": "uuid",
@@ -4364,18 +4518,44 @@
             "type": "integer"
           },
           "upload_url": {
-            "description": "Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다",
-            "title": "Upload Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Supabase Storage 서명 업로드 URL. 파일 바이트를 그대로 PUT. 로그에 남기지 않는다. uploaded=true면 null",
+            "title": "Upload Url"
+          },
+          "uploaded": {
+            "description": "true면 이 슬롯에 원본이 이미 올라가 있다(PUT 뒤 verify 전에 끊긴 경우). URL 없이 verify를 부르거나, 다른 파일로 바꾸려면 upload-url에 replace=true",
+            "title": "Uploaded",
+            "type": "boolean"
           }
         },
         "required": [
           "image_id",
           "position",
+          "uploaded",
           "upload_url",
           "expires_at"
         ],
         "title": "UploadTarget",
+        "type": "object"
+      },
+      "UploadUrlRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "replace": {
+            "default": false,
+            "description": "true면 이 슬롯의 업로드 시도를 새로 만들고(옛 원본 삭제) 새 경로의 URL을 준다. 이미 올라간 파일을 다른 파일로 바꿀 때 쓴다",
+            "title": "Replace",
+            "type": "boolean"
+          }
+        },
+        "title": "UploadUrlRequest",
         "type": "object"
       }
     }
@@ -5109,7 +5289,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Collection"
+                  "$ref": "#/components/schemas/CancelledCollection"
                 }
               }
             },
@@ -5183,7 +5363,7 @@
                 }
               }
             },
-            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+            "description": "Storage 설정 없음 (STORAGE_UNAVAILABLE). 객체 삭제 실패는 200(취소 유지)"
           }
         },
         "summary": "업로드 중인 수집 취소(객체 삭제)",
@@ -5471,6 +5651,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UploadUrlRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -5553,7 +5750,7 @@
             "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
           }
         },
-        "summary": "이미지 슬롯의 서명 업로드 URL 다시 받기",
+        "summary": "이미지 슬롯의 서명 업로드 URL 다시 받기(이미 올라갔으면 uploaded=true)",
         "tags": [
           "admin",
           "admin-collections"
@@ -5634,7 +5831,7 @@
                 }
               }
             },
-            "description": "업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+            "description": "업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 슬롯 파일이 바뀜 (upload_replaced), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
           },
           "413": {
             "content": {
@@ -5684,7 +5881,7 @@
                 }
               }
             },
-            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE), 검증 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After)"
           }
         },
         "summary": "올린 이미지 검증·보기용 파생본 생성",

@@ -197,6 +197,7 @@ _PUBLIC_5XX_CODES: set[str] = {
     "SERVICE_UNAVAILABLE",
     "DATABASE_UNAVAILABLE",
     "STORAGE_UNAVAILABLE",  # T11: Supabase Storage 장애·시간 초과
+    "VERIFY_BUSY",  # T11: 이미지 검증 차례를 기다리다 시간 초과(Retry-After)
 }
 
 

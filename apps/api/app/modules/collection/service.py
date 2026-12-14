@@ -4,12 +4,17 @@
 실패 순서별 잔여물과 청소 담당은 contract 5.5.5절이다. 이 모듈의 순서 규칙:
 
 - 생성: DB 커밋 → 서명 발급(실패하면 503, 행은 남는다. 같은 키로 다시 생성하면 URL을 새로 준다)
-- 검증 거부: DB(`upload_id` 교체) 커밋 → 옛 객체 삭제(실패해도 거부 응답, 고아는 T14)
-- 검증 성공: 파생본 저장 → DB 커밋(실패하면 503, 다시 검증하면 같은 경로에 덮어쓴다)
+- 검증 거부: DB(`upload_id` 교체) 커밋 → 옛 객체 삭제(실패해도 거부 응답, 고아는 T14).
+  교체하지 못했으면 다시 읽고, DB가 가리키는 경로는 지우지 않는다
+- 검증 성공: 파생본 저장 → 잠금 안에서 현재 상태 확인 → DB 커밋(실패하면 503, 다시 검증하면
+  같은 경로에 덮어쓴다). 이미 같은 시도가 VERIFIED면 그 결과(200), 시도가 바뀌었거나 취소됐으면
+  방금 만든 파생본만 지운다
+- 다시 올리기(replace): DB(`upload_id` 교체) 커밋 → 옛 원본 삭제 → 새 경로 서명
 - 취소: DB 커밋 → 객체 삭제(실패해도 200, 다시 취소하면 다시 지운다)
 """
 
 import logging
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -25,6 +30,7 @@ from app.db.locks import lock_store
 from app.modules.collection import images, repository
 from app.modules.collection.schemas import CollectionCreate
 from app.modules.collection.storage import (
+    AlreadyUploaded,
     Storage,
     StorageUnavailable,
     TooLarge,
@@ -132,10 +138,13 @@ def _status(conn: Conn, collection_id: uuid.UUID) -> str:
 
 @dataclass(frozen=True)
 class Upload:
+    """슬롯 하나의 업로드 안내. `uploaded`면 원본이 이미 있다 → URL 없이 verify를 부른다."""
+
     image_id: uuid.UUID
     position: int
-    upload_url: str
-    expires_at: datetime
+    upload_url: str | None
+    expires_at: datetime | None
+    uploaded: bool
 
 
 def _sign(storage: Storage, rows: list[Row]) -> list[Upload]:
@@ -144,16 +153,20 @@ def _sign(storage: Storage, rows: list[Row]) -> list[Upload]:
         if row["status"] != "PENDING":
             continue
         path = row["original_path"]
+        position = row["position"]
+        image_id = row["id"]
         assert isinstance(path, str)
+        assert isinstance(position, int) and isinstance(image_id, uuid.UUID)
         issued = datetime.now(UTC)
         try:
             url = storage.sign_upload(path)
+        except AlreadyUploaded:
+            # PUT은 끝났고 verify 전에 끊긴 슬롯(T11 리뷰 S1-3). 같은 경로엔 다시 올릴 수 없다
+            uploads.append(Upload(image_id, position, None, None, True))
+            continue
         except StorageUnavailable:
             raise storage_unavailable() from None
-        position = row["position"]
-        image_id = row["id"]
-        assert isinstance(position, int) and isinstance(image_id, uuid.UUID)
-        uploads.append(Upload(image_id, position, url, issued + UPLOAD_URL_LIFETIME))
+        uploads.append(Upload(image_id, position, url, issued + UPLOAD_URL_LIFETIME, False))
     return uploads
 
 
@@ -234,32 +247,79 @@ def create(
     return result, uploads, created
 
 
+def _already_verified() -> AppError:
+    return _error(
+        409, "CONFLICT", ["path", "image_id"], "이미 검증된 이미지입니다.", "already_verified"
+    )
+
+
 def upload_url(
-    conn: Conn, storage: Storage, collection_id: uuid.UUID, image_id: uuid.UUID
+    conn: Conn,
+    storage: Storage,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    replace: bool,
 ) -> Upload:
+    """슬롯의 업로드 안내.
+
+    `replace`면 새 시도(`upload_id`)로 바꾸고 옛 원본을 지운 뒤 새 URL을 준다.
+    """
     row = _image_or_404(conn, collection_id, image_id)
     if _status(conn, collection_id) != "UPLOADING":
         raise not_uploading()
     if row["status"] != "PENDING":
-        raise _error(
-            409,
-            "CONFLICT",
-            ["path", "image_id"],
-            "이미 검증된 이미지입니다.",
-            "already_verified",
-        )
+        raise _already_verified()
+    if replace:
+        upload_id = row["upload_id"]
+        assert isinstance(upload_id, uuid.UUID)
+        with transient_errors(), conn.transaction():
+            rotated = repository.rotate_upload(conn, collection_id, image_id, upload_id, None)
+        if rotated:
+            old = row["original_path"]
+            assert isinstance(old, str)
+            _delete_quietly(storage, [old], "replace")
+        row = _image_or_404(conn, collection_id, image_id)
+        if row["status"] != "PENDING":
+            raise _already_verified()  # 바꾸기 전에 다른 검증이 통과시켰다
     return _sign(storage, [row])[0]
 
 
 # ───────────────────────────── 검증 ─────────────────────────────
 
+# 프로세스당 동시에 내려받기·디코드하는 verify 수와 그 차례를 기다리는 상한(T11 리뷰 S3-2).
+# 내려받은 원본(최대 15MiB)을 든 채 줄 서는 요청이 쌓이지 않게 하고, 웹 프록시의 응답 헤더 대기
+# (15초) 안에 503을 돌려준다
+VERIFY_CONCURRENCY = 2
+VERIFY_WAIT_SECONDS = 10.0
+_VERIFY_SLOTS = threading.BoundedSemaphore(VERIFY_CONCURRENCY)
 
-def _delete_quietly(storage: Storage, paths: list[str], action: str) -> None:
+
+def verify_busy() -> AppError:
+    return AppError(503, "VERIFY_BUSY", DEFAULT_MESSAGES[503], headers={"Retry-After": "5"})
+
+
+def _delete_quietly(storage: Storage, paths: list[str], action: str) -> bool:
+    """지웠으면 True. 실패해도 응답은 그대로 둔다. 남은 객체는 T14 청소 대상(contract 5.5.5절)."""
     try:
         storage.delete(paths)
     except StorageUnavailable:
-        # 응답은 그대로 둔다. 남은 객체는 T14 청소 대상(contract 5.5.5절)
         logger.warning("collection_objects_left action=%s count=%d", action, len(paths))
+        return False
+    return True
+
+
+def _replaced(current: Row) -> AppError:
+    """이 검증이 읽은 시도가 그사이 바뀌었다(다른 검증의 거부 또는 replace)."""
+    kind = current["last_rejection"]
+    if current["status"] == "PENDING" and isinstance(kind, str):
+        return rejection_error(kind)  # 같은 바이트면 같은 판정이다
+    return _error(
+        409,
+        "CONFLICT",
+        ["path", "image_id"],
+        "이 슬롯의 파일이 바뀌었습니다. 다시 올리세요.",
+        "upload_replaced",
+    )
 
 
 def _reject(
@@ -269,20 +329,32 @@ def _reject(
     kind: str,
     extra_paths: list[str] | None = None,
     **extra: object,
-) -> AppError:
+) -> Row:
+    """거부: 시도를 바꾸고(DB 커밋) 옛 시도의 객체를 지운다. 거부면 AppError를 던진다.
+
+    시도를 바꾸지 못했으면 다시 읽는다. 같은 시도가 그사이 VERIFIED가 됐으면(중복을 막던 수집이
+    취소된 경우 등) 그 결과를 돌려주고 **아무것도 지우지 않는다** — DB가 가리키는 경로다(리뷰 S3-1).
+    """
     collection_id, image_id, upload_id = row["collection_id"], row["id"], row["upload_id"]
     assert isinstance(collection_id, uuid.UUID) and isinstance(image_id, uuid.UUID)
     assert isinstance(upload_id, uuid.UUID)
     with transient_errors(), conn.transaction():
-        repository.rotate_upload(conn, collection_id, image_id, upload_id, kind)
+        rotated = repository.rotate_upload(conn, collection_id, image_id, upload_id, kind)
+    if not rotated:
+        current = _image_or_404(conn, collection_id, image_id)
+        if current["upload_id"] == upload_id and current["status"] == "VERIFIED":
+            if _status(conn, collection_id) == "CANCELLED":
+                raise not_uploading()
+            return current
     path = row["original_path"]
     assert isinstance(path, str)
+    # 여기 온 경로는 모두 옛 upload_id의 것이라 DB가 가리키지 않는다
     _delete_quietly(storage, [path, *(extra_paths or [])], "reject")
     logger.info("collection_image_rejected type=%s", kind)
-    return rejection_error(kind, **extra)
+    raise rejection_error(kind, **extra)
 
 
-def _duplicate(conn: Conn, storage: Storage, row: Row, sha256: str, extra: list[str]) -> AppError:
+def _duplicate(conn: Conn, storage: Storage, row: Row, sha256: str, extra: list[str]) -> Row:
     image_id = row["id"]
     assert isinstance(image_id, uuid.UUID)
     holder = repository.holder_of(conn, sha256, image_id)
@@ -304,16 +376,30 @@ def verify(conn: Conn, storage: Storage, collection_id: uuid.UUID, image_id: uui
         return row  # 같은 결과(확정 뒤 재시도 포함)
     if status != "UPLOADING":
         raise not_uploading()
+    if not _VERIFY_SLOTS.acquire(timeout=VERIFY_WAIT_SECONDS):
+        raise verify_busy()
+    try:
+        return _verify(conn, storage, row)
+    finally:
+        _VERIFY_SLOTS.release()
+
+
+def _verify(conn: Conn, storage: Storage, row: Row) -> Row:
+    collection_id, image_id = row["collection_id"], row["id"]
     path, upload_id = row["original_path"], row["upload_id"]
+    assert isinstance(collection_id, uuid.UUID) and isinstance(image_id, uuid.UUID)
     assert isinstance(path, str) and isinstance(upload_id, uuid.UUID)
 
     try:
         data = storage.download(path, images.MAX_BYTES)
     except TooLarge:
-        raise _reject(conn, storage, row, "file_too_large") from None
+        return _reject(conn, storage, row, "file_too_large")
     except StorageUnavailable:
         raise storage_unavailable() from None
     if data is None:
+        current = _image_or_404(conn, collection_id, image_id)
+        if current["upload_id"] != upload_id:
+            raise _replaced(current)
         raise _error(
             409,
             "CONFLICT",
@@ -324,10 +410,12 @@ def verify(conn: Conn, storage: Storage, collection_id: uuid.UUID, image_id: uui
     try:
         checked = images.inspect(data)
     except images.Rejection as rejected:
-        raise _reject(conn, storage, row, rejected.kind) from None
+        return _reject(conn, storage, row, rejected.kind)
+    except images.Busy:
+        raise verify_busy() from None
 
     if repository.holder_of(conn, checked.sha256, image_id) is not None:
-        raise _duplicate(conn, storage, row, checked.sha256, [])
+        return _duplicate(conn, storage, row, checked.sha256, [])
 
     display = repository.display_path(collection_id, image_id, upload_id)
     try:
@@ -342,26 +430,36 @@ def verify(conn: Conn, storage: Storage, collection_id: uuid.UUID, image_id: uui
         "width": checked.width,
         "height": checked.height,
     }
+    # 잠금 안에서 읽은 현재 슬롯·수집 상태로 결과와 정리를 정한다(T11 리뷰 S1-2).
+    # 수집은 FOR SHARE(취소·확정과 순서를 맞춘다), 슬롯은 FOR UPDATE(같은 슬롯 검증끼리)
+    outcome: Row | AppError
     try:
         with transient_errors(), conn.transaction():
-            # 취소와 겹치면 취소가 먼저 끝나기를 기다린 뒤 상태를 본다(contract 5.5.5절)
             locked = repository.lock_collection(conn, collection_id, "share")
-            if locked is None or locked["status"] != "UPLOADING":
-                # 방금 저장한 파생본은 DB가 가리키지 않으므로 지운다(실패하면 T14)
-                _delete_quietly(storage, [display], "cancelled_during_verify")
-                raise not_uploading()
-            changed = repository.mark_verified(conn, collection_id, image_id, upload_id, values)
+            current = repository.lock_image(conn, collection_id, image_id)
+            if locked is None or current is None:
+                raise not_found()
+            if current["upload_id"] != upload_id:
+                outcome = _replaced(current)  # 이 파생본의 경로는 DB가 가리키지 않는다
+            elif locked["status"] == "CANCELLED":
+                outcome = not_uploading()  # 취소가 이미 지운 뒤 다시 생긴 파생본
+            elif current["status"] == "VERIFIED":
+                # 같은 시도를 다른 검증이 먼저 통과시켰다(확정까지 끝났을 수 있다).
+                # 같은 바이트라 같은 경로에 같은 파생본이다 — DB가 가리키므로 지우지 않는다
+                return current
+            else:
+                repository.mark_verified(conn, collection_id, image_id, upload_id, values)
+                outcome = _image_or_404(conn, collection_id, image_id)
     except psycopg.errors.UniqueViolation as exc:
         if exc.diag.constraint_name != "collection_images_sha256_key":
             raise
         # 같은 바이트의 다른 검증이 먼저 커밋했다
-        raise _duplicate(conn, storage, row, checked.sha256, [display]) from None
-    current = _image_or_404(conn, collection_id, image_id)
-    if not changed and current["status"] != "VERIFIED":
-        # 같은 이미지의 다른 검증이 시도를 바꿨다(거부). 같은 바이트면 같은 판정이다
-        raise not_uploading()
+        return _duplicate(conn, storage, row, checked.sha256, [display])
+    if isinstance(outcome, AppError):
+        _delete_quietly(storage, [display], "stale_verify")
+        raise outcome
     logger.info("collection_image_verified format=%s", checked.format)
-    return current
+    return outcome
 
 
 # ───────────────────────────── 확정·취소 ─────────────────────────────
@@ -403,8 +501,8 @@ def cancel(
         if locked["status"] == "UPLOADING":
             repository.cancel(conn, collection_id, admin_id)
     paths = repository.object_paths(repository.images(conn, collection_id))
-    _delete_quietly(storage, paths, "cancel")
-    return detail(conn, collection_id)
+    deleted = _delete_quietly(storage, paths, "cancel")
+    return {**detail(conn, collection_id), "objects_deleted": deleted}
 
 
 # ───────────────────────────── 바이트 ─────────────────────────────

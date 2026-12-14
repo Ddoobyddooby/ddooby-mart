@@ -101,9 +101,10 @@ create table app.collection_images (
   constraint collection_images_byte_size_range
     check (byte_size is null or byte_size between 1 and 15728640),
   constraint collection_images_sha256_format check (sha256 is null or sha256 ~ '^[0-9a-f]{64}$'),
+  -- 둘 다 없거나 둘 다 있다. 한쪽만 NULL이면 범위 식이 UNKNOWN이 되어 통과하므로 따로 막는다
   constraint collection_images_pixels_range check (
-    (width is null and height is null)
-    or (width > 0 and height > 0 and width::bigint * height <= 50000000)),
+    (width is null) = (height is null)
+    and (width is null or (width > 0 and height > 0 and width::bigint * height <= 50000000))),
   constraint collection_images_last_rejection_known check (
     last_rejection is null or last_rejection in (
       'file_too_large', 'too_many_pixels', 'unsupported_format', 'animated', 'undecodable',
@@ -114,6 +115,7 @@ create table app.collection_images (
     and (status = 'VERIFIED') = (byte_size is not null)
     and (status = 'VERIFIED') = (sha256 is not null)
     and (status = 'VERIFIED') = (width is not null)
+    and (status = 'VERIFIED') = (height is not null)
     and (status = 'VERIFIED') = (display_path is not null)
     and (status = 'VERIFIED') = (verified_at is not null))
 );
@@ -121,7 +123,7 @@ comment on table app.collection_images is '수집의 이미지 슬롯. 생성 �
 comment on column app.collection_images.upload_id is
   '현재 업로드 시도. 검증에서 거부되면 새 값으로 바꾸고 옛 경로 객체는 지운다';
 comment on column app.collection_images.released_at is
-  '수집 취소 시각. 있으면 sha256 중복 판정에서 빠진다';
+  '수집 취소 시각. 있으면 sha256 중복 판정에서 빠진다. 수집이 CANCELLED로 바뀔 때 트리거가 채운다';
 
 -- 같은 이미지(바이트)는 취소되지 않은 수집에 한 번만(같은 수집 안 포함). 동시 검증 경합도 여기서 막힌다
 create unique index collection_images_sha256_key on app.collection_images (sha256)
@@ -170,14 +172,52 @@ create trigger collections_status_transition
   before update of status on app.collections
   for each row execute function app.collections_status_transition();
 
--- 이미지: PENDING → VERIFIED는 수집이 업로드 중일 때만. VERIFIED가 된 검증 결과는 바꾸지 않는다
--- (released_at만 바뀔 수 있다. 보관 기한 삭제 표시는 T14가 넓힌다).
+-- 취소 전이와 중복 해제는 한 규칙: 수집이 CANCELLED가 되면 같은 트랜잭션에서 모든 이미지를 해제한다
+create function app.collections_release_images()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  update app.collection_images set released_at = now()
+   where collection_id = new.id and released_at is null;
+  return null;
+end
+$$;
+
+create trigger collections_release_images
+  after update of status on app.collections
+  for each row
+  when (new.status = 'CANCELLED' and old.status is distinct from 'CANCELLED')
+  execute function app.collections_release_images();
+
+-- 이미지: 새 슬롯은 PENDING·미해제. PENDING → VERIFIED는 수집이 업로드 중일 때만.
+-- VERIFIED가 된 검증 결과는 바꾸지 않는다(released_at만 바뀔 수 있다). released_at은 수집 취소
+-- 때만 채워지고 되돌리지 않는다. 보관 기한 삭제 표시는 T14가 넓힌다.
 create function app.collection_images_status_rules()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
+  if tg_op = 'INSERT' then
+    if new.status <> 'PENDING' or new.released_at is not null then
+      raise exception 'new collection image must be pending and unreleased'
+        using errcode = 'integrity_constraint_violation',
+              constraint = 'collection_images_status_rules';
+    end if;
+    return new;
+  end if;
+  -- 중복 해제(released_at)는 수집이 CANCELLED일 때만 생기고 되돌리지 않는다
+  if new.released_at is distinct from old.released_at and (
+    old.released_at is not null
+    or not exists (
+      select 1 from app.collections c where c.id = new.collection_id and c.status = 'CANCELLED')
+  ) then
+    raise exception 'released_at follows collection cancellation only'
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'collection_images_status_rules';
+  end if;
   if old.status = 'VERIFIED' and (
     new.status, new.upload_id, new.original_path, new.display_path, new.format, new.byte_size,
     new.sha256, new.width, new.height, new.verified_at, new.last_rejection
@@ -201,11 +241,12 @@ end
 $$;
 
 create trigger collection_images_status_rules
-  before update on app.collection_images
+  before insert or update on app.collection_images
   for each row execute function app.collection_images_status_rules();
 
 revoke all on function app.collections_status_transition() from public;
 revoke all on function app.collection_images_status_rules() from public;
+revoke all on function app.collections_release_images() from public;
 
 -- ───────────────────────────── 권한·RLS ─────────────────────────────
 
