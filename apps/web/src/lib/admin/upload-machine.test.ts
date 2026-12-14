@@ -821,7 +821,7 @@ describe("취소 결과 표시(리뷰 S2-5)", () => {
 
 describe("overallProgress", () => {
   it("확인 끝난 장과 올리는 중인 장을 합친다", () => {
-    const base = { imageId: null, file: null, contentType: null, ticket: null, uploaded: false, replace: false, serverCopy: false };
+    const base = { imageId: null, file: null, contentType: null, ticket: null, uploaded: false, replace: false, serverCopy: false, attemptId: null, putAttemptId: null };
     expect(
       overallProgress([
         { ...base, position: 1, state: { kind: "verified" } },
