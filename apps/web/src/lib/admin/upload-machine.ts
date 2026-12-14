@@ -678,7 +678,7 @@ export class UploadController {
     }));
     const result = await this.deps.api.cancel(collectionId, this.abort.signal);
     if (result.ok) {
-      this.set({ phase: "cancelled", collection: result.data, objectsDeleted: result.data.objects_deleted ?? null });
+      this.set({ phase: "cancelled", collection: result.data, objectsDeleted: result.data.objects_deleted });
       return;
     }
     if (result.status === 409 && errorType(result.error) === "not_uploading") return this.set({ phase: "stale" });

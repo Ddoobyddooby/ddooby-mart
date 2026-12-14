@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ApiErrorBody } from "./api";
 import type { CallResult, CollectionsApi, PutFile, PutResult } from "./collections-client";
-import type { AdminCollection, AdminCollectionImage, CollectionUpload } from "./collections-types";
+import type { AdminCollection, AdminCollectionImage, CancelledCollection, CollectionUpload } from "./collections-types";
 import { storageCodeOf } from "./collections-client";
 import { UploadController, classifyPut, overallProgress, type MachineDeps } from "./upload-machine";
 
@@ -37,6 +37,8 @@ function collection(count: number, status: AdminCollection["status"] = "UPLOADIN
   };
 }
 
+const cancelled = (objectsDeleted: boolean): CancelledCollection => ({ ...collection(1, "CANCELLED"), images: [image(1)], objects_deleted: objectsDeleted });
+
 const ticket = (n: number, expiresAt = LATER, token = `t${n}`): CollectionUpload => ({
   image_id: imageId(n),
   position: n,
@@ -64,7 +66,7 @@ function setup(overrides: Partial<CollectionsApi> = {}, put?: PutFile, extra: Pa
     uploadUrl: vi.fn(async (_id, imgId) => ok(ticket(Number(imgId.slice(-2)), LATER, "fresh"))),
     verify: vi.fn(async (_id, imgId) => ok(image(Number(imgId.slice(-2)), "VERIFIED"))),
     finalize: vi.fn(async () => ok(collection(1, "UPLOADED"))),
-    cancel: vi.fn(async () => ok(collection(1, "CANCELLED"))),
+    cancel: vi.fn(async () => ok(cancelled(true))),
     ...overrides,
   };
   const putImpl: PutFile =
@@ -477,7 +479,7 @@ const deps = (api: Partial<CollectionsApi>, put: PutFile = vi.fn(async () => ({ 
     uploadUrl: vi.fn(async (_id, imgId) => ok(ticket(Number(imgId.slice(-2)), LATER, "fresh"))),
     verify: vi.fn(async (_id, imgId) => ok(image(Number(imgId.slice(-2)), "VERIFIED"))),
     finalize: vi.fn(async () => ok(collection(1, "UPLOADED"))),
-    cancel: vi.fn(async () => ok({ ...collection(1, "CANCELLED"), objects_deleted: true })),
+    cancel: vi.fn(async () => ok(cancelled(true))),
     ...api,
   },
   put,
@@ -750,20 +752,12 @@ describe("취소 결과 표시(리뷰 S2-5)", () => {
   it("취소는 됐지만 삭제 실패(objects_deleted=false)면 그대로 알린다", async () => {
     const d = deps({
       uploadUrl: vi.fn(async () => ok(uploadedTicket(1))),
-      cancel: vi.fn(async () => ok({ ...collection(1, "CANCELLED"), objects_deleted: false })),
+      cancel: vi.fn(async () => ok(cancelled(false))),
     });
     const controller = UploadController.forExisting(d, collection(1));
     await controller.resume();
     await controller.cancel();
     expect(controller.getState()).toMatchObject({ phase: "cancelled", objectsDeleted: false });
-  });
-
-  it("응답에 삭제 결과가 없으면 모름(null)", async () => {
-    const { controller } = setup({ cancel: vi.fn(async () => ok(collection(1, "CANCELLED"))) }, vi.fn(() => new Promise<PutResult>(() => {})));
-    void controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
-    await vi.waitFor(() => expect(kinds(controller)).toEqual(["uploading"]));
-    await controller.cancel();
-    expect(controller.getState()).toMatchObject({ phase: "cancelled", objectsDeleted: null });
   });
 });
 

@@ -6,8 +6,8 @@
  */
 import { parseErrorBody, type ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
-import { parseCollection, parseCreated, parseImage, parseUpload, type UploadContentType } from "@/lib/admin/collections";
-import type { AdminCollection, AdminCollectionImage, CollectionCreateBody, CollectionUpload } from "@/lib/admin/collections-types";
+import { parseCancelled, parseCollection, parseCreated, parseImage, parseUpload, type UploadContentType } from "@/lib/admin/collections";
+import type { AdminCollection, AdminCollectionImage, CancelledCollection, CollectionCreateBody, CollectionUpload, UploadUrlBody } from "@/lib/admin/collections-types";
 
 export type CallResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number | null; error: ApiErrorBody | null };
 
@@ -18,7 +18,7 @@ export type CollectionsApi = {
   uploadUrl(collectionId: string, imageId: string, options: { replace: boolean }, signal?: AbortSignal): Promise<CallResult<CollectionUpload>>;
   verify(collectionId: string, imageId: string, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
   finalize(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
-  cancel(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
+  cancel(collectionId: string, signal?: AbortSignal): Promise<CallResult<CancelledCollection>>;
 };
 
 const BASE = "/api/v1/admin/collections";
@@ -57,12 +57,12 @@ export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fet
     get: (id, signal) => (ids(id) ? call(fetchImpl, "GET", `/${id}`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
     uploadUrl: (id, imageId, options, signal) =>
       ids(id, imageId)
-        ? call(fetchImpl, "POST", `/${id}/images/${imageId}/upload-url`, parseUpload, options.replace ? { replace: true } : undefined, signal)
+        ? call(fetchImpl, "POST", `/${id}/images/${imageId}/upload-url`, parseUpload, options.replace ? ({ replace: true } satisfies UploadUrlBody) : undefined, signal)
         : Promise.resolve(BAD_ID),
     verify: (id, imageId, signal) =>
       ids(id, imageId) ? call(fetchImpl, "POST", `/${id}/images/${imageId}/verify`, parseImage, undefined, signal) : Promise.resolve(BAD_ID),
     finalize: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/finalize`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
-    cancel: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/cancel`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
+    cancel: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/cancel`, parseCancelled, undefined, signal) : Promise.resolve(BAD_ID)),
   };
 }
 

@@ -9,6 +9,7 @@ import {
   isTrustedUploadUrl,
   parseCollection,
   parseCollectionPage,
+  parseCancelled,
   parseCreated,
   parseUpload,
   resolveContentType,
@@ -147,6 +148,13 @@ describe("응답 파싱", () => {
     expect(parseCreated({ collection, uploads: [upload] })).toBeNull();
   });
 
+  it("취소 응답은 objects_deleted(boolean)와 images가 있어야 한다", () => {
+    const cancelled = { ...collection, status: "CANCELLED", images: [image(1)] };
+    expect(parseCancelled({ ...cancelled, objects_deleted: false })?.objects_deleted).toBe(false);
+    expect(parseCancelled(cancelled)).toBeNull();
+    expect(parseCancelled({ ...collection, status: "CANCELLED", objects_deleted: true })).toBeNull();
+  });
+
   it("업로드 대상: uploaded=true면 URL·만료가 null(확인만), false면 둘 다 있어야 한다", () => {
     const base = { image_id: image(1).id, position: 1 };
     expect(parseUpload({ ...base, uploaded: true, upload_url: null, expires_at: null })).toEqual({ ...base, uploaded: true, upload_url: null, expires_at: null });
@@ -166,6 +174,8 @@ describe("응답 파싱", () => {
   it("파싱 결과는 api-client 생성 타입(별칭)이다", () => {
     expectTypeOf(parseCollection).returns.toEqualTypeOf<(Schema<"CollectionSummary"> & { images?: Schema<"Collection">["images"] }) | null>();
     expectTypeOf(parseCreated).returns.toEqualTypeOf<{ collection: Schema<"CollectionSummary"> & { images?: Schema<"Collection">["images"] }; uploads: Schema<"UploadTarget">[] } | null>();
+    expectTypeOf(parseUpload).returns.toEqualTypeOf<Schema<"UploadTarget"> | null>();
+    expectTypeOf(parseCancelled).returns.toEqualTypeOf<Schema<"CancelledCollection"> | null>();
     // 상세(Collection)는 목록 항목 자리에 그대로 넣을 수 있다
     expectTypeOf<Schema<"Collection">>().toExtend<NonNullable<ReturnType<typeof parseCollection>>>();
   });

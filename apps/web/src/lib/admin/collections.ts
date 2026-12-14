@@ -6,7 +6,7 @@
  */
 import type { ApiErrorBody } from "@/lib/admin/api";
 import { UUID_PATTERN, isUuid } from "@/lib/admin/catalog";
-import type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload, RejectionType } from "@/lib/admin/collections-types";
+import type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CancelledCollection, CollectionUpload, RejectionType } from "@/lib/admin/collections-types";
 
 export type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload, RejectionType };
 
@@ -179,6 +179,13 @@ export function parseUpload(raw: unknown): CollectionUpload | null {
   }
   if (typeof raw.upload_url !== "string" || typeof raw.expires_at !== "string") return null;
   return raw as unknown as CollectionUpload;
+}
+
+export function parseCancelled(raw: unknown): CancelledCollection | null {
+  if (!isRecord(raw) || typeof raw.objects_deleted !== "boolean") return null;
+  const collection = parseCollection(raw);
+  if (!collection?.images) return null;
+  return { ...collection, images: collection.images, objects_deleted: raw.objects_deleted };
 }
 
 export function parseCreated(raw: unknown): { collection: AdminCollection; uploads: CollectionUpload[] } | null {
