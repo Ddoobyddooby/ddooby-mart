@@ -32,6 +32,8 @@ DOMAIN_TABLES = (
     "price_sources",
     "promotions",
     "price_records",
+    "collections",  # T11
+    "collection_images",  # T11
 )
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")

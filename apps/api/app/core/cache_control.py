@@ -22,7 +22,9 @@ class NoStoreMiddleware:
         async def send_no_store(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
-                headers["Cache-Control"] = "no-store"
+                # 이미 no-store를 담은 값(예: 수집 이미지 바이트의 "private, no-store", T11)은 둔다
+                if "no-store" not in headers.get("Cache-Control", "").lower():
+                    headers["Cache-Control"] = "no-store"
             await send(message)
 
         await self.app(scope, receive, send_no_store)

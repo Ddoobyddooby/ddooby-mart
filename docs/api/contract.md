@@ -9,7 +9,7 @@
 | 항목 | 규칙 | 상태 |
 |---|---|---|
 | 버전 | 도메인 API는 `/api/v1` 아래. 상태 확인은 버전 밖 `/health/*` | T03 확정 |
-| 형식 | 요청·응답 본문은 JSON(`application/json; charset=utf-8`). 업로드(T11)는 별도 | T03 확정 |
+| 형식 | 요청·응답 본문은 JSON(`application/json; charset=utf-8`). 예외: 수집 이미지는 브라우저가 Storage에 직접 올리고, 이미지 바이트 조회는 이미지 응답이다(5.5절, T11) | T03 확정 |
 | 필드 이름 | `snake_case`. TS 타입은 OpenAPI에서 생성(T10)하므로 클라이언트에서 다시 바꾸지 않는다 | T03 제안 |
 | 시각 | ISO 8601, 시간대 포함(예: `2026-12-10T09:00:00+09:00`). 날짜만 필요하면 `YYYY-MM-DD` | T03 제안 |
 | 금액·단가·비율 | JSON에서는 **숫자만 담은 문자열**. 저장·계산은 KRW 정수/Decimal 그대로. 형식은 1.1절 | **확정(2026-12-10 사용자)**, 소수 자릿수는 1.1절(T09 확정) |
@@ -55,7 +55,7 @@
 |---|---|
 | `code` | 클라이언트가 분기에 쓰는 값. 대문자 스네이크. **공개한 뒤 의미를 바꾸지 않는다** |
 | `message` | 사람이 읽는 한국어 설명. 문구는 바뀔 수 있으니 분기에 쓰지 않는다 |
-| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). T08 가격·행사 오류는 `existing_price_id`·`latest_price_id`·`new_promotion_id`·`price_ids`가 붙을 수 있다(5.3절). 다른 오류에는 이 키들이 없다 |
+| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). T08 가격·행사 오류는 `existing_price_id`·`latest_price_id`·`new_promotion_id`·`price_ids`가 붙을 수 있다(5.3절). T11 수집 오류는 `existing_collection_id`·`existing_image_id`·`image_ids`가 붙을 수 있다(5.5절). 다른 오류에는 이 키들이 없다 |
 | `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
 
 - **5xx 응답의 `message`는 항상 status별 기본 문구**다. `HTTPException(500, detail=...)`의 detail, `AppError` 5xx의 message·details는 응답에 싣지 않는다(내부 문자열이 섞일 수 있음). `AppError` 5xx의 `code`는 **등록된 공개 코드**(아래 표)일 때만 유지하고, 등록되지 않은 값은 형식이 맞아도 상태별 기본 코드로 바꾼다. 로그에도 등록된 코드만 남긴다(미등록이면 `code_registered=False`와 대체 코드). 4xx `AppError`의 `code`는 형식(`[A-Z][A-Z0-9_]{0,63}`)만 본다.
@@ -66,6 +66,8 @@
 | `INTERNAL_ERROR` | 500 (기타 5xx 기본) | 서버 내부 오류 |
 | `SERVICE_UNAVAILABLE` | 503 기본 | 일시 장애 |
 | `DATABASE_UNAVAILABLE` | 503 | DB 장애를 모듈 경계에서 바꾼 것 |
+| `STORAGE_UNAVAILABLE` | 503 | Supabase Storage 장애·시간 초과·설정 없음을 모듈 경계에서 바꾼 것 (T11, 5.5절) |
+| `VERIFY_BUSY` | 503 | 수집 이미지 검증 차례를 기다리다 시간 초과. `Retry-After: 5` (T11 리뷰 1차, 5.5절) |
 
 새 5xx 코드는 이 표에 적고 `app.core.errors.register_error_codes()`로 등록한다.
 - 예상할 수 있는 의존성 오류(DB·외부 API 장애)는 각 모듈의 경계에서 잡아, 고정 문구의 `AppError`(예: `503 DATABASE_UNAVAILABLE`)로 바꾼다.
@@ -88,8 +90,8 @@
 | 404 | `NOT_FOUND` | 없는 경로·리소스. 비공개·미승인 데이터도 공개 API에서는 404로 숨긴다 |
 | 405 | `METHOD_NOT_ALLOWED` | 경로는 있지만 메서드가 다름. `Allow` 헤더 포함 |
 | 409 | `CONFLICT` 또는 도메인 코드 | 현재 상태와 충돌(중복 바코드, 이미 철회·공개된 항목) |
-| 413 | `PAYLOAD_TOO_LARGE` | 업로드 크기 초과 (T11) |
-| 415 | `UNSUPPORTED_MEDIA_TYPE` | 업로드 형식 불가 (T11) |
+| 413 | `PAYLOAD_TOO_LARGE` | 업로드한 이미지의 크기·픽셀 수 초과 (T11, 5.5절 verify) |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | 업로드한 이미지 형식 불가 (T11, 5.5절 verify) |
 | 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
 | 429 | `RATE_LIMITED` | 빈도 제한 (PLAN 3.3, 구현 시점 미정) |
 | 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
@@ -492,6 +494,233 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 
 **로더**(읽기 전용, `load_comparison_input(conn, product_id, region_id, now)`): 기준 상품 id·지역 id → 상품군의 상품 전부(실효 기준량·텍스트 키) + 요청 지역 마트의 정정 체인 최신본(철회된 최신본, 실효 비활성 매핑 기록 포함 — 제외 사유용). now는 `compare`에 넘기는 값과 같아야 한다. **읽기 범위**(리뷰 1차 S2-1): (1) `observed_at ≥ now − 168시간`(경계 포함), (2) now가 연결 행사 기간 안인 행사가(관측 나이 무관), (3) 그 밖의 기록은 (마트별 상품, 가격 묶음)마다 (a) 재확인 표시 가능한 최신본 = 철회 아님 ∧ 기록 기간이 now에 ACTIVE(`valid_from` 없음 또는 ≤ now, `valid_until` 없음 또는 > now) 중 가장 최근 1건("재확인 필요" 표시, 재리뷰 2) + (b) 전체 중 가장 최근 1건(감사, a와 같으면 1건)(관측 시각 내림차순 → id, 재리뷰 1 S2-R1-1). 비활성 매핑 기록도 같은 범위다. 창 밖의 만료·시작 전 가격은 (b)일 때만 읽는다(더 최근 기록이 있으면 읽지 않음). 창 하한은 엔진과 같은 상수(`STALE_AFTER`)로 Python에서 절대 시각을 계산해 넘긴다. SQL은 세션 `TimeZone`에 기대는 날짜·interval 계산을 하지 않는다(재리뷰 1 S1-R1-1: `interval '7 days'`는 일광 절약 시간 지역에서 168시간이 아니다). 미래 관측 경계(+5분)와 KST 날짜는 엔진(Python)에서만 계산한다. **시각 정규화**(재리뷰 2): 로더·`compare`는 받은 now를 먼저 UTC로 바꾸고, 엔진은 기록의 관측·기간·행사 기간 시각도 UTC로 바꾼 뒤 계산한다(같은 `ZoneInfo`끼리의 뺄셈·비교는 벽시계 연산이라 일광 절약 시간에 한 시간이 어긋난다). KST 날짜만 고정 +09:00으로 변환한다. 가격 체크는 시각을 쓰지 않는다. 22,000건(마트 20 × 상품 10 × 110일) 측정에서 1,800건만 읽고 DB 실행 약 41ms(전체 읽기 121ms). 기존 인덱스 `price_records_store_product_observed_idx`를 써서 새 인덱스는 두지 않았다. **한 SQL 문장**이라 어느 격리 수준에서든 한 스냅숏이다(중간에 커밋된 정정·기준량 변경이 섞이지 않는다). 쓰기·행 잠금·새 DB 객체 없음, `app_api`의 기존 SELECT 권한만 쓴다. 기준 상품이 없으면 `None`, 지역이 없으면 기록이 빈 입력.
 
+## 5.5 수집 이미지 업로드 (T11, 2026-12-14 사용자 결정 + claude-main 기술 결정·확인)
+
+> 상태: 확정·구현(2026-12-14). 1단계 초안의 제안은 claude-main이 모두 채택했다(서명 URL 2시간 + upsert 없음 + 시도 id 경로, 이미지별 verify, `collection_type`, `STORAGE_UNAVAILABLE`, 같은 수집 안 중복 포함, 제안 값 전부, pi-heif(리뷰 1차에서 pillow-heif로 교체), httpx, 썸네일 없음, 출처 연결은 T17). 리뷰 1차(2026-12-14) 반영: 이어 올리기(`uploaded`·`replace`), 잠금 안 상태로 verify 결과 결정, `VERIFY_BUSY`, `objects_deleted`. 재리뷰 1 반영: 업로드 시도 식별자 `attempt_id`(verify·replace 필수, 잠금 안 대조), cancel의 수집 prefix 전체 삭제·재확인. 구현 `app/modules/collection/`, 테스트 `tests/db/test_collection_api.py`·`test_collection_storage_privacy.py`
+
+관리자가 전단지·영수증·가격표 이미지를 올린다. **수집 1건 = 이미지 1~10장**(전단지 여러 페이지를 한 단위로 검수, 사용자 결정). 이미지는 모두 비공개이고 관리자만 본다. AI 추출(T13)·마스킹(T12)·처리 상태(T14)는 이 절 밖이다. 이 절의 엔드포인트는 외부 AI를 부르지 않는다.
+
+공통: 모두 **관리자 전용**(`admin_api`, `Cache-Control: no-store`). 요청 단위 트랜잭션이 아니라 autocommit + 쓰기마다 짧은 트랜잭션(5.5.4), 40001·40P01 → 409 `["body"]` type `retry`(5.3절과 같음). 작성자는 로그인한 관리자.
+
+### 5.5.1 흐름과 제한값
+
+1. **생성** `POST /admin/collections` → 수집(`UPLOADING`) + 이미지 슬롯마다 서명 업로드 URL
+2. **업로드** 브라우저가 슬롯마다 서명 URL에 파일을 `PUT`(Supabase Storage로 직접. API·웹 프록시를 거치지 않는다)
+3. **검증** `POST /admin/collections/{id}/images/{image_id}/verify` → API가 그 이미지 하나를 검사하고 보기용 파생본을 만든다(`VERIFIED`)
+4. **확정** `POST /admin/collections/{id}/finalize` → 모든 이미지가 `VERIFIED`면 수집이 `UPLOADED`
+
+- 실패 슬롯은 URL을 다시 받아(`.../upload-url`) 2·3을 반복한다. 업로드 중인 수집은 취소(`.../cancel`)할 수 있다
+- **직접 업로드 근거**(claude-main 결정 1): 웹 프록시 본문 상한 1MB와 배포 호스팅(R01 미정)의 요청 본문 제한에 막히지 않는다. Storage 비밀 키는 API에만 있다
+- **검증을 이미지마다 나눈 이유**(claude-main 초안 "finalize에서 한꺼번에 검증"의 대안, 채택): finalize 한 요청이 최대 10 × 15MiB를 내려받아 디코드하면 배포 호스팅의 요청 시간·메모리 한도(R01 미정)에 걸리기 쉽다. 이미지마다 검증하면 한 요청이 15MiB 1장만 다루고, 웹이 올린 직후 그 이미지의 오류를 바로 보여 줄 수 있고, 재시도 단위도 이미지 하나가 된다. finalize는 상태 확인과 전환만 한다
+
+| 항목 | 값 | 근거 |
+|---|---|---|
+| 형식 | JPEG·PNG·WebP·HEIC(HEIF 컨테이너의 HEVC 이미지) | 사용자 결정. AVIF 등 다른 HEIF 계열은 거부 |
+| 파일 크기 | 1바이트 ~ **15MiB**(15,728,640바이트) | 사용자 결정(파일당 15MB). 버킷 `file_size_limit`과 검증이 같은 값 |
+| 픽셀 수 | 가로 × 세로 ≤ **50,000,000** | 압축 폭탄 방지. 휴대폰 50MP 모드(8160 × 6120 = 49.9M)까지 받는다. 200MP 모드 원본은 거부(웹이 안내). 디코드 피크 메모리(최대 RSS 증가, 2026-12-14 macOS 실측, 축소 먼저 적용 뒤): 50MP JPEG 약 0.4GB, 50MP RGBA PNG 약 0.6GB, 25MP HEIC 약 0.55GB(수정 전 0.64~0.8GB). 디코드는 프로세스당 1개라 이 값 + 내려받은 원본(최대 15MiB × 동시 verify 2)이 R01 메모리 입력값이다 |
+| 이미지 수 | 수집당 1~10 | 사용자 결정 |
+| 서명 업로드 URL 수명 | **2시간**(Supabase Storage 설정값, 요청마다 정할 수 없음) | 아래 "서명 URL" |
+
+**서명 URL**(claude-main 결정 1의 "짧은 만료(예 10분)"는 지킬 수 없음 — 확인 결과, 아래 방식 채택)
+- Supabase Storage의 서명 업로드 토큰은 **버킷·경로·upsert 여부·만료만** 담는다. 만료는 서버 설정 `UPLOAD_SIGNED_URL_EXPIRATION_TIME`(로컬 storage-api v1.106.5에서 7200초 확인, 호스팅도 2시간)이고 요청마다 줄일 수 없다. 크기·MIME은 토큰에 묶이지 않고 업로드 때 **버킷 설정**으로만 막힌다
+- 그래서 수명 대신 경로로 묶는다:
+  - 토큰은 **upsert 없이** 발급한다. 객체가 이미 있는 경로에는 다시 올릴 수 없으므로(Storage 409), 검증을 마친 원본을 같은 토큰이나 유출된 URL로 덮어쓸 수 없다
+  - 객체 경로에 **업로드 시도 id**(`upload_id`)를 넣는다. 검증에서 거부된 객체는 지우고 슬롯의 `upload_id`를 새로 만든다. 이전 토큰으로 옛 경로에 다시 올려도 DB가 가리키지 않는 고아 객체일 뿐이다(T14가 치운다)
+  - 응답의 `expires_at`은 API가 발급 시각 + 2시간으로 계산한 **참고값**이다. 웹은 그 전에 업로드를 끝내고, 지나면 URL을 다시 받는다
+- 서명 URL·토큰은 로그에 남기지 않는다(API·웹 모두)
+
+### 5.5.2 엔드포인트
+
+| 요청 | 본문·조건 | 성공 |
+|---|---|---|
+| `POST /admin/collections` | `{collection_type, store_id, image_count, idempotency_key}` | 201 `{collection, uploads}`. 같은 키·같은 본문이면 200(같은 수집, `PENDING` 슬롯만 다시 안내 — 원본이 이미 있으면 `uploaded: true`) |
+| `GET /admin/collections?collection_type&store_id&status&limit&cursor` | — | 200 목록. `created_at` desc, id. 커서 종류 `admin-collections` |
+| `GET /admin/collections/{id}` | — | 200 수집 + `images`(순서대로) |
+| `POST /admin/collections/{id}/images/{image_id}/upload-url` | 본문 없음 또는 `{replace: bool, attempt_id: uuid}`(replace 기본 false, strict. replace=true면 attempt_id 필수, 없으면 422) | 200 업로드 항목 1개(아래, 현재 시도의 `attempt_id` 포함). `PENDING` 슬롯만. 원본이 이미 있으면 `uploaded: true`(URL 없음 → verify). `replace: true`면 수집 → 슬롯 순으로 잠그고 `UPLOADING`·`PENDING`·`attempt_id` = 현재 시도를 한 트랜잭션에서 확인한 뒤 새 시도를 만들고(옛 원본 삭제) 새 경로 URL. 현재 시도가 아니면 409 `attempt_mismatch`(URL·새 시도 값을 주지 않는다), 취소가 먼저면 409 `not_uploading`(경로 그대로) |
+| `POST /admin/collections/{id}/images/{image_id}/verify` | `{attempt_id: uuid}` 필수(검증할 업로드 시도 = 그 파일을 올린 업로드 항목의 `attempt_id`) | 200 이미지(`VERIFIED`). 같은 시도가 이미 `VERIFIED`면 같은 결과 200(확정 뒤 재시도 포함. 취소된 수집은 409 `not_uploading`). `attempt_id`가 현재 시도가 아니면 409 `attempt_mismatch`(그 시도가 거부돼 바뀐 경우는 그 거부 type) — **다른 파일을 확정하지 않는다** |
+| `POST /admin/collections/{id}/finalize` | 본문 없음 | 200 수집(`UPLOADED`). 이미 `UPLOADED`면 200 |
+| `POST /admin/collections/{id}/cancel` | 본문 없음 | 200 수집(`CANCELLED`) + `objects_deleted: bool`(이번 요청 끝에 이 수집의 객체가 **하나도 남지 않았음**을 확인했는지 — 과거 시도 포함). 이미 `CANCELLED`면 200(남은 객체 삭제를 다시 시도) |
+| `GET /admin/collections/{id}/images/{image_id}/content?variant=display\|original` | `variant` 기본 `display` | 200 이미지 바이트(아래 "바이트 응답") |
+
+- `collection_type`: `FLYER`·`RECEIPT`·`PRICE_TAG`(가격 출처 `source_type`과 같은 값. 이름은 `source_type`·`price_type`과 맞춤)
+- `store_id`: 필수. 없으면 422 `["body","store_id"]` type `missing`, 실효 비활성(마트·지역)이면 type `inactive`(지역 → 마트 `FOR SHARE` 잠금 뒤 판정, 5.3절과 같음)
+- `image_count`: 정수 1~10(밖이면 422, pydantic 기본 type). 문자열·실수(`"3"`·`2.0`)도 422(strict)
+- 모르는 필드는 422(`extra="forbid"`). 예: `filename`
+- `idempotency_key`: 8~128자 `[A-Za-z0-9._:-]`(5.3절과 같음). 같은 키·다른 본문은 409 `["body","idempotency_key"]` type `idempotency_mismatch`. 같은 키를 동시에 보내도 201은 하나
+- 수집에 가격 출처(`price_sources`)를 연결하는 일은 공개 흐름(T17)에서 정한다(claude-main 확인. 1단계 제안: 수집마다 같은 유형·마트의 출처 1개)
+- 원래 파일 이름은 **받지 않는다**(본문에 필드가 없다. 개인정보가 섞일 수 있음). 웹도 Storage 경로·메타데이터에 넣지 않는다
+
+**응답 모양**
+
+```json
+{
+  "collection": {
+    "id": "…", "collection_type": "RECEIPT", "store_id": "…", "store_name": "OO마트",
+    "status": "UPLOADING", "image_count": 2, "verified_count": 0,
+    "created_by_name": "운영자", "created_at": "…Z", "updated_at": "…Z",
+    "uploaded_at": null, "cancelled_at": null,
+    "review_completed_at": null, "originals_delete_after": null,
+    "images": [
+      { "id": "…", "position": 1, "status": "PENDING", "format": null, "byte_size": null,
+        "width": null, "height": null, "sha256": null, "verified_at": null, "last_rejection": null }
+    ]
+  },
+  "uploads": [
+    { "image_id": "…", "position": 1, "attempt_id": "…", "uploaded": false, "upload_url": "https://…/storage/v1/object/upload/sign/collection-images/originals/…?token=…", "expires_at": "…Z" },
+    { "image_id": "…", "position": 2, "attempt_id": "…", "uploaded": true, "upload_url": null, "expires_at": null }
+  ]
+}
+```
+
+- 목록 항목은 `images`가 없는 수집 모양(`verified_count`로 진행 표시). 상세·verify·finalize·cancel 응답의 이미지 항목은 위 모양
+- `format`: `JPEG`·`PNG`·`WEBP`·`HEIC`(매직 바이트와 디코드로 판별한 값. 업로드 Content-Type이 아니다). `width`·`height`: 회전(EXIF orientation)을 적용한 뒤의 픽셀 크기. `sha256`: 원본 바이트의 소문자 16진수 64자
+- `last_rejection`: 마지막 검증 거부의 type(아래 오류 표) 또는 null. 슬롯이 다시 `PENDING`이 된 이유를 웹이 보여 준다
+
+**이어 올리기**(T11 리뷰 1차 S1-3·웹 S2-2, 2026-12-14 확정)
+- 서명은 upsert 없이 발급하므로 원본이 이미 있는 경로에는 Storage가 서명을 거절한다(400 + 본문 `statusCode: "409"`). 이건 장애가 아니라 "이미 올라감"이라 503이 아니라 업로드 항목 `uploaded: true`(URL·만료 null)로 답한다. 생성 재요청과 upload-url이 같은 모양이다
+- 세 경계: (1) PUT 성공·verify 전 → `uploaded: true` → verify 200. (2) verify 성공·응답 소실 → 슬롯 `VERIFIED` → upload-url 409 `already_verified`, 생성 재요청의 `uploads`에서 빠짐, verify 다시 200. (3) 객체 없음 → `uploaded: false` + 새 URL, verify는 409 `not_uploaded`
+- **업로드 시도 식별자 `attempt_id`**(재리뷰 1 S1-3): 업로드 항목마다 그 시도의 `attempt_id`(= 슬롯 `upload_id`, `uploaded: true`여도 그 시도의 값)를 준다. 웹은 파일을 올린 항목의 `attempt_id`를 그 파일과 묶어 두고 verify·replace에 그대로 보낸다. 서버는 처음 읽을 때와 마지막 잠금 때 현재 시도와 대조한다
+- 사용자가 **다른 파일을 새로 고르면** `upload-url {replace: true, attempt_id: <지금 알고 있는 시도>}` → 받은 새 항목의 URL로 PUT → 그 항목의 `attempt_id`로 verify. 파일을 새로 고르지 않은 재진입은 `upload-url`(replace 없이)로 현재 시도를 받아 verify부터(이때 확정되는 것은 이미 올라가 있는 파일이다)
+- **409 `attempt_mismatch`는 자동 재검증 금지 신호**다: 다른 화면·탭이 이 슬롯을 바꿨다. 웹은 현재 시도로 다시 verify하지 말고 멈춰 사용자에게 파일을 다시 고르게 한다(다시 고르면 replace). 같은 `attempt_id`로 재시도해도 같은 409다. 이렇게 하면 서버가 확정하는 파일은 그 시도를 받은 화면이 올린 파일이다(테스트 `test_replace_before_verify_never_confirms_other_file`·`test_replace_during_verify_never_confirms_other_file`·`test_concurrent_replace_loser_gets_no_url`)
+- replace와 진행 중인 verify가 겹치면 verify는 409 `attempt_mismatch`로 끝나고 자기 파생본을 지운다
+
+**웹 업로드 규칙**(claude-1용)
+- `PUT upload_url`, 본문 = 파일 바이트 그대로(멀티파트 아님), `Content-Type` = `image/jpeg`·`image/png`·`image/webp`·`image/heic`·`image/heif` 중 하나. 브라우저가 형식을 비워 주면(HEIC에서 흔함) 확장자로 정하고, 그래도 모르면 올리지 않고 안내한다. `x-upsert` 헤더를 보내지 않는다
+- **Storage가 직접 답하는 실패**(로컬 storage-api v1.106.5 실측, 테스트 `test_storage_upload_failures_report_status_in_body`): **HTTP status는 모두 400**이고 원인은 JSON 본문 `statusCode`(문자열)·`error`에 있다. 2절 오류 모양이 아니다. 웹은 본문 `statusCode`로 분기하고, 본문이 없거나 숫자가 아니면 HTTP status를 쓴다(호스팅 Storage 버전이 실제 status를 줄 수 있어서)
+
+  | 상황 | HTTP | 본문 `statusCode` · `error` | 웹 처리 |
+  |---|---|---|---|
+  | 토큰 만료·변조 | 400 | `"400"` · `InvalidJWT` | upload-url로 URL을 다시 받아 1회 재시도 |
+  | 허용 밖 Content-Type(빈 값·`application/octet-stream` 포함) | 400 | `"415"` · `invalid_mime_type` | 형식 안내(재시도 없음) |
+  | 15MiB 초과(버킷 한도) | 400 | `"413"` · `Payload too large` | 크기 안내(재시도 없음) |
+  | 같은 경로에 이미 객체 있음 | 400 | `"409"` · `Duplicate` | 이미 올라간 슬롯 → verify를 부른다 |
+- **CORS**(실측, 테스트 `test_browser_preflight_for_signed_put_is_allowed`): 로컬 Storage는 `PUT` + `content-type` 사전 요청을 `127.0.0.1:3000`·`localhost:3000` 모두 허용한다(`Access-Control-Allow-Origin: *`). 실패 응답에도 CORS 헤더가 있어 브라우저가 본문을 읽을 수 있다
+- **서명 URL의 주소**: API 설정 `SUPABASE_STORAGE_PUBLIC_URL`(없으면 `SUPABASE_URL`)로 만든다. **웹 `NEXT_PUBLIC_SUPABASE_URL`과 같은 origin이어야 한다**(`127.0.0.1`과 `localhost`는 다른 origin. 웹은 다른 origin의 URL로 올리지 않는다). API 자신의 Storage 호출은 늘 `SUPABASE_URL`로 한다(배포에서 내부 주소를 쓸 수 있게). 테스트 `test_upload_url_uses_public_base`
+- **verify 시간**(2026-12-14 로컬 Apple Silicon 측정, 내려받기 + 디코드·파생본 + 파생본 저장): 14.3MB HEIC(5000×5000 잡음, 최악 비트레이트) 1.5~1.7초, 50MP HEIC(7000×7000) 0.8초. 디코드는 프로세스당 1개라 **여러 verify를 동시에 보내면 줄을 선다**(10장 동시면 마지막 응답까지 약 15초). 웹은 verify를 순서대로(동시 1~2개) 부른다. 배포 CPU에서의 시간은 R01에서 다시 잰다
+- 업로드가 끝나면 그 이미지의 verify를 부른다. 전부 `VERIFIED`가 되면 finalize
+- CSP `connect-src`에 Supabase Storage 출처가 필요하다
+
+**검증(verify)이 하는 일** — 이미지 하나, 순서대로
+
+1. 수집이 `UPLOADING`이고 이미지가 `PENDING`인지 본다
+2. Storage에서 현재 경로의 원본을 내려받는다(서버 비밀 키). 없으면 409 `not_uploaded`. 15MiB를 넘는 바이트가 오면 그 자리에서 끊고 413
+3. **매직 바이트**로 형식을 판별한다(Content-Type·확장자는 보지 않는다). JPEG `FF D8 FF`, PNG `89 50 4E 47 0D 0A 1A 0A`, WebP `RIFF????WEBP`, HEIC = ISO BMFF `ftyp` 박스의 major·compatible brand에 `heic`·`heix`·`heim`·`heis`가 있음. 그 밖(AVIF `avif`, GIF, PDF 등)은 415
+4. 헤더의 픽셀 크기로 상한을 먼저 본다(디코드 전) → 413 `too_many_pixels`. Pillow 자체 폭탄 검사(`MAX_IMAGE_PIXELS`)는 끈다: 상한~2배를 경고로만 알려 경고를 오류로 바꾸는 실행에서 500이 되기 때문이다. 이 검사가 그 역할을 한다
+5. **실제 디코드**(Pillow 13.0.0, HEIC는 pillow-heif 1.9.0 — 번들 libheif 1.23.7·libde265 1.1.3. pi-heif 1.4.0은 libheif 1.23.0이 CVE-2026-84383(1.22.0~1.23.1 힙 범위 밖 쓰기) 영향이고 유지보수가 끝나 교체, 리뷰 1차 S1-1. 로드된 libheif ≥ 1.23.2를 테스트 `test_heic_decoder_has_fixed_libheif`가 CI x64에서도 확인. Pillow에는 판별한 형식의 디코더만 쓰게 한다). 주 이미지 전체를 픽셀까지 읽는다. 깨짐·잘림·헤더와 다른 형식이면 422 `undecodable`. 여러 프레임인 **WebP·PNG(APNG)만** 415 `animated`. JPEG의 MPF 보조 이미지(카메라 미리보기·게인맵, Pillow가 MPO로 여는 일반 사진)와 HEIC의 보조 이미지는 무시하고 주 이미지만 쓴다(리뷰 1차 S2-1)
+6. sha256을 계산하고 **중복**을 본다: 취소되지 않은 다른 이미지(같은 수집 포함)에 같은 값이 있으면 409 `duplicate_image`. 이 조회를 통과한 뒤 같은 바이트의 다른 검증이 먼저 커밋하면 8의 DB 고유 인덱스(`collection_images_sha256_key`)가 막고 같은 409가 된다(방금 만든 파생본도 지운다)
+7. **보기용 파생본**을 만든다: 긴 변 최대 4096px로 먼저 축소(확대하지 않음, 메모리) → 회전 적용 → RGB(투명은 흰 배경) → JPEG 품질 85. **RGB 색공간 ICC 프로필만** 남긴다(CMYK·GRAY 프로필은 RGB 픽셀과 맞지 않아 뺀다, 리뷰 1차 S3-3). EXIF·XMP·GPS 등 메타데이터는 모두 뺀다. `display/` 경로에 저장(같은 `upload_id`면 덮어쓰기)
+8. 수집 행 `FOR SHARE`, 슬롯 행 `FOR UPDATE`로 잠그고 **잠금 안에서 읽은 현재 상태**로 정한다(리뷰 1차 S1-2): 슬롯의 `upload_id`가 요청의 `attempt_id`와 다르면 방금 만든 파생본을 지우고 409(`last_rejection`이 있으면 그 거부, 없으면 `attempt_mismatch`). 1단계(처음 읽기)에서도 같은 대조를 해서 다르면 내려받지 않고 409. 수집이 취소됐으면 파생본을 지우고 409 `not_uploading`. 같은 시도가 이미 `VERIFIED`면(다른 verify가 먼저 통과, 확정까지 끝났어도) **아무것도 지우지 않고** 200 — 같은 바이트라 같은 경로에 같은 파생본이고 DB가 가리킨다. 아니면 `VERIFIED`로 바꾼다
+
+- 3~6에서 거부하면 슬롯의 `upload_id`를 새로 만든 뒤(`last_rejection` 기록, DB 커밋) **옛 원본 객체를 지우고** 오류로 답한다. 웹은 URL을 다시 받아 올린다. `upload_id`를 바꾸지 못했으면(다른 요청이 먼저 바꿈) 다시 읽고, 같은 시도가 그사이 `VERIFIED`가 됐으면(중복을 막던 수집이 취소된 경우 등) 그 결과 200을 주고 지우지 않는다(리뷰 1차 S3-1). DB가 가리키는 경로는 어느 경우에도 지우지 않는다
+- 같은 바이트는 항상 같은 결과다(결정적. 예외는 `duplicate_image`로, 막던 수집이 취소되면 바뀐다)
+- 처리 동시성: 프로세스당 verify 2개(`VERIFY_CONCURRENCY`, 내려받기·디코드), 그중 디코드 1개. 차례를 10초(`VERIFY_WAIT_SECONDS`·`DECODE_WAIT_SECONDS`) 안에 못 얻으면 503 `VERIFY_BUSY` + `Retry-After: 5`(웹 프록시 헤더 대기 15초 안에 답하기 위해, 리뷰 1차 S3-2). 배포 사양에 맞춘 재조정은 R01
+- 원본은 **받은 그대로** 보관한다(EXIF·GPS 포함, 2026-12-14 사용자 결정). 메타데이터는 보기용 파생본에서만 뺀다
+
+**finalize** — 모든 이미지가 `VERIFIED`면 `UPLOADED`, `uploaded_at` 기록. 아니면 409 `images_not_verified` + `image_ids`(아직 `PENDING`인 이미지). 다른 작업은 하지 않는다
+
+**cancel** — `UPLOADING`만. DB를 먼저 `CANCELLED`로 커밋한 뒤 그 수집의 객체를 **모두** 지운다: DB의 현재 경로 + Storage 목록으로 찾은 `originals/{id}/`·`display/{id}/` 아래 전부(replace·거부 때 지우지 못한 과거 시도의 원본, 남은 파생본, 옛 토큰 고아 포함). 지운 뒤 다시 목록을 봐서 비어 있을 때만 `objects_deleted: true`. 목록·삭제가 실패하거나 남은 것이 있으면 200 + `false`(웹은 "취소됨"과 "사진까지 삭제됨"을 구분해 보여 준다, 재리뷰 1 S2-5). 남은 객체는 다시 cancel하거나 T14가 지운다. 취소된 수집의 이미지는 중복 판정에서 빠진다 — `released_at`은 DB 트리거 `collections_release_images`가 취소 전이와 같은 트랜잭션에서 채운다. Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`)이 없으면 핸들러 전에 503 `STORAGE_UNAVAILABLE`(취소 안 됨). `UPLOADED` 이후의 취소·반려는 T14·T16이 정한다
+
+**바이트 응답**(`.../content`) — API가 Storage에서 읽어 그대로 흘려보낸다. 서명 다운로드 URL은 쓰지 않는다(링크가 새면 로그인 없이 열린다, claude-main 결정 2e)
+
+| 헤더 | `display` | `original` |
+|---|---|---|
+| `Content-Type` | `image/jpeg` | 판별한 형식(`image/jpeg`·`image/png`·`image/webp`·`image/heic`) |
+| `Content-Disposition` | `inline` | `attachment; filename="<image_id>.<jpg\|png\|webp\|heic>"`(원래 파일 이름 아님) |
+| 공통 | `Cache-Control: private, no-store` · `X-Content-Type-Options: nosniff` · `Content-Security-Policy: default-src 'none'; sandbox` · `Cross-Origin-Resource-Policy: same-origin` | |
+
+- **`variant=original`은 받은 그대로라 촬영 위치(EXIF GPS) 등 메타데이터가 들어 있을 수 있다**(2026-12-14 사용자 결정). 내려받은 원본을 공유할 때 주의한다. `display`에는 없다(테스트 `test_rotation_applied_and_gps_only_in_original`)
+- 관리자 경로 공통 `no-store` 미들웨어는 이미 `no-store`를 담은 값을 덮어쓰지 않는다(`app/core/cache_control.py`)
+- `VERIFIED` 이미지만. `PENDING`은 409 `not_verified`. 취소된 수집, DB에는 있는데 객체가 없는 경우(T14가 지운 뒤 포함)는 404. 객체 누락은 로그 `collection_object_missing`(id만)
+- 웹 프록시는 이 응답을 **버퍼링하지 않고** 바이너리 그대로 넘기고 위 헤더를 유지해야 한다(claude-1)
+
+### 5.5.3 오류
+
+| status | `code` | type | loc | 추가 필드 | 경로 |
+|---|---|---|---|---|---|
+| 409 | `CONFLICT` | `idempotency_mismatch` | `["body","idempotency_key"]` | | 생성 |
+| 409 | `CONFLICT` | `retry` | `["body"]` | | 모든 POST |
+| 409 | `CONFLICT` | `not_uploading` | `["path","id"]` | | upload-url·verify·finalize·cancel(수집이 `UPLOADING`이 아님) |
+| 409 | `CONFLICT` | `already_verified` | `["path","image_id"]` | | upload-url |
+| 409 | `CONFLICT` | `not_uploaded` | `["path","image_id"]` | | verify(객체 없음) |
+| 409 | `CONFLICT` | `duplicate_image` | `["path","image_id"]` | `existing_collection_id`·`existing_image_id` | verify |
+| 409 | `CONFLICT` | `attempt_mismatch` | `["body","attempt_id"]` | | verify(요청한 시도가 현재 시도가 아님), upload-url replace(바꾸려는 시도가 현재가 아님 — 다른 replace가 먼저). 자동 재시도 금지 |
+| 409 | `CONFLICT` | `images_not_verified` | `["path","id"]` | `image_ids` | finalize |
+| 409 | `CONFLICT` | `not_verified` | `["path","image_id"]` | | content |
+| 413 | `PAYLOAD_TOO_LARGE` | `file_too_large` · `too_many_pixels` | `["path","image_id"]` | | verify |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | `unsupported_format` · `animated` | `["path","image_id"]` | | verify |
+| 422 | `VALIDATION_ERROR` | `undecodable` | `["path","image_id"]` | | verify |
+| 422 | `VALIDATION_ERROR` | `missing` · `inactive` | `["body","store_id"]` | | 생성 |
+| 400 | `BAD_REQUEST` | | | | 목록(깨진 커서) |
+| 404 | `NOT_FOUND` | | | | 없는 수집·이미지 id, 다른 수집의 이미지 id, content의 취소·객체 없음 |
+| 503 | `STORAGE_UNAVAILABLE`(5xx 코드, 2절 표에 등록) | | | | Storage 호출 실패·시간 초과(서명·내려받기·올리기·열기), Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`) 없음 |
+| 503 | `DATABASE_UNAVAILABLE` | | | | DB 장애(5절과 같음) |
+| 503 | `VERIFY_BUSY`(5xx 코드, 2절 표에 등록) | | | | verify 차례 대기 10초 초과. `Retry-After: 5` |
+
+- 413·415는 요청 본문이 아니라 **검증한 객체**에 대한 판정이다(이 API에는 업로드 본문이 없다). 3절 표의 T11 행이 이것이다
+- `cancel`의 객체 목록·삭제 실패나 남은 객체는 503이 아니라 200 + `objects_deleted: false`다(취소는 DB 기준으로 끝났고 다시 cancel하면 다시 지운다). Storage 설정 없음은 503(OpenAPI에 선언)
+
+### 5.5.4 저장소
+
+- 버킷 `collection-images`: **migration으로 만든다**. `public = false`, `file_size_limit = 15728640`, `allowed_mime_types = {image/jpeg, image/png, image/webp, image/heic, image/heif}`. 이미 있으면 같은 migration이 이 값으로 맞춘다(공개 버킷으로 남지 않게)
+- Storage 호출: httpx2 2.18.1(런타임 의존성, 버전 고정), 시간 제한 연결 3초·읽기 20초·쓰기 20초·풀 대기 3초. 인증은 `apikey` 헤더(서버 비밀 키)만. Storage는 실패를 HTTP 400 + 본문 `statusCode`로 답한다: 객체 없음 `"404"`, 이미 있음 `"409"`(storage-api v1.106.5 확인). 응답 헤더·오류 본문 읽기·스트림과 클라이언트는 한 소유 범위에서 닫고, 오류 본문을 읽다 끊겨도 503이 된다. 바이트 응답은 정상 끝·클라이언트 끊김·Storage 중간 끊김 모두에서 Storage 응답을 닫는다(`ObjectResponse`, 테스트 `tests/test_collection_storage_stream.py`, 리뷰 1차 S2-2)
+- HEIC 디코더 라이선스: pillow-heif **바이너리 휠은 GPLv2**(HEVC 인코더 x265 번들, 우리는 디코드만 씀). 2026-12-14 사용자가 위험 수용: 서버 내부 실행만. 앱·컨테이너 이미지를 외부에 배포하게 되면 다시 검토
+- DB 연결: 수집 경로는 요청 단위 트랜잭션 대신 autocommit 연결(`AutocommitDB`)을 쓰고 쓰기마다 짧은 트랜잭션을 연다. 내려받기·디코드 동안 DB 트랜잭션·잠금을 잡지 않고, "DB 커밋 → 객체 삭제" 순서(5.5.5)를 지키기 위해서다
+- 접근: `storage.objects`에 이 버킷을 허용하는 정책을 두지 않는다 → `anon`·`authenticated`(publishable key, 로그인 사용자 토큰)는 읽기·쓰기·목록·서명 발급이 모두 막힌다. API만 서버 전용 `SUPABASE_SECRET_KEY`로 Storage REST를 부른다(웹·`NEXT_PUBLIC_*`에 비밀 값 없음). 브라우저가 쓰는 것은 API가 발급한 서명 업로드 URL뿐이다
+- 경로(claude-main 초안 `originals/{collection_id}/{image_id}`에 시도 id를 더함, 5.5.1 "서명 URL". DB CHECK `collection_images_original_path_format`·`_display_path_format`이 같은 모양을 강제)
+  - 원본 `originals/{collection_id}/{image_id}/{upload_id}`(확장자 없음)
+  - 보기용 `display/{collection_id}/{image_id}/{upload_id}.jpg`
+  - 영수증 가린 본은 T12가 `redacted/…`로 정한다
+- 로그·경로·메타데이터에 원래 파일 이름, 서명 토큰, 이미지 내용을 남기지 않는다. 로그에는 수집·이미지 id, 판정 type, 바이트 수만
+
+### 5.5.5 Storage와 DB의 일관성
+
+Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것과 치우는 쪽:
+
+| 단계 | 실패 지점 | 남는 것 | 처리 |
+|---|---|---|---|
+| 생성 | DB 커밋 뒤 서명 발급 실패 | 수집 `UPLOADING` + 슬롯 `PENDING`, 객체 없음 | 503. 같은 키로 다시 생성(200 + 새 URL)하거나 upload-url·cancel. 방치되면 T14 |
+| 업로드 | `PUT` 성공, verify를 부르지 않음 | 객체 + 슬롯 `PENDING` | 나중에 verify. 방치되면 T14 |
+| verify 거부 | DB(`upload_id` 교체) 커밋 → 옛 객체 삭제 실패 | 옛 경로 고아 객체 | 응답은 거부 4xx 그대로. 고아는 T14. DB 커밋이 실패하면 객체를 지우지 않는다(다시 verify하면 같은 거부) |
+| verify 성공 | 파생본 저장 뒤 DB 갱신 실패 | `display/…/{upload_id}.jpg` + 슬롯 `PENDING` | 503. 다시 verify하면 같은 경로에 덮어쓴다(쌓이지 않음) |
+| verify vs cancel | 파생본 저장 뒤 수집이 취소됨 | 취소된 수집의 파생본 | 409 `not_uploading`, 그 자리에서 지운다. 삭제 실패면 cancel 재시도나 T14 |
+| verify vs 거부·replace | 같은 슬롯의 다른 verify가 거부해 `upload_id`를 바꿈(3자 경합), 또는 replace | 옛 `upload_id`의 파생본 | 409(`last_rejection` 또는 `attempt_mismatch`), 그 자리에서 지운다. 삭제 실패면 cancel(prefix 전체) 또는 T14 규칙 (2) |
+| verify vs verify·finalize | 같은 시도를 다른 verify가 먼저 통과(확정까지) | 없음(같은 경로의 같은 파생본) | 둘 다 200. 지우지 않는다 |
+| replace | DB(`upload_id` 교체) 커밋 → 옛 원본 삭제 실패 | 옛 경로 고아 원본 | 200 새 URL. 취소하면 cancel이 prefix 목록으로 찾아 지운다(`objects_deleted`는 다 지웠을 때만 true). 확정되면 T14 규칙 (2) |
+| replace vs replace | 같은 시도를 두 요청이 바꾸려 함 | 없음 | 슬롯 잠금으로 하나만 성공. 진 쪽은 409 `attempt_mismatch`(URL·새 시도 값 없음) |
+| replace vs cancel | 취소가 먼저 커밋 | 없음 | replace 409 `not_uploading`, 경로 그대로, URL 없음. replace가 먼저면 cancel이 새 시도까지 지운다 |
+| upload-url(replace 없이) vs cancel | 서명 발급 직후 취소 | 그 URL로 올린 고아 원본 | 다시 cancel하면 지운다. 아니면 T14 규칙 (3) |
+| cancel | DB 커밋 뒤 객체 삭제 일부 실패 | 취소된 수집의 객체 | 200. cancel 다시 부르면 다시 지운다. 아니면 T14 |
+| 옛 토큰 | 거부·교체된 경로에 2시간 안에 다시 업로드 | 고아 객체 | T14 |
+
+- **T14가 넘겨받는 정리 규칙**(claude-main 확인, TASKS 넘김용): (1) `UPLOADING`으로 24시간 넘게 남은 수집은 만료 처리하고 객체를 지운다. (2) 버킷 객체 중 DB의 현재 경로(취소되지 않은 이미지의 `original_path`·`display_path`)가 아닌 것은 만든 지 24시간(서명 수명 2시간 + 여유)이 지나면 지운다. (3) 취소된 수집의 객체는 모두 지운다. 목록 조회는 Storage list API(prefix 단위)
+- 동시 verify 두 개(같은 이미지)는 같은 바이트를 보고 같은 결과를 낸다. 슬롯 잠금(위 8)으로 한쪽만 바꾸고 다른 쪽은 잠금 안에서 `VERIFIED`를 보고 200(테스트 `test_late_verify_after_finalize_keeps_display`)
+
+### 5.5.6 보관(판단 열과 규칙만 — 실행은 T14)
+
+| 시점 | 원본 | 보기용 파생본 | DB 행 |
+|---|---|---|---|
+| 검수 완료(`review_completed_at`, T16·T17이 기록) | 보관 | 보관 | 유지 |
+| `originals_delete_after`(= 검수 완료 + 30일) 이후 | 삭제 | 삭제(가리지 않은 내용의 사본이므로 원본과 같이) | 유지(sha256 중복 판정 계속) |
+| 영수증 | 위와 같음 | 위와 같음 | T12 가린 본만 남는다 |
+| 취소 | 즉시 삭제(cancel) | 즉시 삭제 | 유지(중복 판정에서 빠짐) |
+
+- 30일은 `review_completed_at`에서 30 × 24시간(시각 연산, KST 날짜 아님). 사용자 결정(검수 끝난 뒤 30일, 그 뒤 영수증은 가린 본만, 전단지·가격표는 삭제)
+- 언제를 "검수 끝남"으로 볼지(모든 항목 공개·반려 등)는 T16·T17이 정하고 그때 두 열을 함께 쓴다. T11은 열만 만들고 값은 항상 null이다
+- 삭제 뒤 `content` 요청은 404(T14가 410 등으로 바꿀 수 있다)
+
+### 5.5.7 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| `UPLOADING` 만료, 고아·취소 객체 청소, 보관 기한 삭제(5.5.5·5.5.6 규칙) | T14 |
+| 수집 상태 확장(`PROCESSING`·`PENDING_REVIEW` 등), `UPLOADED` 이후 취소·반려 | T13·T14·T16 |
+| 영수증 가린 본(`redacted/`) | T12 |
+| 수집 ↔ 가격 출처 연결, `review_completed_at` 기록 시점 | T17 |
+| 목록용 작은 썸네일 — 만들지 않음(claude-main 확인). 필요하면 `variant=thumbnail` 추가 | T16 UI가 필요할 때 |
+| 배포 메모리·요청 시간에 맞춘 픽셀 상한·동시성 재조정(입력값: 5.5.1 디코드 메모리 실측) | R01 |
+| HEIC 디코드를 자원 제한된 별도 프로세스로 격리(심층 방어, 리뷰 1차 S1-1 선택지 b) | R01 보안 강화 후보 |
+| 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정 재확인, `httpx2` 로거 WARNING | R01 |
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |
@@ -521,7 +750,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | HTTP status | 3절 표, 400/409/422 구분 | — |
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
 | timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout, readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → R01(배포 환경 확정 때. 호스팅·프록시 timeout이 정해져야 값이 나온다, T10 claude-main 결정). AI 작업 timeout → T13 |
-| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 공개·bulk-publish 등 나머지 관리자 POST → T17(공개 흐름, T10 claude-main 결정). 원칙: 새 레코드를 만드는 관리자 POST는 T08과 같은 본문 `idempotency_key` 방식을 기본으로 한다 |
+| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 수집 생성도 같은 방식(T11, 5.5절). 공개·bulk-publish 등 나머지 관리자 POST → T17(공개 흐름, T10 claude-main 결정). 원칙: 새 레코드를 만드는 관리자 POST는 T08과 같은 본문 `idempotency_key` 방식을 기본으로 한다 |
 | breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사 → T10 **처리**(`packages/api-client/openapi.json` 커밋, `pnpm contract:check`·CI `contract` 잡, [DEVELOPMENT 3절](../DEVELOPMENT.md)). 변경 승인 절차 → T10 **처리**(7.1절) |
 | 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 **처리**(openapi-typescript 7.13.0, 웹 사용은 T23부터) |
 

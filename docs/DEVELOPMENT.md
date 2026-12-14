@@ -14,6 +14,8 @@
 | uv | 0.13 이상 (T03 확인 0.13.7) | Homebrew / 공식 설치본 | apps/api 의존성·실행. `apps/api/uv.lock` 커밋 |
 | Python | 3.13 | `uv python install 3.13` | `apps/api/.python-version`으로 고정(T03), `requires-python >=3.13,<3.14`. 3.14는 의존성 호환 확인 전 |
 
+- 이미지 의존성(T11, `apps/api/pyproject.toml` 고정): Pillow 13.0.0, HEIC는 pillow-heif 1.9.0(번들 libheif 1.23.7). **pillow-heif 바이너리 휠은 GPLv2**(x265 인코더 번들, 우리는 디코드만 씀) — 서버 내부 실행만이라 2026-12-14 사용자가 위험 수용. 앱·컨테이너 이미지를 외부에 배포하게 되면 다시 검토한다(contract 5.5.4)
+
 ## 2. 처음 받았을 때
 
 ```bash
@@ -155,6 +157,8 @@ pnpm admin:create --email admin@example.com --display-name "운영자"
 |---|---|---|
 | `tests/test_security.py`, `tests/test_admin_me.py`, `tests/test_create_admin.py` | 없음 | 로컬 생성 키로 JWT·JWKS 캐시·`/admin/me` 401/403/503 |
 | `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인 → 200, 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
+| `tests/db/test_collection_api.py`, `tests/db/test_collection_storage_privacy.py` (T11) | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_SECRET_KEY`(권한 테스트는 `TEST_SUPABASE_PUBLISHABLE_KEY`도) | 실제 로컬 Storage로 서명 업로드·검증·확정·취소·바이트 조회, 형식 위장·잘림·압축 폭탄·HEIC·회전·GPS·15MiB·10장·중복·Storage 장애·실패 순서별 잔여물. 버킷 비공개(키 없음·publishable·로그인 사용자 거부). 만든 수집 행·Storage 객체는 끝에 지운다 |
+| `tests/test_collection_storage_stream.py` (T11 리뷰 1차) | 없음 | Storage 응답·클라이언트 소유권: 정상 끝·클라이언트 끊김·Storage 중간 끊김·오류 본문 읽기 실패에서 닫힘과 503 매핑(MockTransport) |
 
 ```bash
 TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
