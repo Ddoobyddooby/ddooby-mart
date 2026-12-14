@@ -111,10 +111,14 @@
 
 ## v0.2 — AI 데이터 수집
 
-- [ ] **T11** claude-1/2 — 세 이미지 유형 업로드, private 권한, 크기/형식 검증
+- [x] **T11** claude-1/2 — 세 이미지 유형 업로드, private 권한, 크기/형식 검증
   - 선행: Q01; 담당 경로 후보: `collection UI/API, storage config`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 원본 접근.
+  - 결정(2026-12-14 사용자): JPEG·PNG·WebP·HEIC·파일당 15MB·수집 1건 1~10장, 비공개·관리자만, 원본은 받은 그대로(메타데이터 포함), 검수 끝난 뒤 30일 보관 후 영수증은 가린 본만·전단지·가격표 삭제([SPEC](../SPEC.md) 6절). HEIC 디코더 pillow-heif 1.9.0(libheif 1.23.7) 교체와 GPLv2 휠 위험 수용(서버 내부 실행). claude-main: 브라우저 → Storage 서명 URL 직접 PUT(upsert 없음)·이미지별 verify + finalize·바이트 응답은 API 스트리밍, 이어 올리기는 200 + `uploaded`, 업로드 시도 식별자(`attempt_id`) 대조, 웹은 이 화면이 그 시도로 PUT 2xx를 받은 장만 자동 확인·완료(나머지는 관리자 명시 선택·'완료하기').
+  - 확인 메모(2026-12-14): migration `20261214090000_t11_collections`(collections·collection_images·상태 전이·VERIFIED 불변·취소 전이 트리거·sha256 부분 고유 인덱스·비공개 버킷 `collection-images`), `modules/collection`, 웹 `/admin/collections`·new·[id]와 `/admin/*` CSP(요청별 nonce·strict-dynamic), 프록시 바이트 스트리밍 → [계약](api/contract.md) 5.5절, [스키마](db/schema.md) 5.1절. 매직 바이트 판별·실제 디코드·50,000,000px 상한·보기용 파생본(회전·긴 변 ≤4096·메타데이터 제거·RGB ICC만)·sha256 중복 409·verify 동시 2/디코드 1/대기 10초 초과 503 `VERIFY_BUSY`. API 1687 passed·skip 0(DB·Auth·Storage), 웹 438, 원격 CI 4잡 성공, 실제 브라우저(로컬 API·Supabase·Storage) 업로드·이어 올리기·두 화면 경합·취소. 메모리 실측 50MP JPEG 약 0.4GB·RGBA PNG 약 0.6GB. 미확인: Safari·실제 휴대폰 카메라, 배포 Storage 오류 형식, `objects_deleted=false` 화면(단위 테스트만), 소비자 화면 CSP.
+  - QA(2026-12-14): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review, API·웹. 1차 codex 반영 보류(S1-1 pi-heif libheif CVE-2026-84383·S1-2 늦은 verify가 확정 파생본 삭제·S1-3 이어 올리기 막힘), claude-review 보류 없음(MPO 오거부·rotate 실패 원본 삭제 등) → 수정 1차 → 재리뷰 1: claude-review 통과, codex 보류 유지(교체 경합에서 고르지 않은 원본 자동 확정) → 수정 2차(attempt_id) → 재리뷰 2: claude-review 통과, codex 보류 유지(생성 재시도로 다른 화면 사진 자동 확정) → 수정 3차(웹 자동 확정 원칙) → 재리뷰 3: 둘 다 **통과**. 원문 [codex](../.codex-out/T11-review.md)·[claude-review](../.claude-out/T11-review.md).
+  - 넘김: T12 영수증 가린 본, T14 청소(아래), T16 검수 화면 썸네일 필요 시 추가, T17 수집↔출처 연결, T31 Safari·휴대폰 카메라 촬영, 소비자 화면 CSP는 공개 화면 태스크(T21~)에서.
 
 - [ ] **T12** claude-2 — 개인정보·결제 정보 마스킹, 외부 전송 전 확인 및 실패 차단
   - 선행: T11; 담당 경로 후보: `collection preprocessing`
@@ -130,6 +134,7 @@
   - 선행: T13; 담당 경로 후보: `jobs, processing tables`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 장애 복구.
+  - T11 넘김(청소, [계약](api/contract.md) 5.5.5·5.5.7): (1) UPLOADING 24시간 초과 수집 만료·객체 삭제 (2) DB 현재 경로가 아닌 버킷 객체는 만든 지 24시간 뒤 삭제(서명 수명 2시간 + 여유 — 취소 뒤 옛 서명 URL로 늦게 올라온 객체 포함) (3) 취소된 수집 객체 삭제 (4) `originals_delete_after`(검수 완료 + 30일) 지나면 원본·보기용 파생본 삭제(영수증은 T12 가린 본만 남김), 행은 남겨 sha256 중복 판정 유지 (5) 삭제 뒤 content 응답(지금 404, 410 여부 판단).
 
 - [ ] **T15** claude-2 — 바코드·문자열·속성 기반 추천, 충돌 보류
   - 선행: T07,T13; 담당 경로 후보: `product matching`
@@ -225,6 +230,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 실기기/회귀.
   - Q01 넘김(S2-3): 관리자 로그인 → 등록 → 가격 입력·정정·철회 브라우저 E2E를 만들고 CI에 잡으로 연결(필수 검사 후보).
+  - T11 넘김: 수집 업로드(카메라 촬영 `capture`)를 Safari·Android Chrome 실기기에서 확인, 업로드·이어 올리기 E2E.
 
 - [ ] **Q03** codex-main — SPEC 7절 전 항목 독립 검증·판정
   - 선행: Q02,T21,T22,T23,T24,T25,T26,T27,T28,T29,T30,T31; 담당 경로 후보: `.codex-out/Q03-review.md`
@@ -240,6 +246,7 @@
   - 공개 전 확인(T07 넘김): 운영 데이터에 T07 migration을 적용하기 전에 [스키마](db/schema.md) "T07 이관 전 확인" 블록(begin → pg_temp 함수 → 확인 1)~5) → rollback)을 그대로 실행해 모두 0행인지 확인.
   - 공개 전 확인(T08 넘김): 운영 데이터에 T08 migration을 적용하기 전에 [스키마](db/schema.md) "T08 이관 전 확인" 1)~8)을 실행해 모두 0행인지 확인. 1)~7)은 정리 절차 A~D로 처리, 8)이 행을 내면 이관을 멈추고 결정.
   - 공개 전 확인(Q01 넘김): 운영 API 로그인 연결의 기본 트랜잭션 격리(READ COMMITTED 전제, 다르면 요청 트랜잭션 고정 + 동시 입력 회귀), 운영 MFA(TOTP·`aal2`)·로그인 시도 제한·가입 비활성·키/발급자·배포 프록시 forwarded-host 신뢰 설정, 이관 전 확인은 운영 대상 데이터에서 실행([Q01](../.codex-out/Q01-review.md) 4절).
+  - 공개 전 확인(T11 넘김): 배포 메모리(50MP 디코드 약 0.4~0.6GB)·verify 동시성·대기 시간을 호스팅 시간 제한(웹 프록시 헤더 대기 15초)과 함께 재조정, 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정·오류 응답 형식 재확인, `SUPABASE_STORAGE_PUBLIC_URL`과 웹 `NEXT_PUBLIC_SUPABASE_URL` 출처 일치, httpx2 로거 WARNING, 보안 강화 후보: HEIC 디코드를 자원 제한·환경 변수 비운 별도 프로세스로 격리, pillow-heif GPLv2는 배포 형태(앱·컨테이너 외부 배포)가 바뀌면 재검토.
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
 ## v0.4 — 스마트 장보기
