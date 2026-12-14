@@ -31,7 +31,8 @@ export function UploadNotice({ state, retryPath }: { state: MachineState; retryP
   if (notice?.kind === "finalize_failed") return <Alert tone="error">모든 사진을 확인했지만 완료 처리를 하지 못했어요. &lsquo;다시 완료하기&rsquo;를 눌러 주세요.</Alert>;
   if (notice?.kind === "cancel_failed") return <Alert tone="error">수집을 취소하지 못했어요. 잠시 후 다시 눌러 주세요.</Alert>;
   if (phase === "stale") return <Alert tone="info">이 수집은 다른 곳에서 완료·취소됐어요. 수집 화면에서 현재 상태를 확인해 주세요.</Alert>;
-  if (phase === "cancelled") return <Alert tone="info">수집을 취소했어요. 올린 사진은 지웠어요.</Alert>;
+  // 삭제 결과(objects_deleted)에 따른 안내는 상세 화면이 한다(CancelledNotice)
+  if (phase === "cancelled") return <Alert tone="info">수집을 취소했어요.</Alert>;
   if (phase === "done") return <Alert tone="success">모든 사진을 올렸어요.</Alert>;
   return null;
 }
@@ -58,12 +59,12 @@ export function UploadProgressSummary({ state }: { state: MachineState }) {
   const total = state.slots.length;
   if (total === 0 || state.phase === "cancelled") return null;
   const verified = state.slots.filter((slot) => slot.state.kind === "verified").length;
-  const failed = state.slots.filter((slot) => slot.state.kind === "failed" || slot.state.kind === "needs_file").length;
+  const failed = state.slots.filter((slot) => slot.state.kind === "failed" || slot.state.kind === "needs_file" || slot.state.kind === "on_server").length;
   const percent = overallProgress(state.slots);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="text-sm font-medium" aria-live="polite">
-        {total}장 중 {verified}장 확인{failed ? `, ${failed}장은 다시 해야 해요` : ""}
+        {total}장 중 {verified}장 확인{failed ? `, ${failed}장은 다시 하거나 골라야 해요` : ""}
         {state.phase === "finalizing" ? " · 완료 처리 중…" : ""}
       </p>
       <div role="progressbar" aria-label="전체 진행" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-2 overflow-hidden rounded-full bg-muted">

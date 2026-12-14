@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { CircleAlert, CircleCheck, ImageOff, LoaderCircle, RotateCcw, Upload } from "lucide-react";
+import { CircleAlert, CircleCheck, CloudCheck, ImageOff, LoaderCircle, RotateCcw, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { FILE_ACCEPT, FILE_PROBLEM_MESSAGES, REJECTION_MESSAGES, contentHref, formatBytes } from "@/lib/admin/collections";
@@ -44,6 +44,8 @@ export function failureMessage(failure: SlotFailure): string {
       return "올리지 못했어요. 연결을 확인하고 다시 시도해 주세요.";
     case "verify_failed":
       return "올렸지만 확인하지 못했어요. 다시 확인해 주세요.";
+    case "check_failed":
+      return "이 사진이 서버에 올라가 있는지 알아보지 못했어요. 다시 알아봐 주세요.";
     case "untrusted_url":
       return "업로드 주소를 확인할 수 없어 올리지 않았어요. 운영 담당에게 알려 주세요.";
   }
@@ -51,12 +53,14 @@ export function failureMessage(failure: SlotFailure): string {
 
 /** 실패 중 '같은 파일로 다시'가 되는 것(나머지는 다른 파일을 골라야 한다). */
 export function retryable(failure: SlotFailure): boolean {
-  return failure.kind === "upload_failed" || failure.kind === "verify_failed" || failure.kind === "untrusted_url";
+  return failure.kind === "upload_failed" || failure.kind === "verify_failed" || failure.kind === "check_failed" || failure.kind === "untrusted_url";
 }
 
 type SlotActions = {
   onRetry?: (position: number) => void;
   onReplace?: (position: number, file: File) => void;
+  /** 이어 올리기: 서버에 있던 원본으로 확인 */
+  onConfirmServerCopy?: (position: number) => void;
 };
 
 /**
@@ -88,25 +92,26 @@ function SlotRow({ slot, collectionId, actions, disabled }: { slot: Slot; collec
   const inputRef = useRef<HTMLInputElement>(null);
   const { state } = slot;
   const failed = state.kind === "failed" ? state.failure : null;
-  const needsFile = state.kind === "needs_file" || (failed !== null && !retryable(failed));
-  const serverImage = state.kind === "verified" && !slot.file && collectionId && slot.imageId ? contentHref(collectionId, slot.imageId, "display") : null;
+  const needsFile = state.kind === "needs_file" || state.kind === "on_server" || (failed !== null && !retryable(failed));
+  // 확인된 장은 서버가 확인한 사진(보기용)을 보여 준다: 서버에 있던 원본으로 확인했으면 로컬 파일과 다를 수 있다
+  const serverImage = state.kind === "verified" && collectionId && slot.imageId ? contentHref(collectionId, slot.imageId, "display") : null;
   const statusId = `${inputId}-status`;
 
   return (
     <li className={cn("flex gap-3 rounded-xl border bg-surface p-3", failed && "border-red-300")} aria-describedby={statusId}>
       <span className="size-20 shrink-0 overflow-hidden rounded-lg border">
-        {slot.file ? (
-          <LocalPreview file={slot.file} alt={`${slot.position}번 사진 미리보기`} />
-        ) : serverImage ? (
+        {serverImage ? (
           // eslint-disable-next-line @next/next/no-img-element -- 관리자 전용 이미지(같은 출처 프록시, no-store)는 next/image를 거치지 않는다
-          <img src={serverImage} alt={`${slot.position}번 사진`} className="size-full object-cover" />
+          <img src={serverImage} alt={`${slot.position}번 사진(서버에서 확인한 사진)`} className="size-full object-cover" />
+        ) : slot.file ? (
+          <LocalPreview file={slot.file} alt={`${slot.position}번 사진 미리보기`} />
         ) : (
           <PreviewPlaceholder label="" />
         )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <p className="text-sm font-bold">
-          {slot.position}번 사진{slot.file ? <span className="ml-1 font-normal text-muted-foreground">({formatBytes(slot.file.size)})</span> : null}
+          {slot.position}번 사진{slot.file && !slot.serverCopy ? <span className="ml-1 font-normal text-muted-foreground">({formatBytes(slot.file.size)})</span> : null}
         </p>
         <SlotStatus slot={slot} id={statusId} />
         {failed?.kind === "rejected" && failed.existingCollectionId ? (
@@ -118,18 +123,23 @@ function SlotRow({ slot, collectionId, actions, disabled }: { slot: Slot; collec
           {failed && retryable(failed) && actions.onRetry ? (
             <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => actions.onRetry?.(slot.position)}>
               <RotateCcw aria-hidden />
-              {failed.kind === "verify_failed" ? "다시 확인" : "다시 올리기"}
+              {failed.kind === "verify_failed" || failed.kind === "check_failed" ? "다시 확인" : "다시 올리기"}
             </Button>
           ) : null}
-          {needsFile && actions.onReplace && !slot.uploaded ? (
+          {state.kind === "on_server" && actions.onConfirmServerCopy ? (
+            <Button type="button" size="sm" disabled={disabled} onClick={() => actions.onConfirmServerCopy?.(slot.position)}>
+              <CloudCheck aria-hidden />
+              올라간 사진으로 확인
+            </Button>
+          ) : null}
+          {needsFile && actions.onReplace ? (
             <>
+              {/* 버튼이 파일 선택 창을 연다. 입력 자체는 접근성 트리에서 뺀다(hidden) */}
               <input
                 ref={inputRef}
-                id={inputId}
                 type="file"
                 accept={FILE_ACCEPT}
-                className="sr-only"
-                tabIndex={-1}
+                hidden
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0];
                   event.currentTarget.value = "";
@@ -138,7 +148,7 @@ function SlotRow({ slot, collectionId, actions, disabled }: { slot: Slot; collec
               />
               <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => inputRef.current?.click()}>
                 <Upload aria-hidden />
-                {slot.file || failed ? "다른 사진 고르기" : "사진 고르기"}
+                {slot.file || failed || state.kind === "on_server" ? "다른 사진 고르기" : "사진 고르기"}
               </Button>
             </>
           ) : null}
@@ -155,6 +165,19 @@ function SlotStatus({ slot, id }: { slot: Slot; id: string }) {
       return (
         <p id={id} className="text-sm text-muted-foreground">
           아직 올리지 않았어요. 사진을 골라 주세요.
+        </p>
+      );
+    case "checking":
+      return (
+        <p id={id} className="flex items-center gap-1 text-sm text-muted-foreground">
+          <LoaderCircle aria-hidden className="size-4 animate-spin" />
+          서버에 올라가 있는지 알아보는 중…
+        </p>
+      );
+    case "on_server":
+      return (
+        <p id={id} className="text-sm">
+          앞에서 올린 사진이 서버에 있어요(아직 확인 전). 그 사진으로 확인하거나 다른 사진으로 바꿀 수 있어요.
         </p>
       );
     case "ready":
@@ -188,7 +211,7 @@ function SlotStatus({ slot, id }: { slot: Slot; id: string }) {
       return (
         <p id={id} className="flex items-center gap-1 text-sm font-medium text-primary">
           <CircleCheck aria-hidden className="size-4" />
-          확인 완료
+          {slot.serverCopy ? "이미 올라간 사진으로 확인했어요" : "확인 완료"}
         </p>
       );
     case "failed":

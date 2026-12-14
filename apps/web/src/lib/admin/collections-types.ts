@@ -6,8 +6,17 @@ import type { Schema } from "@ddooby-mart/api-client";
 
 export type AdminCollectionImage = Schema<"CollectionImage">;
 /** 목록 항목(CollectionSummary)과 상세(Collection = 요약 + images)를 함께 다룬다. images는 상세·변경 응답에만 있다. */
-export type AdminCollection = Schema<"CollectionSummary"> & Partial<Pick<Schema<"Collection">, "images">>;
-export type CollectionUpload = Schema<"UploadTarget">;
+export type AdminCollection = Schema<"CollectionSummary"> &
+  Partial<Pick<Schema<"Collection">, "images">> & {
+    /** 취소 응답에만: 이번 요청에서 Storage 객체 삭제까지 됐는지(false = 취소는 됐고 삭제는 나중에) */
+    objects_deleted?: boolean | null;
+  };
+/** 업로드 대상. uploaded=true면 원본이 이미 있어 URL 없이 verify만 한다(이어 올리기 계약) */
+export type CollectionUpload = Omit<Schema<"UploadTarget">, "uploaded" | "upload_url" | "expires_at"> & {
+  uploaded: boolean;
+  upload_url: string | null;
+  expires_at: string | null;
+};
 export type CollectionCreateBody = Schema<"CollectionCreate">;
 export type CollectionCreatedBody = Schema<"CollectionCreated">;
 export type CollectionPageBody = Schema<"CursorPage_CollectionSummary_">;

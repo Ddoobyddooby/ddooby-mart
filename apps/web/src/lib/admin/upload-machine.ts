@@ -5,7 +5,8 @@
  * - 이미지별 실패는 그 슬롯에만 표시하고 그 장만 다시 한다. 거부(verify 413·415·422·중복)는 같은 바이트면 같은 결과라 다른 파일을 고른다
  * - 서명 URL 만료(expires_at, 참고값)가 지났거나 Storage가 토큰을 거부하면 URL을 한 번 다시 받는다
  * - 취소는 진행 중인 PUT·요청을 끊고 POST cancel
- * - 상세 화면에서 이어 올리기: 서버의 PENDING 슬롯은 파일을 다시 고르게 한다(forExisting)
+ * - 상세 화면에서 이어 올리기: 서버의 PENDING 슬롯은 먼저 원본이 있는지 알아보고(PUT 뒤 verify 전에 끊긴 장은 확인만), 없으면 파일을 고르게 한다
+ * - 슬롯 처리는 컨트롤러 전체 대기열 하나로 동시 2장까지, 한 슬롯은 한 번에 하나
  */
 import type { ApiErrorBody } from "@/lib/admin/api";
 import {
@@ -31,11 +32,17 @@ export type SlotFailure =
   | { kind: "upload_failed" }
   /** 올라갔지만 확인 요청이 실패(503·네트워크). 다시 확인만 하면 된다 */
   | { kind: "verify_failed" }
+  /** 이어 올리기에서 이 장이 서버에 올라가 있는지 알아보지 못함. 다시 알아본다 */
+  | { kind: "check_failed" }
   /** 받은 업로드 주소가 이 앱의 Storage 출처가 아님(올리지 않음) */
   | { kind: "untrusted_url" };
 
 export type SlotState =
   | { kind: "needs_file" }
+  /** 이어 올리기: 서버에 이 장의 원본이 있는지 알아보는 중 */
+  | { kind: "checking" }
+  /** 이어 올리기: 앞에서 올린 원본이 서버에 있다(확인 전). 그 원본으로 확인할지, 다른 사진으로 바꿀지 관리자가 고른다 */
+  | { kind: "on_server" }
   | { kind: "ready" }
   | { kind: "uploading"; loaded: number; total: number }
   | { kind: "verifying" }
@@ -50,6 +57,13 @@ export type Slot = {
   ticket: CollectionUpload | null;
   /** Storage에 이 슬롯의 현재 경로로 올라갔다(verify만 남음) */
   uploaded: boolean;
+  /** 다음 URL 발급은 replace=true(사용자가 이 장에 새 파일을 골랐다 → 서버의 옛 원본을 지우고 새 경로로) */
+  replace: boolean;
+  /**
+   * 서버에 이미 있던 원본으로 확인했다(이 화면에서 고른 파일과 같다고 보장할 수 없음).
+   * 화면은 로컬 미리보기 대신 서버 보기용 이미지를 보여 주고 그렇다고 알린다.
+   */
+  serverCopy: boolean;
   state: SlotState;
 };
 
@@ -68,10 +82,11 @@ export type MachineState = {
   storeId: string | null;
   slots: Slot[];
   notice: MachineNotice | null;
-  /** 생성 요청 멱등 키. 같은 입력으로 다시 보내면 같은 키(네트워크 오류 뒤 중복 생성 방지) */
+  /** 생성 요청 멱등 키. 같은 입력(같은 파일)으로 다시 보내면 같은 키(네트워크 오류 뒤 중복 생성 방지) */
   idempotencyKey: string | null;
-  attemptSignature: string | null;
   collection: AdminCollection | null;
+  /** 취소 응답의 Storage 삭제 결과. true = 지움, false = 취소는 됐지만 아직 못 지움(나중에 정리), null = 모름 */
+  objectsDeleted: boolean | null;
 };
 
 export type MachineDeps = {
@@ -81,6 +96,8 @@ export type MachineDeps = {
   storageOrigin: string | null;
   concurrency?: number;
   newKey?: () => string;
+  /** verify 503 VERIFY_BUSY 뒤 기다리기(테스트에서 바꾼다) */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 };
 
 const EMPTY: MachineState = {
@@ -91,9 +108,13 @@ const EMPTY: MachineState = {
   slots: [],
   notice: null,
   idempotencyKey: null,
-  attemptSignature: null,
   collection: null,
+  objectsDeleted: null,
 };
+
+/** 서버 디코드 차례를 못 얻은 verify(503 VERIFY_BUSY, Retry-After 5초)를 다시 부르는 횟수 */
+const VERIFY_BUSY_RETRIES = 2;
+const VERIFY_BUSY_WAIT_MS = 5000;
 
 function isAbort(error: unknown): boolean {
   return error instanceof DOMException ? error.name === "AbortError" || error.name === "TimeoutError" : (error as { name?: string })?.name === "AbortError";
@@ -103,32 +124,71 @@ function isStale(result: Extract<CallResult<unknown>, { ok: false }>): boolean {
   return result.status === 404 || (result.status === 409 && errorType(result.error) === "not_uploading");
 }
 
+function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+      },
+      { once: true },
+    );
+  });
+}
+
+/** 슬롯 작업 하나의 실행 맥락. 취소·화면 이탈로 세대가 바뀌면 그 뒤 결과는 버린다(새 신호로 이어 가지 않는다). */
+type Run = { generation: number; signal: AbortSignal };
+
+const blankSlot = (position: number): Omit<Slot, "state"> => ({
+  position,
+  imageId: null,
+  file: null,
+  contentType: null,
+  ticket: null,
+  uploaded: false,
+  replace: false,
+  serverCopy: false,
+});
+
 export class UploadController {
   private state: MachineState;
   private readonly listeners = new Set<() => void>();
   private abort = new AbortController();
   private readonly deps: Required<MachineDeps>;
+  /** 마지막 생성 시도의 입력(같은 파일 객체·유형·마트면 같은 멱등 키) */
+  private attempt: { collectionType: CollectionType; storeId: string; files: Blob[] } | null = null;
+
+  // 컨트롤러 전체에 하나뿐인 슬롯 대기열(동시 처리 상한 concurrency, 한 슬롯은 한 번에 하나)
+  private queue: number[] = [];
+  /** 진행 중인 슬롯 → 그 작업의 세대. 현재 세대만 상한·중복 판단에 센다 */
+  private readonly active = new Map<number, number>();
+  private generation = 0;
+  private idleWaiters: (() => void)[] = [];
+  private settling: Promise<void> | null = null;
 
   constructor(deps: MachineDeps, initial: MachineState = EMPTY) {
-    this.deps = { concurrency: 2, newKey: newIdempotencyKey, ...deps };
+    this.deps = { concurrency: 2, newKey: newIdempotencyKey, sleep: defaultSleep, ...deps };
     this.state = initial;
   }
 
-  /** 상세 화면에서 이어 올리기: VERIFIED는 끝, PENDING은 파일을 다시 고르게 한다. */
+  /**
+   * 상세 화면에서 이어 올리기. VERIFIED는 끝, 거부 기록이 있는 PENDING은 다른 파일을 고르게 한다.
+   * 나머지 PENDING은 먼저 서버에 원본이 있는지 알아본다(resume): PUT 뒤 verify 전에 끊긴 장은 다시 올리지 않고 확인만 한다.
+   */
   static forExisting(deps: MachineDeps, collection: AdminCollection): UploadController {
     const slots: Slot[] = (collection.images ?? []).map((image) => ({
-      position: image.position,
+      ...blankSlot(image.position),
       imageId: image.id,
-      file: null,
-      contentType: null,
-      ticket: null,
-      uploaded: false,
+      uploaded: image.status === "VERIFIED",
       state:
         image.status === "VERIFIED"
           ? { kind: "verified" }
           : isRejectionType(image.last_rejection)
             ? { kind: "failed", failure: { kind: "rejected", type: image.last_rejection } }
-            : { kind: "needs_file" },
+            : { kind: "checking" },
     }));
     const phase: Phase = collection.status === "UPLOADING" ? "uploading" : collection.status === "UPLOADED" ? "done" : "cancelled";
     return new UploadController(deps, {
@@ -183,12 +243,9 @@ export class UploadController {
     const slots: Slot[] = input.files.map((file, index) => {
       const check = checks[index]!;
       return {
-        position: index + 1,
-        imageId: null,
+        ...blankSlot(index + 1),
         file,
         contentType: check.ok ? check.contentType : null,
-        ticket: null,
-        uploaded: false,
         state: check.ok ? { kind: "ready" } : { kind: "failed", failure: { kind: "local", problem: check.problem } },
       };
     });
@@ -197,10 +254,18 @@ export class UploadController {
       return;
     }
 
-    // 같은 입력으로 다시 보내면 같은 키(201 하나만), 입력이 바뀌면 새 키(다른 본문·같은 키는 409)
-    const signature = JSON.stringify([input.collectionType, input.storeId, slots.length, input.files.map((file) => [file.size, file.type])]);
-    const idempotencyKey = this.state.attemptSignature === signature && this.state.idempotencyKey ? this.state.idempotencyKey : this.deps.newKey();
-    this.set({ phase: "creating", notice: null, slots, idempotencyKey, attemptSignature: signature, collectionType: input.collectionType, storeId: input.storeId });
+    // 같은 입력(같은 파일 객체)으로 다시 보내면 같은 키(201 하나만), 입력이 바뀌면 새 키(다른 본문·같은 키는 409).
+    // 같은 파일일 때만 키를 다시 쓰므로, 같은 키 재요청에서 서버에 이미 올라간 원본은 이 파일들이다
+    const previous = this.attempt;
+    const same =
+      previous !== null &&
+      previous.collectionType === input.collectionType &&
+      previous.storeId === input.storeId &&
+      previous.files.length === input.files.length &&
+      previous.files.every((file, index) => file === input.files[index]);
+    const idempotencyKey = same && this.state.idempotencyKey ? this.state.idempotencyKey : this.deps.newKey();
+    this.attempt = { collectionType: input.collectionType, storeId: input.storeId, files: [...input.files] };
+    this.set({ phase: "creating", notice: null, slots, idempotencyKey, collectionType: input.collectionType, storeId: input.storeId });
 
     let result: Awaited<ReturnType<CollectionsApi["create"]>>;
     try {
@@ -215,7 +280,10 @@ export class UploadController {
     }
     if (!result.ok) {
       this.set({ phase: "selecting", notice: this.createFailure(result.status, result.error) });
-      if (result.status === 409 && errorType(result.error) === "idempotency_mismatch") this.set({ idempotencyKey: null, attemptSignature: null });
+      if (result.status === 409 && errorType(result.error) === "idempotency_mismatch") {
+        this.attempt = null;
+        this.set({ idempotencyKey: null });
+      }
       return;
     }
 
@@ -232,12 +300,13 @@ export class UploadController {
       slots: slots.map((slot) => {
         const image = images.find((entry) => entry.position === slot.position);
         const ticket = uploads.find((upload) => upload.image_id === image?.id) ?? null;
-        return image?.status === "VERIFIED"
-          ? { ...slot, imageId: image.id, ticket: null, uploaded: true, state: { kind: "verified" } }
-          : { ...slot, imageId: image?.id ?? null, ticket };
+        if (image?.status === "VERIFIED") return { ...slot, imageId: image.id, ticket: null, uploaded: true, state: { kind: "verified" } };
+        // 같은 키 재요청: 앞 시도에서 이 파일이 올라갔다(uploaded=true) → PUT 없이 확인만
+        if (ticket?.uploaded) return { ...slot, imageId: image?.id ?? null, ticket: null, uploaded: true };
+        return { ...slot, imageId: image?.id ?? null, ticket };
       }),
     });
-    await this.runSlots(this.state.slots.filter((slot) => slot.state.kind === "ready").map((slot) => slot.position));
+    await this.schedule(this.state.slots.filter((slot) => slot.state.kind === "ready").map((slot) => slot.position));
   }
 
   private createFailure(status: number | null, error: ApiErrorBody | null): MachineNotice {
@@ -249,40 +318,147 @@ export class UploadController {
     return { kind: "create_failed", reason: "unavailable" };
   }
 
-  // ───────────────────────────── 슬롯 ─────────────────────────────
+  // ───────────────────────────── 대기열 ─────────────────────────────
 
-  private async runSlots(positions: number[]): Promise<void> {
-    const queue = [...positions];
-    const worker = async () => {
-      for (let next = queue.shift(); next !== undefined; next = queue.shift()) await this.runSlot(next);
-    };
-    await Promise.all(Array.from({ length: Math.min(this.deps.concurrency, queue.length) }, worker));
-    await this.maybeFinalize();
+  /** 슬롯을 컨트롤러 전체 대기열에 넣는다(이미 대기·진행 중이면 그대로). 대기열이 빌 때(확정 시도까지) 끝나는 Promise. */
+  private schedule(positions: number[]): Promise<void> {
+    for (const position of positions) {
+      if (this.active.get(position) !== this.generation && !this.queue.includes(position)) this.queue.push(position);
+    }
+    const idle = new Promise<void>((resolve) => this.idleWaiters.push(resolve));
+    this.pump();
+    return idle;
   }
 
-  /** 한 장: (필요하면) URL 발급 → PUT → verify. 끊기면(취소) 조용히 멈춘다. */
-  private async runSlot(position: number): Promise<void> {
+  private runningCount(): number {
+    let count = 0;
+    for (const generation of this.active.values()) if (generation === this.generation) count += 1;
+    return count;
+  }
+
+  private pump() {
+    while (this.runningCount() < this.deps.concurrency && this.queue.length > 0) {
+      const position = this.queue.shift()!;
+      const run: Run = { generation: this.generation, signal: this.abort.signal };
+      this.active.set(position, run.generation);
+      void this.runSlot(position, run).finally(() => {
+        if (this.active.get(position) === run.generation) this.active.delete(position);
+        this.pump();
+      });
+    }
+    if (this.runningCount() === 0 && this.queue.length === 0) this.settle();
+  }
+
+  /** 대기열이 비었다: 모두 확인됐으면 확정하고 기다리던 호출을 깨운다(확정이 진행 중이면 그 끝에서 깨운다). */
+  private settle() {
+    if (this.settling) return;
+    this.settling = (async () => {
+      try {
+        await this.maybeFinalize();
+      } finally {
+        this.settling = null;
+      }
+      if (this.runningCount() !== 0 || this.queue.length !== 0) return;
+      const waiters = this.idleWaiters;
+      this.idleWaiters = [];
+      for (const resolve of waiters) resolve();
+    })();
+  }
+
+  /** 진행 중인 작업을 끊고 세대를 바꾼다. 끊긴 장은 다시 할 수 있는 상태로 돌린다(restore). */
+  private interrupt(restore: (slot: Slot) => SlotState) {
+    this.abort.abort();
+    this.abort = new AbortController();
+    this.generation += 1;
+    this.queue = [];
+    this.set({
+      slots: this.state.slots.map((slot) =>
+        slot.state.kind === "uploading" || slot.state.kind === "verifying" || slot.state.kind === "checking" ? { ...slot, state: restore(slot) } : slot,
+      ),
+    });
+  }
+
+  private alive(run: Run): boolean {
+    return run.generation === this.generation && !run.signal.aborted;
+  }
+
+  /** 한 장: 이어 올리기 확인(checking) 또는 (필요하면) URL 발급 → PUT → verify. 끊기면(취소·이탈) 조용히 멈춘다. */
+  private async runSlot(position: number, run: Run): Promise<void> {
     try {
-      await this.uploadAndVerify(position);
+      const slot = this.slot(position);
+      if (slot?.state.kind === "checking") await this.check(position, run);
+      else if (slot?.state.kind === "ready") await this.uploadAndVerify(position, run);
     } catch (error) {
-      if (!isAbort(error)) throw error;
-      // 취소 중 끊긴 슬롯: 취소가 실패하면 cancel()이 이 장을 다시 할 수 있는 상태로 돌린다
+      if (isAbort(error) || !this.alive(run)) return;
+      this.fail(position, { kind: "upload_failed" });
     }
   }
 
-  private async uploadAndVerify(position: number, reuploadAllowed = true): Promise<void> {
+  // ───────────────────────────── 이어 올리기 ─────────────────────────────
+
+  /** 상세 화면이 열리면 부른다: 확인 전 장마다 서버에 원본이 있는지 알아보고, 다 확인돼 있으면 확정한다. */
+  resume(): Promise<void> {
+    if (this.state.phase !== "uploading") return Promise.resolve();
+    return this.schedule(this.state.slots.filter((slot) => slot.state.kind === "checking" || slot.state.kind === "ready").map((slot) => slot.position));
+  }
+
+  /** upload-url(replace 없음)로 이 장의 상태를 읽는다. 원본이 있으면 관리자가 고르게(on_server), 없으면 사진을 고르게. */
+  private async check(position: number, run: Run): Promise<void> {
+    const { collectionId } = this.state;
+    const slot = this.slot(position);
+    if (this.state.phase !== "uploading" || !collectionId || !slot?.imageId) return;
+    const result = await this.deps.api.uploadUrl(collectionId, slot.imageId, { replace: false }, run.signal);
+    if (!this.alive(run)) return;
+    if (result.ok) {
+      if (result.data.uploaded) this.setSlot(position, { state: { kind: "on_server" }, ticket: null });
+      else this.setSlot(position, { state: { kind: "needs_file" }, ticket: result.data });
+      return;
+    }
+    if (result.status === 401) {
+      this.fail(position, { kind: "check_failed" });
+      return this.unauthenticated();
+    }
+    if (isStale(result)) return this.markStale();
+    // verify 응답이 사라진 경우: 서버는 이미 VERIFIED
+    if (result.status === 409 && errorType(result.error) === "already_verified") {
+      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, serverCopy: true });
+      return;
+    }
+    this.fail(position, { kind: "check_failed" });
+  }
+
+  /** 서버에 있던 원본으로 이 장을 확인한다(관리자가 고름). */
+  async confirmServerCopy(position: number): Promise<void> {
+    const slot = this.slot(position);
+    if (this.state.phase !== "uploading" || slot?.state.kind !== "on_server") return;
+    this.setSlot(position, { uploaded: true, serverCopy: true, file: null, contentType: null, state: { kind: "ready" } });
+    await this.schedule([position]);
+  }
+
+  // ───────────────────────────── 올리기·확인 ─────────────────────────────
+
+  private async uploadAndVerify(position: number, run: Run, reuploadAllowed = true): Promise<void> {
     if (this.state.phase !== "uploading" || !this.state.collectionId) return;
     const collectionId = this.state.collectionId;
     const slot = this.slot(position);
-    if (!slot || !slot.imageId || !slot.file || !slot.contentType) return;
+    if (!slot || !slot.imageId) return;
 
     if (!slot.uploaded) {
-      const uploaded = await this.put(collectionId, slot);
-      if (!uploaded) return;
+      if (!slot.file || !slot.contentType) return this.setSlot(position, { state: { kind: "needs_file" } });
+      const uploaded = await this.put(collectionId, slot, run);
+      if (!uploaded || !this.alive(run)) return;
     }
 
     this.setSlot(position, { state: { kind: "verifying" } });
-    const result = await this.deps.api.verify(collectionId, slot.imageId, this.abort.signal);
+    let result: CallResult<unknown>;
+    for (let attempt = 0; ; attempt += 1) {
+      result = await this.deps.api.verify(collectionId, slot.imageId, run.signal);
+      if (!this.alive(run)) return;
+      const busy = !result.ok && result.status === 503 && result.error?.code === "VERIFY_BUSY";
+      if (!busy || attempt >= VERIFY_BUSY_RETRIES) break;
+      await this.deps.sleep(VERIFY_BUSY_WAIT_MS, run.signal);
+      if (!this.alive(run)) return;
+    }
     if (result.ok) {
       this.setSlot(position, { state: { kind: "verified" }, ticket: null, uploaded: true });
       return;
@@ -293,16 +469,17 @@ export class UploadController {
     }
     if (isStale(result)) return this.markStale();
     const type = errorType(result.error);
-    if (result.status === 409 && type === "not_uploaded") {
-      // Storage에 객체가 없다(업로드가 사라짐) → 같은 파일로 한 번 다시 올린다
-      this.setSlot(position, { uploaded: false });
-      if (reuploadAllowed) return this.uploadAndVerify(position, false);
-      return this.fail(position, { kind: "upload_failed" });
+    if (result.status === 409 && (type === "not_uploaded" || type === "upload_replaced")) {
+      // not_uploaded: Storage에 객체가 없다 / upload_replaced: 그사이 이 장의 업로드 시도가 바뀌었다
+      // → 현재 상태를 다시 읽어(URL 발급, replace 없음) 진행한다. 고른 파일이 없으면 사진을 고르게 한다
+      this.setSlot(position, { uploaded: false, ticket: null, serverCopy: false });
+      if (reuploadAllowed) return this.uploadAndVerify(position, run, false);
+      return this.fail(position, this.slot(position)?.file ? { kind: "upload_failed" } : { kind: "check_failed" });
     }
     if (isRejectionType(type)) {
       // 서버가 원본을 지우고 upload_id를 바꿨다 → 기존 URL은 못 쓴다. 다른 파일을 골라야 한다
       const existingCollectionId = result.error?.details[0]?.existingCollectionId;
-      return this.fail(position, { kind: "rejected", type, ...(existingCollectionId ? { existingCollectionId } : {}) }, { ticket: null, uploaded: false });
+      return this.fail(position, { kind: "rejected", type, ...(existingCollectionId ? { existingCollectionId } : {}) }, { ticket: null, uploaded: false, serverCopy: false });
     }
     if (result.status === 409 && type === "already_verified") {
       this.setSlot(position, { state: { kind: "verified" }, uploaded: true });
@@ -311,38 +488,49 @@ export class UploadController {
     this.fail(position, { kind: "verify_failed" });
   }
 
-  /** URL 확인 → PUT. 성공하면 true. 실패는 슬롯에 기록하고 false. */
-  private async put(collectionId: string, slot: Slot): Promise<boolean> {
+  /** URL 확인 → PUT. 올라갔으면(또는 서버에 이미 있으면) true. 실패는 슬롯에 기록하고 false. */
+  private async put(collectionId: string, slot: Slot, run: Run): Promise<boolean> {
     const { position } = slot;
-    let ticket = slot.ticket;
+    let ticket = this.slot(position)?.ticket ?? null;
     let refreshed = false;
     for (;;) {
-      if (!ticket || ticketExpired(ticket.expires_at, this.deps.now())) {
-        const issued = await this.issue(collectionId, slot);
+      if (!ticket?.upload_url || ticketExpired(ticket.expires_at, this.deps.now())) {
+        const issued = await this.issue(collectionId, position, run);
         if (!issued) return false;
+        if (issued.uploaded || !issued.upload_url) {
+          // 서버에 이 장의 원본이 이미 있다(앞선 PUT이 올라감) → 올리지 않고 확인만. 서버 원본 기준으로 보여 준다
+          this.setSlot(position, { uploaded: true, serverCopy: true, ticket: null });
+          return true;
+        }
         ticket = issued;
         refreshed = true;
       }
-      if (!isTrustedUploadUrl(ticket.upload_url, this.deps.storageOrigin)) {
+      const uploadUrl = ticket.upload_url;
+      if (uploadUrl === null || !isTrustedUploadUrl(uploadUrl, this.deps.storageOrigin)) {
         this.fail(position, { kind: "untrusted_url" }, { ticket: null });
         return false;
       }
       const total = slot.file!.size;
       this.setSlot(position, { ticket, state: { kind: "uploading", loaded: 0, total } });
       const result = await this.deps.put(
-        ticket.upload_url,
+        uploadUrl,
         slot.file!,
         slot.contentType!,
         (loaded, size) => {
           const current = this.slot(position);
-          if (current?.state.kind === "uploading") this.setSlot(position, { state: { kind: "uploading", loaded, total: size || total } });
+          if (this.alive(run) && current?.state.kind === "uploading") this.setSlot(position, { state: { kind: "uploading", loaded, total: size || total } });
         },
-        this.abort.signal,
+        run.signal,
       );
+      if (!this.alive(run)) return false;
       const outcome = classifyPut(result);
-      if (outcome === "uploaded" || outcome === "exists") {
-        // exists: 같은 경로에 이미 객체가 있다(앞선 시도가 올라감) → verify로
+      if (outcome === "uploaded") {
         this.setSlot(position, { uploaded: true });
+        return true;
+      }
+      if (outcome === "exists") {
+        // 같은 경로에 이미 객체가 있다 → verify로. 그 바이트가 이 파일인지 모르므로 서버 원본 기준으로 보여 준다
+        this.setSlot(position, { uploaded: true, serverCopy: true });
         return true;
       }
       if (outcome === "too_large" || outcome === "bad_type") {
@@ -359,11 +547,18 @@ export class UploadController {
     }
   }
 
-  private async issue(collectionId: string, slot: Slot): Promise<CollectionUpload | null> {
-    const result = await this.deps.api.uploadUrl(collectionId, slot.imageId!, this.abort.signal);
-    if (result.ok) return result.data;
+  /** 업로드 URL 발급. 사용자가 새 파일을 골랐으면 replace=true(서버의 옛 원본을 지우고 새 경로). */
+  private async issue(collectionId: string, position: number, run: Run): Promise<CollectionUpload | null> {
+    const slot = this.slot(position)!;
+    const replace = slot.replace;
+    const result = await this.deps.api.uploadUrl(collectionId, slot.imageId!, { replace }, run.signal);
+    if (!this.alive(run)) return null;
+    if (result.ok) {
+      if (replace) this.setSlot(position, { replace: false });
+      return result.data;
+    }
     if (result.status === 401) {
-      this.fail(slot.position, { kind: "upload_failed" });
+      this.fail(position, { kind: "upload_failed" });
       this.unauthenticated();
       return null;
     }
@@ -372,10 +567,10 @@ export class UploadController {
       return null;
     }
     if (result.status === 409 && errorType(result.error) === "already_verified") {
-      this.setSlot(slot.position, { state: { kind: "verified" }, uploaded: true, ticket: null });
+      this.setSlot(position, { state: { kind: "verified" }, uploaded: true, ticket: null, serverCopy: true });
       return null;
     }
-    this.fail(slot.position, { kind: "upload_failed" });
+    this.fail(position, { kind: "upload_failed" });
     return null;
   }
 
@@ -383,31 +578,48 @@ export class UploadController {
     if (this.state.phase === "uploading" || this.state.phase === "finalizing") this.set({ phase: "stale" });
   }
 
-  /** 실패한 장을 같은 파일로 다시(업로드 실패·확인 실패·URL 문제). */
+  /** 실패한 장을 같은 파일로 다시(업로드 실패·확인 실패·URL 문제), 또는 서버 상태를 다시 알아본다(check_failed). */
   async retry(position: number): Promise<void> {
     const slot = this.slot(position);
     if (this.state.phase !== "uploading" || !slot || slot.state.kind !== "failed") return;
     const { failure } = slot.state;
-    if (failure.kind === "local" || failure.kind === "rejected" || !slot.file) return;
-    this.setSlot(position, { state: { kind: "ready" } });
-    await this.runSlots([position]);
+    if (failure.kind === "check_failed") {
+      this.setSlot(position, { state: { kind: "checking" } });
+    } else {
+      if (failure.kind === "local" || failure.kind === "rejected") return;
+      if (!slot.file && !slot.uploaded) return;
+      this.setSlot(position, { state: { kind: "ready" } });
+    }
+    await this.schedule([position]);
   }
 
-  /** 이 장에 다른 파일(또는 이어 올리기에서 처음 고른 파일)을 넣고 올린다. 파일 이름은 확장자 판단에만 쓴다. */
+  /**
+   * 이 장에 다른 파일(또는 이어 올리기에서 처음 고른 파일)을 넣고 올린다. 파일 이름은 확장자 판단에만 쓴다.
+   * 수집이 만들어진 뒤라면 URL을 replace=true로 받아 서버의 옛 원본(있다면)을 지우고 새 경로에 올린다
+   * → 서버가 확인하는 파일 = 마지막으로 고른 파일.
+   */
   async replaceFile(position: number, file: Blob & { name: string }): Promise<void> {
     const slot = this.slot(position);
-    if (!slot || slot.state.kind === "verified" || slot.state.kind === "uploading" || slot.state.kind === "verifying") return;
-    // 이미 Storage에 올라간 바이트는 바꿀 수 없다(upsert 없음). 그 장은 다시 확인만 한다
-    if (slot.uploaded) return;
+    if (!slot) return;
+    const { kind } = slot.state;
+    if (kind === "verified" || kind === "uploading" || kind === "verifying" || kind === "checking") return;
+    if (this.active.get(position) === this.generation || this.queue.includes(position)) return;
     const check = checkFile({ name: file.name, size: file.size, type: file.type });
     if (!check.ok) {
       this.setSlot(position, { file, contentType: null, state: { kind: "failed", failure: { kind: "local", problem: check.problem } } });
       return;
     }
-    // 새 바이트: 앞선 업로드(있다면)는 서버가 verify에서 거부·교체했거나 아직 없다. 경로가 이미 차 있으면 PUT이 409 → verify가 판정
-    this.setSlot(position, { file, contentType: check.contentType, uploaded: false, state: { kind: "ready" } });
+    this.setSlot(position, {
+      file,
+      contentType: check.contentType,
+      uploaded: false,
+      serverCopy: false,
+      ticket: null,
+      replace: slot.imageId !== null,
+      state: { kind: "ready" },
+    });
     if (this.state.phase !== "uploading") return;
-    await this.runSlots([position]);
+    await this.schedule([position]);
   }
 
   // ───────────────────────────── 확정·취소 ─────────────────────────────
@@ -429,6 +641,7 @@ export class UploadController {
       result = await this.deps.api.finalize(collectionId, this.abort.signal);
     } catch (error) {
       if (!isAbort(error)) throw error;
+      if (this.currentPhase() === "finalizing") this.set({ phase: "uploading" });
       return;
     }
     // 기다리는 사이 취소됐으면(cancel) 결과를 덮어쓰지 않는다
@@ -445,10 +658,12 @@ export class UploadController {
       notice: { kind: "finalize_failed" },
       slots: this.state.slots.map((slot) =>
         slot.imageId && pending.includes(slot.imageId)
-          ? { ...slot, uploaded: false, ticket: null, state: slot.file ? { kind: "failed", failure: { kind: "upload_failed" } } : { kind: "needs_file" } }
+          ? { ...slot, uploaded: false, ticket: null, serverCopy: false, state: slot.file ? { kind: "failed", failure: { kind: "upload_failed" } } : { kind: "checking" } }
           : slot,
       ),
     });
+    // 파일 없는 장은 서버 상태를 다시 알아본다
+    if (this.state.slots.some((slot) => slot.state.kind === "checking")) void this.resume();
   }
 
   /** 진행 중인 PUT·요청을 끊고 수집을 취소한다(UPLOADING만). */
@@ -456,37 +671,37 @@ export class UploadController {
     const { collectionId, phase } = this.state;
     if (!collectionId || (phase !== "uploading" && phase !== "finalizing")) return;
     this.set({ phase: "cancelling", notice: null });
-    this.abort.abort();
-    this.abort = new AbortController();
+    // 끊긴 장: 취소가 실패하면 다시 할 수 있게(올라갔으면 확인만, 아니면 같은 파일로 다시, 알아보던 장은 다시 알아보기)
+    this.interrupt((slot) => ({
+      kind: "failed",
+      failure: slot.state.kind === "checking" ? { kind: "check_failed" } : slot.uploaded ? { kind: "verify_failed" } : { kind: "upload_failed" },
+    }));
     const result = await this.deps.api.cancel(collectionId, this.abort.signal);
     if (result.ok) {
-      this.set({ phase: "cancelled", collection: result.data });
+      this.set({ phase: "cancelled", collection: result.data, objectsDeleted: result.data.objects_deleted ?? null });
       return;
     }
     if (result.status === 409 && errorType(result.error) === "not_uploading") return this.set({ phase: "stale" });
-    // 취소 실패: 끊긴 장은 다시 할 수 있는 상태로
-    this.set({
-      phase: "uploading",
-      notice: result.status === 401 ? { kind: "unauthenticated" } : { kind: "cancel_failed" },
-      slots: this.state.slots.map((slot) =>
-        slot.state.kind === "uploading" || slot.state.kind === "verifying" ? { ...slot, state: { kind: "failed", failure: slot.uploaded ? { kind: "verify_failed" } : { kind: "upload_failed" } } } : slot,
-      ),
-    });
+    this.set({ phase: "uploading", notice: result.status === 401 ? { kind: "unauthenticated" } : { kind: "cancel_failed" } });
   }
 
   /**
    * 화면을 떠날 때: 진행 중인 요청을 끊는다(수집은 UPLOADING으로 남고 상세에서 이어 올린다).
-   * 개발 모드 StrictMode의 가짜 언마운트 뒤에도 쓸 수 있게 새 AbortController로 바꿔 둔다.
+   * 개발 모드 StrictMode의 가짜 언마운트 뒤에도 이어 갈 수 있게 끊긴 장은 처음 상태로 돌린다(resume이 다시 시작).
    */
   abortInFlight() {
-    this.abort.abort();
-    this.abort = new AbortController();
+    this.interrupt((slot) => (slot.state.kind === "checking" ? { kind: "checking" } : { kind: "ready" }));
   }
 
   /** 지금 진행 중인 작업이 있는지(페이지를 떠날 때 경고용). */
   busy(): boolean {
     const { phase, slots } = this.state;
-    return phase === "creating" || phase === "finalizing" || phase === "cancelling" || slots.some((slot) => slot.state.kind === "uploading" || slot.state.kind === "verifying");
+    return (
+      phase === "creating" ||
+      phase === "finalizing" ||
+      phase === "cancelling" ||
+      slots.some((slot) => slot.state.kind === "uploading" || slot.state.kind === "verifying" || slot.state.kind === "checking")
+    );
   }
 }
 

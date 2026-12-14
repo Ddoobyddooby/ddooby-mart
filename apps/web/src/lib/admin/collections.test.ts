@@ -10,6 +10,7 @@ import {
   parseCollection,
   parseCollectionPage,
   parseCreated,
+  parseUpload,
   resolveContentType,
   storageOriginOf,
   ticketExpired,
@@ -141,9 +142,18 @@ describe("응답 파싱", () => {
   });
 
   it("생성 응답은 images가 있어야 한다", () => {
-    const upload = { image_id: image(1).id, position: 1, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" };
+    const upload = { image_id: image(1).id, position: 1, uploaded: false, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" };
     expect(parseCreated({ collection: { ...collection, images: [image(1)] }, uploads: [upload] })).not.toBeNull();
     expect(parseCreated({ collection, uploads: [upload] })).toBeNull();
+  });
+
+  it("업로드 대상: uploaded=true면 URL·만료가 null(확인만), false면 둘 다 있어야 한다", () => {
+    const base = { image_id: image(1).id, position: 1 };
+    expect(parseUpload({ ...base, uploaded: true, upload_url: null, expires_at: null })).toEqual({ ...base, uploaded: true, upload_url: null, expires_at: null });
+    expect(parseUpload({ ...base, uploaded: false, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" })).not.toBeNull();
+    expect(parseUpload({ ...base, uploaded: false, upload_url: null, expires_at: null })).toBeNull();
+    expect(parseUpload({ ...base, uploaded: true, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" })).toBeNull();
+    expect(parseUpload({ ...base, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" })).toBeNull();
   });
 
   it("목록(next_cursor는 선택 필드)", () => {

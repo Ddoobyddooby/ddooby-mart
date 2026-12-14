@@ -14,7 +14,8 @@ export type CallResult<T> = { ok: true; status: number; data: T } | { ok: false;
 export type CollectionsApi = {
   create(body: CollectionCreateBody, signal?: AbortSignal): Promise<CallResult<{ collection: AdminCollection; uploads: CollectionUpload[] }>>;
   get(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
-  uploadUrl(collectionId: string, imageId: string, signal?: AbortSignal): Promise<CallResult<CollectionUpload>>;
+  /** replace=true: 사용자가 이 장에 새 파일을 골랐다(서버가 옛 원본을 지우고 새 경로 URL). 없으면 본문 없이 보낸다 */
+  uploadUrl(collectionId: string, imageId: string, options: { replace: boolean }, signal?: AbortSignal): Promise<CallResult<CollectionUpload>>;
   verify(collectionId: string, imageId: string, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
   finalize(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
   cancel(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
@@ -54,8 +55,10 @@ export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fet
   return {
     create: (body, signal) => call(fetchImpl, "POST", "", parseCreated, body, signal),
     get: (id, signal) => (ids(id) ? call(fetchImpl, "GET", `/${id}`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
-    uploadUrl: (id, imageId, signal) =>
-      ids(id, imageId) ? call(fetchImpl, "POST", `/${id}/images/${imageId}/upload-url`, parseUpload, undefined, signal) : Promise.resolve(BAD_ID),
+    uploadUrl: (id, imageId, options, signal) =>
+      ids(id, imageId)
+        ? call(fetchImpl, "POST", `/${id}/images/${imageId}/upload-url`, parseUpload, options.replace ? { replace: true } : undefined, signal)
+        : Promise.resolve(BAD_ID),
     verify: (id, imageId, signal) =>
       ids(id, imageId) ? call(fetchImpl, "POST", `/${id}/images/${imageId}/verify`, parseImage, undefined, signal) : Promise.resolve(BAD_ID),
     finalize: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/finalize`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),

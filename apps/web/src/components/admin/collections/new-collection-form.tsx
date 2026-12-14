@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Camera, CircleAlert, ImagePlus, LoaderCircle, X } from "lucide-react";
 
+import { CancelCollectionControl, cancelledQuery } from "@/components/admin/collections/cancel-collection";
 import { UploadNotice, UploadProgressSummary } from "@/components/admin/collections/upload-notice";
 import { LocalPreview, UploadSlots } from "@/components/admin/collections/upload-slots";
 import { useUploadController } from "@/components/admin/collections/use-upload-controller";
@@ -49,9 +50,16 @@ export function NewCollectionForm({ stores, storageOrigin, initialStoreId }: { s
   const selecting = state.phase === "selecting" || state.phase === "creating";
   const creating = state.phase === "creating";
 
+  // 수집이 만들어지면 주소를 상세로 바꿔 둔다: 새로 고침·이탈 뒤 돌아오면 상세의 이어 올리기로 이어진다
   useEffect(() => {
-    if (state.phase === "done" && state.collectionId) router.push(`/admin/collections/${state.collectionId}?uploaded=1`);
-  }, [state.phase, state.collectionId, router]);
+    if (state.collectionId && window.location.pathname === "/admin/collections/new") window.history.replaceState(null, "", `/admin/collections/${state.collectionId}`);
+  }, [state.collectionId]);
+
+  useEffect(() => {
+    if (!state.collectionId) return;
+    if (state.phase === "done") router.replace(`/admin/collections/${state.collectionId}?uploaded=1`);
+    if (state.phase === "cancelled") router.replace(`/admin/collections/${state.collectionId}${cancelledQuery(state.objectsDeleted)}`);
+  }, [state.phase, state.collectionId, state.objectsDeleted, router]);
 
   function addFiles(list: FileList | null) {
     if (!list) return;
@@ -76,13 +84,17 @@ export function NewCollectionForm({ stores, storageOrigin, initialStoreId }: { s
   if (!selecting) {
     return (
       <div className="flex flex-col gap-4">
-        <UploadNotice state={state} retryPath="/admin/collections/new" />
+        <UploadNotice state={state} retryPath={state.collectionId ? `/admin/collections/${state.collectionId}` : "/admin/collections/new"} />
         <UploadProgressSummary state={state} />
         <UploadSlots
           slots={state.slots}
           collectionId={state.collectionId}
           disabled={state.phase !== "uploading"}
-          actions={{ onRetry: (position) => void controller.retry(position), onReplace: (position, file) => void controller.replaceFile(position, file) }}
+          actions={{
+            onRetry: (position) => void controller.retry(position),
+            onReplace: (position, file) => void controller.replaceFile(position, file),
+            onConfirmServerCopy: (position) => void controller.confirmServerCopy(position),
+          }}
         />
         <div className="flex flex-wrap gap-2">
           {state.phase === "uploading" && state.notice?.kind === "finalize_failed" ? (
@@ -90,13 +102,8 @@ export function NewCollectionForm({ stores, storageOrigin, initialStoreId }: { s
               다시 완료하기
             </Button>
           ) : null}
-          {state.phase === "uploading" || state.phase === "finalizing" ? (
-            <Button type="button" variant="outline" onClick={() => void controller.cancel()}>
-              <X aria-hidden />
-              수집 취소
-            </Button>
-          ) : null}
-          {state.collectionId && (state.phase === "cancelled" || state.phase === "stale") ? (
+          <CancelCollectionControl state={state} onConfirm={() => void controller.cancel()} />
+          {state.collectionId && state.phase === "stale" ? (
             <Button asChild variant="outline">
               <Link href={`/admin/collections/${state.collectionId}`}>수집 보기</Link>
             </Button>
@@ -165,8 +172,9 @@ export function NewCollectionForm({ stores, storageOrigin, initialStoreId }: { s
           JPEG·PNG·WebP·HEIC, 장당 15MB까지, 한 번에 {MAX_IMAGES}장까지. 원래 파일 이름은 서버에 보내지 않아요.
         </p>
         <div className="flex flex-wrap gap-2">
-          <input ref={albumRef} type="file" accept={FILE_ACCEPT} multiple className="sr-only" tabIndex={-1} onChange={(event) => { addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
-          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="sr-only" tabIndex={-1} onChange={(event) => { addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
+          {/* 버튼이 파일 선택 창을 연다. 입력 자체는 접근성 트리에서 뺀다(hidden) */}
+          <input ref={albumRef} type="file" accept={FILE_ACCEPT} multiple hidden onChange={(event) => { addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
+          <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(event) => { addFiles(event.currentTarget.files); event.currentTarget.value = ""; }} />
           <Button type="button" variant="outline" onClick={() => albumRef.current?.click()} disabled={creating}>
             <ImagePlus aria-hidden />
             사진 고르기

@@ -128,7 +128,8 @@ export function storageOriginOf(supabaseUrl: string | null | undefined): string 
 
 /** 서명 URL을 다시 받아야 하는지(만료 1분 전부터). expires_at이 깨졌으면 다시 받는다. */
 export const TICKET_MARGIN_MS = 60_000;
-export function ticketExpired(expiresAt: string, now: number): boolean {
+export function ticketExpired(expiresAt: string | null, now: number): boolean {
+  if (expiresAt === null) return true;
   const at = Date.parse(expiresAt);
   return Number.isNaN(at) || now >= at - TICKET_MARGIN_MS;
 }
@@ -170,6 +171,12 @@ export function parseCollection(raw: unknown): AdminCollection | null {
 
 export function parseUpload(raw: unknown): CollectionUpload | null {
   if (!isRecord(raw) || !isUuid(raw.image_id) || !Number.isInteger(raw.position)) return null;
+  if (typeof raw.uploaded !== "boolean") return null;
+  // uploaded=true: 원본이 이미 있다(URL·만료 없음, verify만) / false: 서명 URL로 PUT
+  if (raw.uploaded) {
+    if (raw.upload_url != null || raw.expires_at != null) return null;
+    return { ...(raw as unknown as CollectionUpload), upload_url: null, expires_at: null };
+  }
   if (typeof raw.upload_url !== "string" || typeof raw.expires_at !== "string") return null;
   return raw as unknown as CollectionUpload;
 }

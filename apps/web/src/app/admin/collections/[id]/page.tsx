@@ -5,6 +5,7 @@ import { ChevronLeft, CircleCheck, Download } from "lucide-react";
 
 import { AdminShell } from "@/components/admin/admin-shell";
 import { ListUnavailable } from "@/components/admin/catalog/catalog-screen";
+import { CancelledNotice } from "@/components/admin/collections/cancel-collection";
 import { CollectionStatusBadge, CollectionTypeTag } from "@/components/admin/collections/collection-display";
 import { ResumeUploader } from "@/components/admin/collections/resume-uploader";
 import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin-page";
@@ -37,6 +38,8 @@ export default async function CollectionDetailPage({ params, searchParams }: Pag
   const collection = result.value;
   const query = await searchParams;
   const justUploaded = query.uploaded === "1" && collection.status === "UPLOADED";
+  // 취소 직후의 삭제 결과(취소 응답 objects_deleted). 직접 연 상세에서는 모른다
+  const cancelledResult = query.cancelled === "deleted" || query.cancelled === "pending" ? query.cancelled : null;
 
   return (
     <AdminShell signedIn section="collections">
@@ -65,7 +68,7 @@ export default async function CollectionDetailPage({ params, searchParams }: Pag
         {collection.status === "UPLOADING" ? (
           <ResumeUploader key={collection.updated_at} collection={collection} storageOrigin={storageOriginOf(getSupabasePublicEnv()?.url)} />
         ) : collection.status === "CANCELLED" ? (
-          <p className="rounded-xl border border-dashed bg-muted/40 p-6 text-center text-sm text-muted-foreground">취소된 수집이라 사진을 지웠어요.</p>
+          <CancelledNotice collectionId={collection.id} result={cancelledResult} />
         ) : (
           <ImageGallery collection={collection} />
         )}
