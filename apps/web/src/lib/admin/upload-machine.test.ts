@@ -39,9 +39,13 @@ function collection(count: number, status: AdminCollection["status"] = "UPLOADIN
 
 const cancelled = (objectsDeleted: boolean): CancelledCollection => ({ ...collection(1, "CANCELLED"), images: [image(1)], objects_deleted: objectsDeleted });
 
-const ticket = (n: number, expiresAt = LATER, token = `t${n}`): CollectionUpload => ({
+/** 업로드 시도 id. k번째 시도 */
+const attempt = (n: number, k = 0) => `55555555-5555-4555-8555-${String(n * 100 + k).padStart(12, "0")}`;
+
+const ticket = (n: number, expiresAt = LATER, token = `t${n}`, attemptId = attempt(n)): CollectionUpload => ({
   image_id: imageId(n),
   position: n,
+  attempt_id: attemptId,
   uploaded: false,
   upload_url: `${ORIGIN}/storage/v1/object/upload/sign/collection-images/originals/${COLLECTION_ID}/${imageId(n)}/u?token=${token}`,
   expires_at: expiresAt,
@@ -191,7 +195,8 @@ describe("이미지별 실패·재시도", () => {
     expect(api.verify).toHaveBeenCalledTimes(1);
 
     await controller.replaceFile(1, file("c.png", 50, "image/png"));
-    expect(api.uploadUrl).toHaveBeenCalledTimes(1);
+    // 거부로 서버가 시도를 바꿨다 → 현재 시도를 읽고 그 시도를 replace(새로 고른 파일)
+    expect(vi.mocked(api.uploadUrl).mock.calls.map((call) => call[2])).toEqual([{ replace: false }, { replace: true, attemptId: attempt(1) }]);
     expect(vi.mocked(put).mock.calls[1]?.[0]).toContain("token=fresh");
     expect(controller.getState().phase).toBe("done");
   });
@@ -203,15 +208,15 @@ describe("이미지별 실패·재시도", () => {
     expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "rejected", type: "duplicate_image", existingCollectionId: other } });
   });
 
-  it("Storage 413(버킷 한도)은 거부로, PUT 409(이미 올라감)는 verify로", async () => {
+  it("Storage 413(버킷 한도)은 거부로, 출처를 모르는 PUT 409(경로에 이미 객체)는 확인하지 않고 멈춘다", async () => {
     const put: PutFile = vi.fn(async (url) => ({ status: url.includes(imageId(1)) ? 413 : 409 }));
     const { api, controller } = setup({}, put);
     await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.jpg")] });
     expect(controller.getState().slots.map((slot) => slot.state)).toEqual([
       { kind: "failed", failure: { kind: "rejected", type: "file_too_large" } },
-      { kind: "verified" },
+      { kind: "failed", failure: { kind: "conflict" } },
     ]);
-    expect(api.verify).toHaveBeenCalledTimes(1);
+    expect(api.verify).not.toHaveBeenCalled();
   });
 
   it("verify 409 not_uploaded면 한 번 다시 올린다", async () => {
@@ -278,16 +283,16 @@ describe("Storage 실패 분류(로컬 storage-api는 모두 HTTP 400, 원인은
     expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "rejected", type: "unsupported_format" } });
   });
 
-  it("400 + 413(크기)는 거부, 400 + 409(이미 있음)는 verify로", async () => {
+  it("400 + 413(크기)는 거부, 400 + 409(이미 있음, 출처 모름)는 멈춤", async () => {
     const put: PutFile = vi.fn(async (url) => (url.includes(imageId(1)) ? { status: 400, storageCode: 413 } : { status: 400, storageCode: 409 }));
     const { api, controller } = setup({}, put);
     await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file("a.jpg"), file("b.jpg")] });
     expect(controller.getState().slots.map((slot) => slot.state)).toEqual([
       { kind: "failed", failure: { kind: "rejected", type: "file_too_large" } },
-      { kind: "verified" },
+      { kind: "failed", failure: { kind: "conflict" } },
     ]);
     expect(api.uploadUrl).not.toHaveBeenCalled();
-    expect(api.verify).toHaveBeenCalledTimes(1);
+    expect(api.verify).not.toHaveBeenCalled();
   });
 
   it("400 + 400(InvalidJWT)은 URL 1회 재발급 뒤 성공", async () => {
@@ -447,7 +452,7 @@ describe("이어 올리기(상세 화면)", () => {
     await controller.replaceFile(2, file("new.webp", 10, "image/webp"));
     expect(vi.mocked(put).mock.calls[0]?.[2]).toBe("image/webp");
     // 새로 고른 파일은 replace=true로 URL을 받는다(서버가 옛 원본을 지우고 새 경로)
-    expect(api.uploadUrl).toHaveBeenCalledWith(COLLECTION_ID, imageId(2), { replace: true }, expect.any(AbortSignal));
+    expect(api.uploadUrl).toHaveBeenCalledWith(COLLECTION_ID, imageId(2), { replace: true, attemptId: attempt(2) }, expect.any(AbortSignal));
     expect(controller.getState().phase).toBe("done");
   });
 
@@ -471,7 +476,7 @@ describe("이어 올리기(상세 화면)", () => {
   });
 });
 
-const uploadedTicket = (n: number): CollectionUpload => ({ image_id: imageId(n), position: n, uploaded: true, upload_url: null, expires_at: null });
+const uploadedTicket = (n: number, attemptId = attempt(n)): CollectionUpload => ({ image_id: imageId(n), position: n, attempt_id: attemptId, uploaded: true, upload_url: null, expires_at: null });
 const deps = (api: Partial<CollectionsApi>, put: PutFile = vi.fn(async () => ({ status: 200 })), extra: Partial<MachineDeps> = {}): MachineDeps => ({
   api: {
     create: vi.fn(),
@@ -507,18 +512,20 @@ describe("이어 올리기 세 경계(리뷰 S1-3)", () => {
   });
 
   it("PUT 성공·verify 전 이탈: 다른 사진을 고르면 replace=true로 새 경로에 올려 서버가 확인하는 파일 = 고른 파일", async () => {
-    const issued: { replace: boolean }[] = [];
+    const issued: ({ replace: false } | { replace: true; attemptId: string })[] = [];
     const d = deps({
       uploadUrl: vi.fn(async (_id, _img, options) => {
         issued.push(options);
-        return ok(options.replace ? ticket(1, LATER, "replaced") : uploadedTicket(1));
+        return ok(options.replace ? ticket(1, LATER, "replaced", attempt(1, 1)) : uploadedTicket(1));
       }),
     });
     const controller = UploadController.forExisting(d, collection(1));
     await controller.resume();
     const picked = file("new.png", 77, "image/png");
     await controller.replaceFile(1, picked);
-    expect(issued).toEqual([{ replace: false }, { replace: true }]);
+    // 알아본 시도(attempt(1))를 replace → 새 시도(attempt(1, 1))로 올리고 그 시도로 verify
+    expect(issued).toEqual([{ replace: false }, { replace: true, attemptId: attempt(1) }]);
+    expect(vi.mocked(d.api.verify).mock.calls.map((call) => call[2])).toEqual([attempt(1, 1)]);
     const [url, sent] = vi.mocked(d.put).mock.calls[0]!;
     expect(url).toContain("token=replaced");
     expect(sent).toBe(picked);
@@ -601,28 +608,74 @@ describe("이어 올리기 세 경계(리뷰 S1-3)", () => {
     expect(keys).toEqual(["collection:key-1", "collection:key-2"]);
   });
 
-  it("verify 409 upload_replaced: 상태를 다시 읽어(서버에 원본 있음) 다시 확인, 서버 원본 기준으로 표시", async () => {
-    let first = true;
-    const { api, controller } = setup({
-      verify: vi.fn(async () => {
-        if (first) {
-          first = false;
-          return err(409, "upload_replaced");
-        }
-        return ok(image(1, "VERIFIED"));
-      }),
-      uploadUrl: vi.fn(async () => ok(uploadedTicket(1))),
-    });
+  it("verify 409 attempt_mismatch(검증 전·도중 다른 화면이 교체): 현재 시도를 다시 읽어 확인하지 않고 멈춘다", async () => {
+    const { api, controller } = setup({ verify: vi.fn(async () => err(409, "attempt_mismatch")) });
     await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
-    expect(api.uploadUrl).toHaveBeenCalledWith(COLLECTION_ID, imageId(1), { replace: false }, expect.any(AbortSignal));
-    expect(api.verify).toHaveBeenCalledTimes(2);
-    expect(controller.getState().slots[0]).toMatchObject({ serverCopy: true, state: { kind: "verified" } });
+    expect(api.verify).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.verify).mock.calls[0]?.[2]).toBe(attempt(1));
+    expect(api.uploadUrl).not.toHaveBeenCalled();
+    expect(api.finalize).not.toHaveBeenCalled();
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "conflict" } });
+    // '다시'로는 못 하고 사진을 다시 골라야 한다
+    await controller.retry(1);
+    expect(api.verify).toHaveBeenCalledTimes(1);
   });
 
-  it("PUT 409(경로에 이미 객체)면 확인 뒤 서버 원본 기준으로 표시", async () => {
-    const { controller } = setup({}, vi.fn(async () => ({ status: 400, storageCode: 409 })));
+  it("앞서 이 화면이 같은 시도로 PUT했다가 응답만 못 받았으면 PUT 409는 내 파일 → 확인", async () => {
+    let n = 0;
+    const put: PutFile = vi.fn(async () => ((n += 1) === 1 ? { status: null } : { status: 400, storageCode: 409 }));
+    const { api, controller } = setup({}, put);
     await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
-    expect(controller.getState().slots[0]).toMatchObject({ serverCopy: true, state: { kind: "verified" } });
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "upload_failed" } });
+    await controller.retry(1);
+    expect(api.verify).toHaveBeenCalledTimes(1);
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("URL을 다시 받았더니 다른 시도면(다른 화면이 교체) 이 파일을 올리지 않고 멈춘다", async () => {
+    const { api, put, controller } = setup({
+      create: vi.fn(async () => ok({ collection: collection(1), uploads: [ticket(1, "2026-12-13T23:00:00Z")] }, 201)),
+      uploadUrl: vi.fn(async () => ok(ticket(1, LATER, "other", attempt(1, 7)))),
+    });
+    await controller.start({ collectionType: "FLYER", storeId: STORE_ID, files: [file()] });
+    expect(put).not.toHaveBeenCalled();
+    expect(api.verify).not.toHaveBeenCalled();
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "conflict" } });
+  });
+
+  it("동시 replace에서 짐(409 attempt_mismatch): URL 없이 멈추고, 다시 고르면 현재 시도를 읽어 그 시도를 바꾼다", async () => {
+    const calls: unknown[] = [];
+    let replaceTries = 0;
+    const d = deps({
+      uploadUrl: vi.fn(async (_id, _img, options) => {
+        calls.push(options);
+        if (!options.replace) return ok(uploadedTicket(1, calls.length === 1 ? attempt(1) : attempt(1, 5)));
+        replaceTries += 1;
+        return replaceTries === 1 ? err(409, "attempt_mismatch") : ok(ticket(1, LATER, "mine", attempt(1, 6)));
+      }),
+    });
+    const controller = UploadController.forExisting(d, collection(1));
+    await controller.resume();
+    await controller.replaceFile(1, file("a.jpg"));
+    expect(d.put).not.toHaveBeenCalled();
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "conflict" } });
+
+    const chosen = file("b.png", 30, "image/png");
+    await controller.replaceFile(1, chosen);
+    expect(calls).toEqual([{ replace: false }, { replace: true, attemptId: attempt(1) }, { replace: false }, { replace: true, attemptId: attempt(1, 5) }]);
+    expect(vi.mocked(d.put).mock.calls.map((call) => call[1])).toEqual([chosen]);
+    expect(vi.mocked(d.api.verify).mock.calls.map((call) => call[2])).toEqual([attempt(1, 6)]);
+    expect(controller.getState().phase).toBe("done");
+  });
+
+  it("서버 원본으로 확인을 누른 사이 다른 화면이 교체했으면(verify attempt_mismatch) 멈춘다", async () => {
+    const d = deps({ uploadUrl: vi.fn(async () => ok(uploadedTicket(1))), verify: vi.fn(async () => err(409, "attempt_mismatch")) });
+    const controller = UploadController.forExisting(d, collection(1));
+    await controller.resume();
+    await controller.confirmServerCopy(1);
+    expect(vi.mocked(d.api.verify).mock.calls[0]?.[2]).toBe(attempt(1));
+    expect(controller.getState().slots[0]?.state).toEqual({ kind: "failed", failure: { kind: "conflict" } });
+    expect(d.api.finalize).not.toHaveBeenCalled();
   });
 
   it("verify 503 VERIFY_BUSY는 기다렸다 다시(최대 2번), 그래도 바쁘면 '다시 확인'", async () => {
@@ -705,10 +758,15 @@ describe("동시 처리 상한(리뷰 S2-4): 컨트롤러 전체 한 대기열",
     await running;
     expect(old.every((entry) => entry.signal.aborted)).toBe(true);
     expect(controller.getState().notice).toEqual({ kind: "cancel_failed" });
-    expect(kinds(controller)).toEqual(["failed", "failed", "ready"]);
+    // 차례를 기다리던 3번도 버튼(다시 올리기)이 있는 실패로
+    expect(controller.getState().slots.map((slot) => slot.state)).toEqual([
+      { kind: "failed", failure: { kind: "upload_failed" } },
+      { kind: "failed", failure: { kind: "upload_failed" } },
+      { kind: "failed", failure: { kind: "upload_failed" } },
+    ]);
 
-    const retries = [controller.retry(1), controller.retry(2)];
-    const third = controller.resume();
+    // 화면에 있는 동작(장별 '다시 올리기')만으로 끝낸다
+    const retries = [controller.retry(1), controller.retry(2), controller.retry(3)];
     await vi.waitFor(() => expect(manual.pending).toHaveLength(2));
     expect(manual.stats().running).toBe(2);
     expect(manual.pending.every((entry) => !entry.signal.aborted)).toBe(true);
@@ -717,7 +775,7 @@ describe("동시 처리 상한(리뷰 S2-4): 컨트롤러 전체 한 대기열",
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (controller.getState().phase === "done") break;
     }
-    await Promise.all([...retries, third]);
+    await Promise.all(retries);
     expect(manual.stats().peak).toBe(2);
     expect(manual.stats().slotPeak).toBe(1);
   });

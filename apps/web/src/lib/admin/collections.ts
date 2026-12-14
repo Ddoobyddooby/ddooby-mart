@@ -171,7 +171,7 @@ export function parseCollection(raw: unknown): AdminCollection | null {
 
 export function parseUpload(raw: unknown): CollectionUpload | null {
   if (!isRecord(raw) || !isUuid(raw.image_id) || !Number.isInteger(raw.position)) return null;
-  if (typeof raw.uploaded !== "boolean") return null;
+  if (typeof raw.uploaded !== "boolean" || !isUuid(raw.attempt_id)) return null;
   // uploaded=true: 원본이 이미 있다(URL·만료 없음, verify만) / false: 서명 URL로 PUT
   if (raw.uploaded) {
     if (raw.upload_url != null || raw.expires_at != null) return null;

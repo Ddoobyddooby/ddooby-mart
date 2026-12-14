@@ -48,6 +48,8 @@ export function failureMessage(failure: SlotFailure): string {
       return "이 사진이 서버에 올라가 있는지 알아보지 못했어요. 다시 알아봐 주세요.";
     case "untrusted_url":
       return "업로드 주소를 확인할 수 없어 올리지 않았어요. 운영 담당에게 알려 주세요.";
+    case "conflict":
+      return "다른 화면에서 이 사진이 바뀌었어요. 확인하지 않고 멈췄으니 올릴 사진을 다시 골라 주세요.";
   }
 }
 

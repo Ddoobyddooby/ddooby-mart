@@ -61,7 +61,9 @@ export function CancelCollectionControl({ state, onConfirm }: { state: MachineSt
 
 /**
  * 취소된 수집의 안내. 삭제 결과는 취소 응답(objects_deleted)에서만 알 수 있어 쿼리로 넘겨받는다.
- * - deleted: 지웠다 / pending: 취소는 됐지만 못 지웠다(나중에 정리) → 지금 다시 지우기 / 없음: 결과를 모른다
+ * - deleted: 이 수집의 객체(현재·과거 시도 원본, 보기용 사진)가 하나도 남지 않음을 서버가 확인했다
+ * - pending: 취소는 됐지만 남은 사진이 있거나 확인하지 못했다(나중에 정리) → 지금 다시 지우기
+ * - 없음: 결과를 모른다(직접 연 취소 상세)
  */
 export function CancelledNotice({ collectionId, result }: { collectionId: string; result: "deleted" | "pending" | null }) {
   const router = useRouter();
@@ -79,9 +81,9 @@ export function CancelledNotice({ collectionId, result }: { collectionId: string
 
   const text =
     result === "deleted"
-      ? "수집을 취소하고 올린 사진을 지웠어요."
+      ? "수집을 취소하고 이 수집에 올린 사진을 모두 지웠어요."
       : result === "pending"
-        ? "수집을 취소했어요. 올린 사진은 아직 지우지 못해 나중에 자동으로 정리돼요."
+        ? "수집을 취소했어요. 올린 사진이 아직 남아 있을 수 있어 나중에 자동으로 정리돼요."
         : "취소된 수집이에요. 사진은 볼 수 없어요.";
   return (
     <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed bg-muted/40 p-6 text-center text-sm text-muted-foreground">

@@ -143,7 +143,7 @@ describe("응답 파싱", () => {
   });
 
   it("생성 응답은 images가 있어야 한다", () => {
-    const upload = { image_id: image(1).id, position: 1, uploaded: false, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" };
+    const upload = { image_id: image(1).id, position: 1, attempt_id: ID, uploaded: false, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" };
     expect(parseCreated({ collection: { ...collection, images: [image(1)] }, uploads: [upload] })).not.toBeNull();
     expect(parseCreated({ collection, uploads: [upload] })).toBeNull();
   });
@@ -156,12 +156,15 @@ describe("응답 파싱", () => {
   });
 
   it("업로드 대상: uploaded=true면 URL·만료가 null(확인만), false면 둘 다 있어야 한다", () => {
-    const base = { image_id: image(1).id, position: 1 };
+    const base = { image_id: image(1).id, position: 1, attempt_id: ID };
     expect(parseUpload({ ...base, uploaded: true, upload_url: null, expires_at: null })).toEqual({ ...base, uploaded: true, upload_url: null, expires_at: null });
     expect(parseUpload({ ...base, uploaded: false, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" })).not.toBeNull();
     expect(parseUpload({ ...base, uploaded: false, upload_url: null, expires_at: null })).toBeNull();
     expect(parseUpload({ ...base, uploaded: true, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" })).toBeNull();
     expect(parseUpload({ ...base, upload_url: "https://x", expires_at: "2026-12-14T02:00:00Z" })).toBeNull();
+    // 시도 id(attempt_id)가 없거나 UUID가 아니면 거부(verify·replace에 그대로 보낸다)
+    expect(parseUpload({ ...base, attempt_id: undefined, uploaded: true, upload_url: null, expires_at: null })).toBeNull();
+    expect(parseUpload({ ...base, attempt_id: "x", uploaded: true, upload_url: null, expires_at: null })).toBeNull();
   });
 
   it("목록(next_cursor는 선택 필드)", () => {

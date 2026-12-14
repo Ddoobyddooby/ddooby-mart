@@ -7,16 +7,20 @@
 import { parseErrorBody, type ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
 import { parseCancelled, parseCollection, parseCreated, parseImage, parseUpload, type UploadContentType } from "@/lib/admin/collections";
-import type { AdminCollection, AdminCollectionImage, CancelledCollection, CollectionCreateBody, CollectionUpload, UploadUrlBody } from "@/lib/admin/collections-types";
+import type { AdminCollection, AdminCollectionImage, CancelledCollection, CollectionCreateBody, CollectionUpload, UploadUrlBody, VerifyBody } from "@/lib/admin/collections-types";
 
 export type CallResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number | null; error: ApiErrorBody | null };
 
 export type CollectionsApi = {
   create(body: CollectionCreateBody, signal?: AbortSignal): Promise<CallResult<{ collection: AdminCollection; uploads: CollectionUpload[] }>>;
   get(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
-  /** replace=true: 사용자가 이 장에 새 파일을 골랐다(서버가 옛 원본을 지우고 새 경로 URL). 없으면 본문 없이 보낸다 */
-  uploadUrl(collectionId: string, imageId: string, options: { replace: boolean }, signal?: AbortSignal): Promise<CallResult<CollectionUpload>>;
-  verify(collectionId: string, imageId: string, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
+  /**
+   * replace=true: 사용자가 이 장에 새 파일을 골랐다. 지금 알고 있는 시도(attemptId)가 서버의 현재 시도와 같을 때만 새 시도·새 URL
+   * (다르면 409 attempt_mismatch). replace가 아니면 본문 없이 보내 현재 시도를 안내받는다.
+   */
+  uploadUrl(collectionId: string, imageId: string, options: { replace: false } | { replace: true; attemptId: string }, signal?: AbortSignal): Promise<CallResult<CollectionUpload>>;
+  /** 이 화면이 그 파일을 올린 시도(attemptId)를 검증한다. 서버의 현재 시도와 다르면 409 attempt_mismatch */
+  verify(collectionId: string, imageId: string, attemptId: string, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
   finalize(collectionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollection>>;
   cancel(collectionId: string, signal?: AbortSignal): Promise<CallResult<CancelledCollection>>;
 };
@@ -57,10 +61,19 @@ export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fet
     get: (id, signal) => (ids(id) ? call(fetchImpl, "GET", `/${id}`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
     uploadUrl: (id, imageId, options, signal) =>
       ids(id, imageId)
-        ? call(fetchImpl, "POST", `/${id}/images/${imageId}/upload-url`, parseUpload, options.replace ? ({ replace: true } satisfies UploadUrlBody) : undefined, signal)
+        ? call(
+            fetchImpl,
+            "POST",
+            `/${id}/images/${imageId}/upload-url`,
+            parseUpload,
+            options.replace ? ({ replace: true, attempt_id: options.attemptId } satisfies UploadUrlBody) : undefined,
+            signal,
+          )
         : Promise.resolve(BAD_ID),
-    verify: (id, imageId, signal) =>
-      ids(id, imageId) ? call(fetchImpl, "POST", `/${id}/images/${imageId}/verify`, parseImage, undefined, signal) : Promise.resolve(BAD_ID),
+    verify: (id, imageId, attemptId, signal) =>
+      ids(id, imageId, attemptId)
+        ? call(fetchImpl, "POST", `/${id}/images/${imageId}/verify`, parseImage, { attempt_id: attemptId } satisfies VerifyBody, signal)
+        : Promise.resolve(BAD_ID),
     finalize: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/finalize`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
     cancel: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/cancel`, parseCancelled, undefined, signal) : Promise.resolve(BAD_ID)),
   };

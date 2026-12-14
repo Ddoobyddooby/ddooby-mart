@@ -35,7 +35,12 @@ export type SlotFailure =
   /** 이어 올리기에서 이 장이 서버에 올라가 있는지 알아보지 못함. 다시 알아본다 */
   | { kind: "check_failed" }
   /** 받은 업로드 주소가 이 앱의 Storage 출처가 아님(올리지 않음) */
-  | { kind: "untrusted_url" };
+  | { kind: "untrusted_url" }
+  /**
+   * 다른 화면(또는 출처를 알 수 없는 업로드)이 그사이 이 장의 사진을 바꿨다(attempt_mismatch·모르는 PUT 충돌).
+   * 자동으로 다시 확인·확정하지 않는다. 관리자가 사진을 다시 골라야 한다(고르면 replace)
+   */
+  | { kind: "conflict" };
 
 export type SlotState =
   | { kind: "needs_file" }
@@ -59,6 +64,13 @@ export type Slot = {
   uploaded: boolean;
   /** 다음 URL 발급은 replace=true(사용자가 이 장에 새 파일을 골랐다 → 서버의 옛 원본을 지우고 새 경로로) */
   replace: boolean;
+  /**
+   * 이 화면이 알고 있는 이 장의 업로드 시도(attempt_id). verify·replace에 그대로 보낸다.
+   * 서버의 현재 시도와 다르면(다른 화면이 바꿈) 서버가 409 attempt_mismatch로 막고, 이 화면은 멈춘다. null = 모름(다시 알아봐야 함)
+   */
+  attemptId: string | null;
+  /** 이 화면이 지금 파일을 PUT한 시도. 같은 시도 경로에 객체가 이미 있을 때(PUT 409) 내 것인지 가르는 데 쓴다 */
+  putAttemptId: string | null;
   /**
    * 서버에 이미 있던 원본으로 확인했다(이 화면에서 고른 파일과 같다고 보장할 수 없음).
    * 화면은 로컬 미리보기 대신 서버 보기용 이미지를 보여 주고 그렇다고 알린다.
@@ -151,6 +163,8 @@ const blankSlot = (position: number): Omit<Slot, "state"> => ({
   uploaded: false,
   replace: false,
   serverCopy: false,
+  attemptId: null,
+  putAttemptId: null,
 });
 
 export class UploadController {
@@ -302,8 +316,9 @@ export class UploadController {
         const ticket = uploads.find((upload) => upload.image_id === image?.id) ?? null;
         if (image?.status === "VERIFIED") return { ...slot, imageId: image.id, ticket: null, uploaded: true, state: { kind: "verified" } };
         // 같은 키 재요청: 앞 시도에서 이 파일이 올라갔다(uploaded=true) → PUT 없이 확인만
-        if (ticket?.uploaded) return { ...slot, imageId: image?.id ?? null, ticket: null, uploaded: true };
-        return { ...slot, imageId: image?.id ?? null, ticket };
+        const attemptId = ticket?.attempt_id ?? null;
+        if (ticket?.uploaded) return { ...slot, imageId: image?.id ?? null, ticket: null, uploaded: true, attemptId, putAttemptId: attemptId };
+        return { ...slot, imageId: image?.id ?? null, ticket, attemptId };
       }),
     });
     await this.schedule(this.state.slots.filter((slot) => slot.state.kind === "ready").map((slot) => slot.position));
@@ -367,13 +382,18 @@ export class UploadController {
 
   /** 진행 중인 작업을 끊고 세대를 바꾼다. 끊긴 장은 다시 할 수 있는 상태로 돌린다(restore). */
   private interrupt(restore: (slot: Slot) => SlotState) {
+    // 끊기는 장: 진행 중(아직 URL을 기다리느라 ready인 장 포함)이거나 대기열에서 차례를 기다리던 장
+    const touched = new Set(this.queue);
+    for (const [position, generation] of this.active) if (generation === this.generation) touched.add(position);
     this.abort.abort();
     this.abort = new AbortController();
     this.generation += 1;
     this.queue = [];
     this.set({
       slots: this.state.slots.map((slot) =>
-        slot.state.kind === "uploading" || slot.state.kind === "verifying" || slot.state.kind === "checking" ? { ...slot, state: restore(slot) } : slot,
+        touched.has(slot.position) || slot.state.kind === "uploading" || slot.state.kind === "verifying" || slot.state.kind === "checking"
+          ? { ...slot, state: restore(slot) }
+          : slot,
       ),
     });
   }
@@ -402,7 +422,7 @@ export class UploadController {
     return this.schedule(this.state.slots.filter((slot) => slot.state.kind === "checking" || slot.state.kind === "ready").map((slot) => slot.position));
   }
 
-  /** upload-url(replace 없음)로 이 장의 상태를 읽는다. 원본이 있으면 관리자가 고르게(on_server), 없으면 사진을 고르게. */
+  /** upload-url(replace 없음)로 이 장의 현재 시도를 읽는다. 원본이 있으면 관리자가 고르게(on_server), 없으면 사진을 고르게. */
   private async check(position: number, run: Run): Promise<void> {
     const { collectionId } = this.state;
     const slot = this.slot(position);
@@ -410,8 +430,9 @@ export class UploadController {
     const result = await this.deps.api.uploadUrl(collectionId, slot.imageId, { replace: false }, run.signal);
     if (!this.alive(run)) return;
     if (result.ok) {
-      if (result.data.uploaded) this.setSlot(position, { state: { kind: "on_server" }, ticket: null });
-      else this.setSlot(position, { state: { kind: "needs_file" }, ticket: result.data });
+      const attemptId = result.data.attempt_id;
+      if (result.data.uploaded) this.setSlot(position, { state: { kind: "on_server" }, ticket: null, attemptId });
+      else this.setSlot(position, { state: { kind: "needs_file" }, ticket: result.data, attemptId });
       return;
     }
     if (result.status === 401) {
@@ -427,12 +448,17 @@ export class UploadController {
     this.fail(position, { kind: "check_failed" });
   }
 
-  /** 서버에 있던 원본으로 이 장을 확인한다(관리자가 고름). */
+  /** 서버에 있던 원본(알아본 그 시도)으로 이 장을 확인한다(관리자가 고름). 그사이 시도가 바뀌었으면 서버가 막는다. */
   async confirmServerCopy(position: number): Promise<void> {
     const slot = this.slot(position);
-    if (this.state.phase !== "uploading" || slot?.state.kind !== "on_server") return;
+    if (this.state.phase !== "uploading" || slot?.state.kind !== "on_server" || !slot.attemptId) return;
     this.setSlot(position, { uploaded: true, serverCopy: true, file: null, contentType: null, state: { kind: "ready" } });
     await this.schedule([position]);
+  }
+
+  /** 시도가 바뀐 것을 알았다: 멈추고 관리자가 사진을 다시 고르게 한다(자동 재확인·확정 없음). */
+  private conflict(position: number) {
+    this.fail(position, { kind: "conflict" }, { uploaded: false, ticket: null, attemptId: null, putAttemptId: null, serverCopy: false });
   }
 
   // ───────────────────────────── 올리기·확인 ─────────────────────────────
@@ -448,11 +474,13 @@ export class UploadController {
       const uploaded = await this.put(collectionId, slot, run);
       if (!uploaded || !this.alive(run)) return;
     }
+    const attemptId = this.slot(position)?.attemptId;
+    if (!attemptId) return this.conflict(position);
 
     this.setSlot(position, { state: { kind: "verifying" } });
     let result: CallResult<unknown>;
     for (let attempt = 0; ; attempt += 1) {
-      result = await this.deps.api.verify(collectionId, slot.imageId, run.signal);
+      result = await this.deps.api.verify(collectionId, slot.imageId, attemptId, run.signal);
       if (!this.alive(run)) return;
       const busy = !result.ok && result.status === 503 && result.error?.code === "VERIFY_BUSY";
       if (!busy || attempt >= VERIFY_BUSY_RETRIES) break;
@@ -469,17 +497,22 @@ export class UploadController {
     }
     if (isStale(result)) return this.markStale();
     const type = errorType(result.error);
-    if (result.status === 409 && (type === "not_uploaded" || type === "upload_replaced")) {
-      // not_uploaded: Storage에 객체가 없다 / upload_replaced: 그사이 이 장의 업로드 시도가 바뀌었다
-      // → 현재 상태를 다시 읽어(URL 발급, replace 없음) 진행한다. 고른 파일이 없으면 사진을 고르게 한다
+    // 다른 화면이 그사이 이 장의 시도를 바꿨다 → 자동으로 현재 시도를 다시 확인하지 않는다(관리자가 고르지 않은 사진이 확정될 수 있다)
+    if (result.status === 409 && type === "attempt_mismatch") return this.conflict(position);
+    if (result.status === 409 && type === "not_uploaded") {
+      // 이 시도의 경로에 객체가 없다 → 이 화면이 고른 파일이 있으면 같은 시도로 한 번 다시 올린다. 없으면 사진을 고르게
       this.setSlot(position, { uploaded: false, ticket: null, serverCopy: false });
-      if (reuploadAllowed) return this.uploadAndVerify(position, run, false);
-      return this.fail(position, this.slot(position)?.file ? { kind: "upload_failed" } : { kind: "check_failed" });
+      if (reuploadAllowed && this.slot(position)?.file) return this.uploadAndVerify(position, run, false);
+      return this.slot(position)?.file ? this.fail(position, { kind: "upload_failed" }) : this.setSlot(position, { state: { kind: "needs_file" } });
     }
     if (isRejectionType(type)) {
-      // 서버가 원본을 지우고 upload_id를 바꿨다 → 기존 URL은 못 쓴다. 다른 파일을 골라야 한다
+      // 서버가 원본을 지우고 시도를 바꿨다 → 기존 URL·시도는 못 쓴다. 다른 파일을 골라야 한다(고르면 replace)
       const existingCollectionId = result.error?.details[0]?.existingCollectionId;
-      return this.fail(position, { kind: "rejected", type, ...(existingCollectionId ? { existingCollectionId } : {}) }, { ticket: null, uploaded: false, serverCopy: false });
+      return this.fail(
+        position,
+        { kind: "rejected", type, ...(existingCollectionId ? { existingCollectionId } : {}) },
+        { ticket: null, uploaded: false, serverCopy: false, attemptId: null, putAttemptId: null },
+      );
     }
     if (result.status === 409 && type === "already_verified") {
       this.setSlot(position, { state: { kind: "verified" }, uploaded: true });
@@ -488,30 +521,43 @@ export class UploadController {
     this.fail(position, { kind: "verify_failed" });
   }
 
-  /** URL 확인 → PUT. 올라갔으면(또는 서버에 이미 있으면) true. 실패는 슬롯에 기록하고 false. */
+  /** URL 확인 → PUT. 이 화면의 파일이 이 장의 시도 경로에 올라갔으면 true. 실패·충돌은 슬롯에 기록하고 false. */
   private async put(collectionId: string, slot: Slot, run: Run): Promise<boolean> {
     const { position } = slot;
     let ticket = this.slot(position)?.ticket ?? null;
     let refreshed = false;
     for (;;) {
       if (!ticket?.upload_url || ticketExpired(ticket.expires_at, this.deps.now())) {
+        const known = this.slot(position)?.attemptId ?? null;
+        const replacing = this.slot(position)?.replace ?? false;
         const issued = await this.issue(collectionId, position, run);
         if (!issued) return false;
+        // replace 없이 다시 받은 URL이 다른 시도면 다른 화면이 바꾼 것 → 이 파일을 올리지 않고 멈춘다
+        if (!replacing && known !== null && issued.attempt_id !== known) {
+          this.conflict(position);
+          return false;
+        }
         if (issued.uploaded || !issued.upload_url) {
-          // 서버에 이 장의 원본이 이미 있다(앞선 PUT이 올라감) → 올리지 않고 확인만. 서버 원본 기준으로 보여 준다
-          this.setSlot(position, { uploaded: true, serverCopy: true, ticket: null });
-          return true;
+          // 이 시도 경로에 원본이 이미 있다: 이 화면이 이 시도로 PUT한 적이 있으면(응답만 못 받음) 내 파일 → 확인만. 아니면 출처 불명 → 멈춘다
+          if (this.slot(position)?.putAttemptId === issued.attempt_id) {
+            this.setSlot(position, { uploaded: true, ticket: null, attemptId: issued.attempt_id });
+            return true;
+          }
+          this.conflict(position);
+          return false;
         }
         ticket = issued;
         refreshed = true;
+        this.setSlot(position, { attemptId: issued.attempt_id });
       }
       const uploadUrl = ticket.upload_url;
       if (uploadUrl === null || !isTrustedUploadUrl(uploadUrl, this.deps.storageOrigin)) {
         this.fail(position, { kind: "untrusted_url" }, { ticket: null });
         return false;
       }
+      const putBefore = this.slot(position)?.putAttemptId === ticket.attempt_id;
       const total = slot.file!.size;
-      this.setSlot(position, { ticket, state: { kind: "uploading", loaded: 0, total } });
+      this.setSlot(position, { ticket, putAttemptId: ticket.attempt_id, state: { kind: "uploading", loaded: 0, total } });
       const result = await this.deps.put(
         uploadUrl,
         slot.file!,
@@ -529,9 +575,13 @@ export class UploadController {
         return true;
       }
       if (outcome === "exists") {
-        // 같은 경로에 이미 객체가 있다 → verify로. 그 바이트가 이 파일인지 모르므로 서버 원본 기준으로 보여 준다
-        this.setSlot(position, { uploaded: true, serverCopy: true });
-        return true;
+        // 같은 시도 경로에 이미 객체가 있다: 앞서 이 화면이 이 파일을 올렸으면(응답만 못 받음) 확인으로, 아니면 출처 불명 → 멈춘다
+        if (putBefore) {
+          this.setSlot(position, { uploaded: true });
+          return true;
+        }
+        this.conflict(position);
+        return false;
       }
       if (outcome === "too_large" || outcome === "bad_type") {
         this.fail(position, { kind: "rejected", type: outcome === "too_large" ? "file_too_large" : "unsupported_format" });
@@ -547,16 +597,30 @@ export class UploadController {
     }
   }
 
-  /** 업로드 URL 발급. 사용자가 새 파일을 골랐으면 replace=true(서버의 옛 원본을 지우고 새 경로). */
+  /**
+   * 업로드 URL 발급. 사용자가 새 파일을 골랐으면 replace=true + 지금 알고 있는 시도(attempt_id).
+   * 시도를 모르면(충돌 뒤 등) 먼저 현재 시도를 읽어 그 시도를 바꾼다 — 사용자가 새 파일을 골랐을 때만이다.
+   */
   private async issue(collectionId: string, position: number, run: Run): Promise<CollectionUpload | null> {
     const slot = this.slot(position)!;
     const replace = slot.replace;
-    const result = await this.deps.api.uploadUrl(collectionId, slot.imageId!, { replace }, run.signal);
+    let known = slot.attemptId;
+    if (replace && known === null) {
+      const current = await this.deps.api.uploadUrl(collectionId, slot.imageId!, { replace: false }, run.signal);
+      if (!this.alive(run)) return null;
+      if (!current.ok) return this.issueFailed(position, current);
+      known = current.data.attempt_id;
+    }
+    const result = await this.deps.api.uploadUrl(collectionId, slot.imageId!, replace ? { replace: true, attemptId: known! } : { replace: false }, run.signal);
     if (!this.alive(run)) return null;
     if (result.ok) {
-      if (replace) this.setSlot(position, { replace: false });
+      if (replace) this.setSlot(position, { replace: false, attemptId: result.data.attempt_id, putAttemptId: null });
       return result.data;
     }
+    return this.issueFailed(position, result);
+  }
+
+  private issueFailed(position: number, result: Extract<CallResult<unknown>, { ok: false }>): null {
     if (result.status === 401) {
       this.fail(position, { kind: "upload_failed" });
       this.unauthenticated();
@@ -566,7 +630,13 @@ export class UploadController {
       this.markStale();
       return null;
     }
-    if (result.status === 409 && errorType(result.error) === "already_verified") {
+    const type = errorType(result.error);
+    // 동시 replace에서 졌다(다른 화면이 먼저 바꿈) → 멈추고 다시 고르게
+    if (result.status === 409 && type === "attempt_mismatch") {
+      this.conflict(position);
+      return null;
+    }
+    if (result.status === 409 && type === "already_verified") {
       this.setSlot(position, { state: { kind: "verified" }, uploaded: true, ticket: null, serverCopy: true });
       return null;
     }
@@ -586,7 +656,8 @@ export class UploadController {
     if (failure.kind === "check_failed") {
       this.setSlot(position, { state: { kind: "checking" } });
     } else {
-      if (failure.kind === "local" || failure.kind === "rejected") return;
+      // 거부·충돌은 같은 바이트·같은 시도로 다시 해도 같다 → 다른 사진을 고르게
+      if (failure.kind === "local" || failure.kind === "rejected" || failure.kind === "conflict") return;
       if (!slot.file && !slot.uploaded) return;
       this.setSlot(position, { state: { kind: "ready" } });
     }
@@ -615,6 +686,7 @@ export class UploadController {
       uploaded: false,
       serverCopy: false,
       ticket: null,
+      putAttemptId: null,
       replace: slot.imageId !== null,
       state: { kind: "ready" },
     });
@@ -671,7 +743,8 @@ export class UploadController {
     const { collectionId, phase } = this.state;
     if (!collectionId || (phase !== "uploading" && phase !== "finalizing")) return;
     this.set({ phase: "cancelling", notice: null });
-    // 끊긴 장: 취소가 실패하면 다시 할 수 있게(올라갔으면 확인만, 아니면 같은 파일로 다시, 알아보던 장은 다시 알아보기)
+    // 끊긴 장·차례를 기다리던 장: 취소가 실패하면 화면의 버튼으로 다시 할 수 있게
+    // (올라갔으면 확인만, 아니면 같은 파일로 다시, 알아보던 장은 다시 알아보기)
     this.interrupt((slot) => ({
       kind: "failed",
       failure: slot.state.kind === "checking" ? { kind: "check_failed" } : slot.uploaded ? { kind: "verify_failed" } : { kind: "upload_failed" },
