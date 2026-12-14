@@ -22,6 +22,10 @@ export type ApiErrorDetail = {
   latestPriceId?: string;
   newPromotionId?: string;
   priceIds?: string[];
+  /** T11 수집(contract 5.5.3): duplicate_image의 기존 수집·이미지, images_not_verified의 이미지 id 목록. */
+  existingCollectionId?: string;
+  existingImageId?: string;
+  imageIds?: string[];
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -97,7 +101,7 @@ export function parseErrorBody(payload: unknown): ApiErrorBody | null {
   if (Array.isArray(details)) {
     for (const item of details) {
       if (typeof item !== "object" || item === null) continue;
-      const raw = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown; existing_price_id?: unknown; latest_price_id?: unknown; new_promotion_id?: unknown; price_ids?: unknown };
+      const raw = item as { loc?: unknown; message?: unknown; type?: unknown; product_id?: unknown; existing_price_id?: unknown; latest_price_id?: unknown; new_promotion_id?: unknown; price_ids?: unknown; existing_collection_id?: unknown; existing_image_id?: unknown; image_ids?: unknown };
       const { loc, message, type } = raw;
       if (!Array.isArray(loc) || !loc.every((part) => typeof part === "string" || typeof part === "number")) continue;
       const detail: ApiErrorDetail = { loc, message: typeof message === "string" ? message : "", type: typeof type === "string" ? type : "" };
@@ -113,6 +117,14 @@ export function parseErrorBody(payload: unknown): ApiErrorBody | null {
       if (Array.isArray(raw.price_ids)) {
         const priceIds = raw.price_ids.slice(0, 200).map(uuid).filter((id): id is string => Boolean(id));
         if (priceIds.length) detail.priceIds = priceIds;
+      }
+      const existingCollectionId = uuid(raw.existing_collection_id);
+      if (existingCollectionId) detail.existingCollectionId = existingCollectionId;
+      const existingImageId = uuid(raw.existing_image_id);
+      if (existingImageId) detail.existingImageId = existingImageId;
+      if (Array.isArray(raw.image_ids)) {
+        const imageIds = raw.image_ids.slice(0, 10).map(uuid).filter((id): id is string => Boolean(id));
+        if (imageIds.length) detail.imageIds = imageIds;
       }
       parsed.push(detail);
     }
