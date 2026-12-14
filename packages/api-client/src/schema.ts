@@ -2496,6 +2496,12 @@ export interface components {
         /** UploadTarget */
         UploadTarget: {
             /**
+             * Attempt Id
+             * Format: uuid
+             * @description 이 안내가 가리키는 업로드 시도. 이 URL로 올린 파일을 검증할 때 verify에, 다른 파일로 바꿀 때 upload-url replace에 그대로 보낸다. uploaded=true여도 그 시도의 값
+             */
+            attempt_id: string;
+            /**
              * Expires At
              * @description 참고값: 발급 시각 + 2시간(Storage 설정). uploaded=true면 null
              */
@@ -2521,11 +2527,25 @@ export interface components {
         /** UploadUrlRequest */
         UploadUrlRequest: {
             /**
+             * Attempt Id
+             * @description replace=true일 때 필수: 바꾸려는(지금 알고 있는) 시도. 현재 시도가 아니면 409 attempt_mismatch이고 URL을 주지 않는다
+             */
+            attempt_id?: string | null;
+            /**
              * Replace
-             * @description true면 이 슬롯의 업로드 시도를 새로 만들고(옛 원본 삭제) 새 경로의 URL을 준다. 이미 올라간 파일을 다른 파일로 바꿀 때 쓴다
+             * @description true면 이 슬롯의 업로드 시도를 새로 만들고(옛 원본 삭제) 새 경로의 URL을 준다. 이미 올라간 파일을 다른 파일로 바꿀 때 쓴다. attempt_id 필수
              * @default false
              */
             replace: boolean;
+        };
+        /** VerifyRequest */
+        VerifyRequest: {
+            /**
+             * Attempt Id
+             * Format: uuid
+             * @description 검증할 업로드 시도(UploadTarget.attempt_id). 현재 시도가 아니면 409(attempt_mismatch 또는 그 시도의 거부) — 다른 파일을 확정하지 않는다
+             */
+            attempt_id: string;
         };
     };
     responses: never;
@@ -3337,7 +3357,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 업로드 중인 수집이 아님 (CONFLICT not_uploading), 이미 검증됨 (already_verified) */
+            /** @description 업로드 중인 수집이 아님 (CONFLICT not_uploading), 이미 검증됨 (already_verified), replace의 시도가 현재가 아님 (attempt_mismatch) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3385,7 +3405,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3423,7 +3447,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 슬롯 파일이 바뀜 (upload_replaced), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
+            /** @description 업로드 중인 수집이 아님 (CONFLICT not_uploading), 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), 요청한 시도가 현재가 아님 (attempt_mismatch), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
             409: {
                 headers: {
                     [name: string]: unknown;

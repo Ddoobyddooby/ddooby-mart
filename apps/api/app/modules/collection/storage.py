@@ -29,6 +29,7 @@ BUCKET = "collection-images"
 # 연결 3초, 읽기·쓰기는 15MiB 객체를 주고받는 시간 20초, 풀 대기 3초
 TIMEOUT = httpx2.Timeout(connect=3.0, read=20.0, write=20.0, pool=3.0)
 CHUNK = 64 * 1024
+LIST_PAGE = 1000
 
 
 class StorageUnavailable(Exception):
@@ -73,6 +74,7 @@ class Storage(Protocol):
     def download(self, path: str, max_bytes: int) -> bytes | None: ...
     def upload(self, path: str, data: bytes, content_type: str) -> None: ...
     def delete(self, paths: Sequence[str]) -> None: ...
+    def list_paths(self, prefix: str) -> list[str]: ...
     def open(self, path: str) -> ObjectStream | None: ...
 
 
@@ -183,6 +185,40 @@ class SupabaseStorage:
             raise
         if r.status_code != 200:
             self._fail("delete", status=r.status_code)
+
+    def list_paths(self, prefix: str) -> list[str]:
+        """prefix 아래 객체 경로 전부(폴더는 내려간다). 과거 시도·고아까지 찾는 데 쓴다."""
+        found: list[str] = []
+        pending = [prefix.rstrip("/")]
+        try:
+            with self._client() as client:
+                while pending:
+                    folder = pending.pop()
+                    offset = 0
+                    while True:
+                        r = client.post(
+                            f"{self._base}/object/list/{BUCKET}",
+                            json={"prefix": folder, "limit": LIST_PAGE, "offset": offset},
+                        )
+                        if r.status_code != 200:
+                            self._fail("list", status=r.status_code)
+                        body: object = r.json()
+                        if not isinstance(body, list):
+                            self._fail("list", status=r.status_code)
+                        entries = cast(list[dict[str, object]], body)
+                        for entry in entries:
+                            name = entry.get("name")
+                            if not isinstance(name, str):
+                                self._fail("list", status=r.status_code)
+                            path = f"{folder}/{name}"
+                            (found if entry.get("id") else pending).append(path)
+                        if len(entries) < LIST_PAGE:
+                            break
+                        offset += LIST_PAGE
+        except (httpx2.HTTPError, ValueError) as exc:
+            self._fail("list", exc)
+            raise
+        return sorted(found)
 
     def open(self, path: str) -> ObjectStream | None:
         """200이면 열린 스트림(넘겨받은 쪽이 닫는다). 그 밖에는 여기서 닫고 None 또는 실패."""

@@ -181,6 +181,10 @@ class Faulty:
         self._check("delete")
         self.inner.delete(paths)
 
+    def list_paths(self, prefix: str) -> list[str]:
+        self._check("list")
+        return self.inner.list_paths(prefix)
+
     def open(self, path: str) -> ObjectStream | None:
         self._check("open")
         return self.inner.open(path)
@@ -254,8 +258,22 @@ class Env:
         assert r.status_code == 201, r.text
         return cast(dict[str, Any], r.json())
 
-    def verify(self, cid: str, iid: str) -> httpx2.Response:
-        return self.client.post(f"{C}/{cid}/images/{iid}/verify")
+    def attempt(self, iid: str) -> str:
+        """슬롯의 현재 시도(upload_id). 없는 슬롯이면 임의 값."""
+        with self.migration_connect() as conn:
+            row = conn.execute(
+                "select upload_id from app.collection_images where id = %s", (iid,)
+            ).fetchone()
+        return str(row[0]) if row else str(uuid.uuid4())
+
+    def verify(self, cid: str, iid: str, attempt: str | None = None) -> httpx2.Response:
+        """`attempt`를 주지 않으면 지금 슬롯의 현재 시도를 검증한다."""
+        body = {"attempt_id": attempt or self.attempt(iid)}
+        return self.client.post(f"{C}/{cid}/images/{iid}/verify", json=body)
+
+    def replace(self, cid: str, iid: str, attempt: str | None = None) -> httpx2.Response:
+        body = {"replace": True, "attempt_id": attempt or self.attempt(iid)}
+        return self.client.post(f"{C}/{cid}/images/{iid}/upload-url", json=body)
 
     def upload(self, upload: dict[str, Any], data: bytes, content_type: str = "image/jpeg") -> None:
         r = put(upload["upload_url"], data, content_type)
@@ -742,7 +760,9 @@ def test_cancel_deletes_objects_and_is_idempotent(env: Env) -> None:
         f"images/{a['image_id']}/verify",
         f"images/{a['image_id']}/upload-url",
     ):
-        assert err(env.client.post(f"{C}/{cid}/{path}")) == (409, "CONFLICT", "not_uploading")
+        body = {"attempt_id": env.attempt(a["image_id"])}
+        r = env.client.post(f"{C}/{cid}/{path}", json=body)
+        assert err(r) == (409, "CONFLICT", "not_uploading")
     assert env.client.get(f"{C}/{cid}/images/{a['image_id']}/content").status_code == 404
     assert env.image_row(a["image_id"])["released_at"] is not None
 
@@ -797,7 +817,9 @@ def test_upload_url_uses_public_base(env: Env) -> None:
         assert put(url, jpeg()).status_code == 200
         cid = r.json()["collection"]["id"]
         iid = r.json()["uploads"][0]["image_id"]
-        assert client.post(f"{C}/{cid}/images/{iid}/verify").status_code == 200
+        attempt = r.json()["uploads"][0]["attempt_id"]
+        verified = client.post(f"{C}/{cid}/images/{iid}/verify", json={"attempt_id": attempt})
+        assert verified.status_code == 200
 
 
 def test_unreachable_storage_is_503(env: Env) -> None:
@@ -984,7 +1006,8 @@ def test_unknown_ids_are_404(env: Env) -> None:
         ("POST", f"{C}/{other}/images/{iid}/verify"),
         ("GET", f"{C}/{other}/images/{iid}/content"),
     ]:
-        r = env.client.request(method, url)
+        body = {"attempt_id": str(uuid.uuid4())} if url.endswith("/verify") else None
+        r = env.client.request(method, url, json=body)
         assert err(r)[:2] == (404, "NOT_FOUND"), (method, url)
 
 
@@ -1074,7 +1097,7 @@ def test_stale_duplicate_rejection_keeps_verified_original(
 
 
 def test_verify_replaced_mid_flight_cleans_its_display(env: Env) -> None:
-    """검증 도중 슬롯이 replace되면 409 upload_replaced, 옛 시도의 파생본을 남기지 않는다."""
+    """검증 도중 슬롯이 replace되면 409 attempt_mismatch, 옛 시도의 파생본을 남기지 않는다."""
     body = env.created()
     cid, slot = body["collection"]["id"], body["uploads"][0]
     iid = slot["image_id"]
@@ -1083,12 +1106,12 @@ def test_verify_replaced_mid_flight_cleans_its_display(env: Env) -> None:
 
     def replace_now() -> None:
         faulty.before_upload = None
-        r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})
+        r = env.replace(cid, iid)
         assert r.status_code == 200 and r.json()["uploaded"] is False
 
     faulty.before_upload = replace_now
     with env.storage_override(faulty):
-        assert err(env.verify(cid, iid)) == (409, "CONFLICT", "upload_replaced")
+        assert err(env.verify(cid, iid)) == (409, "CONFLICT", "attempt_mismatch")
     assert collection_objects(cid) == []
     assert env.image_row(iid)["status"] == "PENDING"
 
@@ -1110,6 +1133,7 @@ def test_resume_after_put_before_verify(env: Env) -> None:
     assert r.json() == {
         "image_id": iid,
         "position": 1,
+        "attempt_id": slot["attempt_id"],
         "uploaded": True,
         "upload_url": None,
         "expires_at": None,
@@ -1157,7 +1181,7 @@ def test_replace_switches_to_newly_chosen_file(env: Env) -> None:
     iid = slot["image_id"]
     env.upload(slot, jpeg())
     old_path = env.image_row(iid)["original_path"]
-    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})
+    r = env.replace(cid, iid)
     assert r.status_code == 200, r.text
     assert r.json()["uploaded"] is False
     row = env.image_row(iid)
@@ -1170,7 +1194,7 @@ def test_replace_switches_to_newly_chosen_file(env: Env) -> None:
     assert verified.json()["sha256"] == hashlib.sha256(chosen).hexdigest()
     assert content_bytes(env, cid, iid, "original").content == chosen
     # 검증된 슬롯은 바꿀 수 없다
-    assert err(env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})) == (
+    assert err(env.replace(cid, iid)) == (
         409,
         "CONFLICT",
         "already_verified",
@@ -1183,6 +1207,13 @@ def test_upload_url_body_is_strict(env: Env) -> None:
     r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": "yes"})
     assert r.status_code == 422
     r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"filename": "a.jpg"})
+    assert r.status_code == 422
+    # replace에는 바꾸려는 시도가 필요하다
+    r = env.client.post(f"{C}/{cid}/images/{iid}/upload-url", json={"replace": True})
+    assert r.status_code == 422
+    # verify에도 시도가 필요하다
+    assert env.client.post(f"{C}/{cid}/images/{iid}/verify").status_code == 422
+    r = env.client.post(f"{C}/{cid}/images/{iid}/verify", json={"attempt_id": "x"})
     assert r.status_code == 422
 
 
@@ -1375,3 +1406,183 @@ def test_db_new_slot_must_be_pending_and_unreleased(env: Env) -> None:
         )
         == "collection_images_status_rules"
     )
+
+
+# ═════════════════════════════ 재리뷰 1 회귀 (S1-3·S2-R1·S2-5) ═════════════════════════════
+
+
+def _two_tabs(env: Env) -> tuple[str, str, dict[str, Any]]:
+    """한 장 수집: 탭 1이 replace로 받은 시도(a1)·URL. (수집 id, 이미지 id, 탭 1 안내)."""
+    body = env.created()
+    cid, iid = body["collection"]["id"], body["uploads"][0]["image_id"]
+    first = env.replace(cid, iid, body["uploads"][0]["attempt_id"])
+    assert first.status_code == 200, first.text
+    return cid, iid, cast(dict[str, Any], first.json())
+
+
+def test_replace_before_verify_never_confirms_other_file(env: Env) -> None:
+    """검증 전 교체: 탭 1이 A를 올린 뒤 탭 2가 B로 교체하면
+    탭 1의 verify(a1)는 B를 확정하지 않는다."""
+    cid, iid, tab1 = _two_tabs(env)
+    a, b = jpeg(), png()
+    env.upload(tab1, a)
+    tab2 = env.replace(cid, iid, tab1["attempt_id"])
+    assert tab2.status_code == 200 and tab2.json()["attempt_id"] != tab1["attempt_id"]
+    env.upload(tab2.json(), b, "image/png")
+    for _ in range(2):  # 재시도해도 같은 신호(자동 재검증 금지)
+        assert err(env.verify(cid, iid, tab1["attempt_id"])) == (
+            409,
+            "CONFLICT",
+            "attempt_mismatch",
+        )
+    assert env.image_row(iid)["status"] == "PENDING"
+    assert err(env.client.post(f"{C}/{cid}/finalize"))[2] == "images_not_verified"
+    # B는 B를 고른 탭(a2)만 확정한다
+    verified = env.verify(cid, iid, tab2.json()["attempt_id"])
+    assert verified.status_code == 200
+    assert verified.json()["sha256"] == hashlib.sha256(b).hexdigest()
+
+
+def test_replace_during_verify_never_confirms_other_file(env: Env) -> None:
+    """검증 도중 교체(codex 재현 순서): A 검증의 파생본 저장 직전에 B 교체 PUT이 끝나면
+    A 검증은 409, 다시 verify(a1)해도 409 — B가 a1 이름으로 확정되지 않는다."""
+    cid, iid, tab1 = _two_tabs(env)
+    a, b = jpeg(), png()
+    env.upload(tab1, a)
+    faulty = Faulty(real_storage())
+    tab2: list[dict[str, Any]] = []
+
+    def other_tab_replaces() -> None:
+        faulty.before_upload = None
+        r = env.replace(cid, iid, tab1["attempt_id"])
+        assert r.status_code == 200
+        tab2.append(r.json())
+        env.upload(r.json(), b, "image/png")
+
+    faulty.before_upload = other_tab_replaces
+    with env.storage_override(faulty):
+        assert err(env.verify(cid, iid, tab1["attempt_id"]))[2] == "attempt_mismatch"
+    assert err(env.verify(cid, iid, tab1["attempt_id"]))[2] == "attempt_mismatch"
+    # 이어 올리기 조회는 현재 시도(탭 2의 것)를 알려 줄 뿐, 탭 1의 시도가 아니다
+    current = env.client.post(f"{C}/{cid}/images/{iid}/upload-url").json()
+    assert current["uploaded"] is True and current["attempt_id"] == tab2[0]["attempt_id"]
+    assert env.image_row(iid)["status"] == "PENDING"
+    assert not any(p.startswith("display/") for p in collection_objects(cid))
+
+
+def test_concurrent_replace_loser_gets_no_url(env: Env) -> None:
+    """같은 시도를 두 탭이 동시에 replace하면 하나만 새 시도·URL을 받는다."""
+    body = env.created()
+    cid, iid = body["collection"]["id"], body["uploads"][0]["image_id"]
+    known = body["uploads"][0]["attempt_id"]
+    winner = env.replace(cid, iid, known)
+    loser = env.replace(cid, iid, known)
+    assert winner.status_code == 200 and winner.json()["upload_url"]
+    assert err(loser) == (409, "CONFLICT", "attempt_mismatch")
+    assert "upload_url" not in loser.text and winner.json()["attempt_id"] not in loser.text
+    assert env.attempt(iid) == winner.json()["attempt_id"]
+
+
+def test_concurrent_replace_race_inside_lock(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """두 replace가 모두 같은 시도를 읽은 상태에서 겹쳐도(잠금 직전 끼어들기) 진 쪽은 409."""
+    body = env.created()
+    cid, iid = body["collection"]["id"], body["uploads"][0]["image_id"]
+    known = body["uploads"][0]["attempt_id"]
+    real_lock = repository.lock_image
+    other: list[httpx2.Response] = []
+    fired: list[bool] = []
+
+    def interleave(conn: Any, collection_id: uuid.UUID, image_id: uuid.UUID) -> Any:
+        if not fired:
+            fired.append(True)  # 끼어든 요청 자신은 다시 끼어들지 않는다
+            other.append(env.replace(cid, iid, known))  # 다른 탭이 먼저 커밋
+        return real_lock(conn, collection_id, image_id)
+
+    monkeypatch.setattr(repository, "lock_image", interleave)
+    mine = env.replace(cid, iid, known)
+    monkeypatch.undo()
+    assert other[0].status_code == 200
+    assert err(mine) == (409, "CONFLICT", "attempt_mismatch")
+    assert env.attempt(iid) == other[0].json()["attempt_id"]
+
+
+def test_replace_after_cancel_issues_nothing(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S2-R1: replace가 잠그기 직전에 취소가 끝나면 409 not_uploading, 경로 그대로, URL 없음."""
+    body = env.created()
+    cid, iid = body["collection"]["id"], body["uploads"][0]["image_id"]
+    before = env.image_row(iid)
+    real_lock = repository.lock_collection
+    cancelled: list[httpx2.Response] = []
+    fired: list[bool] = []
+
+    def cancel_first(conn: Any, collection_id: uuid.UUID, mode: str) -> Any:
+        if not fired:
+            fired.append(True)
+            cancelled.append(env.client.post(f"{C}/{cid}/cancel"))
+        return real_lock(conn, collection_id, mode)
+
+    monkeypatch.setattr(repository, "lock_collection", cancel_first)
+    r = env.replace(cid, iid, str(before["upload_id"]))
+    monkeypatch.undo()
+    assert cancelled[0].status_code == 200
+    assert err(r) == (409, "CONFLICT", "not_uploading")
+    assert "upload_url" not in r.text
+    after = env.image_row(iid)
+    assert (after["upload_id"], after["original_path"]) == (
+        before["upload_id"],
+        before["original_path"],
+    )
+
+
+def test_cancel_deletes_past_attempts_too(env: Env) -> None:
+    """S2-5: replace 때 옛 원본 삭제가 실패해도 cancel은 수집 prefix 전체를 지우고,
+    다 지웠을 때만 objects_deleted=true."""
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    with env.storage_override(Faulty(real_storage(), fail={"delete"})):
+        replaced = env.replace(cid, slot["image_id"], slot["attempt_id"])
+    assert replaced.status_code == 200
+    env.upload(replaced.json(), png(), "image/png")
+    assert len(collection_objects(cid)) == 2  # 옛 시도 원본이 남았다
+    r = env.client.post(f"{C}/{cid}/cancel")
+    assert r.status_code == 200 and r.json()["objects_deleted"] is True
+    assert collection_objects(cid) == []
+
+
+def test_cancel_reports_false_when_listing_fails(env: Env) -> None:
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    with env.storage_override(Faulty(real_storage(), fail={"list"})):
+        r = env.client.post(f"{C}/{cid}/cancel")
+    # 현재 경로는 지웠어도 과거 시도를 확인하지 못했으면 '삭제 완료'라 하지 않는다
+    assert r.status_code == 200 and r.json()["objects_deleted"] is False
+    again = env.client.post(f"{C}/{cid}/cancel")
+    assert again.json()["objects_deleted"] is True
+    assert collection_objects(cid) == []
+
+
+@dataclass
+class LateArrival(Faulty):
+    """삭제 직후 같은 수집에 객체가 새로 생긴다(목록 이후 옛 토큰으로 올린 PUT 등)."""
+
+    late_path: str = ""
+
+    def delete(self, paths: Sequence[str]) -> None:
+        self.inner.delete(paths)
+        self.inner.upload(self.late_path, jpeg(), "image/jpeg")
+
+
+def test_cancel_reports_false_when_objects_remain(env: Env) -> None:
+    body = env.created()
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    late = f"originals/{cid}/{slot['image_id']}/{uuid.uuid4()}"
+    with env.storage_override(LateArrival(real_storage(), late_path=late)):
+        r = env.client.post(f"{C}/{cid}/cancel")
+    assert r.status_code == 200 and r.json()["objects_deleted"] is False
+    assert collection_objects(cid) == [late]
+    again = env.client.post(f"{C}/{cid}/cancel")
+    assert again.json()["objects_deleted"] is True
+    assert collection_objects(cid) == []

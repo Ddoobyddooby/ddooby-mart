@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, StrictBool, model_validator
 
 from app.core.fields import CreateModel, UtcTimestamp
 from app.modules.price.schemas import IdempotencyKey
@@ -87,6 +87,12 @@ class CancelledCollection(Collection):
 class UploadTarget(BaseModel):
     image_id: uuid.UUID
     position: int
+    attempt_id: uuid.UUID = Field(
+        description=(
+            "이 안내가 가리키는 업로드 시도. 이 URL로 올린 파일을 검증할 때 verify에, 다른 파일로 "
+            "바꿀 때 upload-url replace에 그대로 보낸다. uploaded=true여도 그 시도의 값"
+        )
+    )
     uploaded: bool = Field(
         description=(
             "true면 이 슬롯에 원본이 이미 올라가 있다(PUT 뒤 verify 전에 끊긴 경우). "
@@ -109,8 +115,30 @@ class UploadUrlRequest(CreateModel):
         default=False,
         description=(
             "true면 이 슬롯의 업로드 시도를 새로 만들고(옛 원본 삭제) 새 경로의 URL을 준다. "
-            "이미 올라간 파일을 다른 파일로 바꿀 때 쓴다"
+            "이미 올라간 파일을 다른 파일로 바꿀 때 쓴다. attempt_id 필수"
         ),
+    )
+    attempt_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "replace=true일 때 필수: 바꾸려는(지금 알고 있는) 시도. 현재 시도가 아니면 409 "
+            "attempt_mismatch이고 URL을 주지 않는다"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _replace_needs_attempt(self) -> "UploadUrlRequest":
+        if self.replace and self.attempt_id is None:
+            raise ValueError("replace=true에는 attempt_id가 필요합니다")
+        return self
+
+
+class VerifyRequest(CreateModel):
+    attempt_id: uuid.UUID = Field(
+        description=(
+            "검증할 업로드 시도(UploadTarget.attempt_id). 현재 시도가 아니면 409(attempt_mismatch "
+            "또는 그 시도의 거부) — 다른 파일을 확정하지 않는다"
+        )
     )
 
 

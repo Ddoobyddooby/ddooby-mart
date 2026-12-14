@@ -496,7 +496,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 
 ## 5.5 수집 이미지 업로드 (T11, 2026-12-14 사용자 결정 + claude-main 기술 결정·확인)
 
-> 상태: 확정·구현(2026-12-14). 1단계 초안의 제안은 claude-main이 모두 채택했다(서명 URL 2시간 + upsert 없음 + 시도 id 경로, 이미지별 verify, `collection_type`, `STORAGE_UNAVAILABLE`, 같은 수집 안 중복 포함, 제안 값 전부, pi-heif(리뷰 1차에서 pillow-heif로 교체), httpx, 썸네일 없음, 출처 연결은 T17). 리뷰 1차(2026-12-14) 반영: 이어 올리기(`uploaded`·`replace`), 잠금 안 상태로 verify 결과 결정, `VERIFY_BUSY`, `objects_deleted`. 구현 `app/modules/collection/`, 테스트 `tests/db/test_collection_api.py`·`test_collection_storage_privacy.py`
+> 상태: 확정·구현(2026-12-14). 1단계 초안의 제안은 claude-main이 모두 채택했다(서명 URL 2시간 + upsert 없음 + 시도 id 경로, 이미지별 verify, `collection_type`, `STORAGE_UNAVAILABLE`, 같은 수집 안 중복 포함, 제안 값 전부, pi-heif(리뷰 1차에서 pillow-heif로 교체), httpx, 썸네일 없음, 출처 연결은 T17). 리뷰 1차(2026-12-14) 반영: 이어 올리기(`uploaded`·`replace`), 잠금 안 상태로 verify 결과 결정, `VERIFY_BUSY`, `objects_deleted`. 재리뷰 1 반영: 업로드 시도 식별자 `attempt_id`(verify·replace 필수, 잠금 안 대조), cancel의 수집 prefix 전체 삭제·재확인. 구현 `app/modules/collection/`, 테스트 `tests/db/test_collection_api.py`·`test_collection_storage_privacy.py`
 
 관리자가 전단지·영수증·가격표 이미지를 올린다. **수집 1건 = 이미지 1~10장**(전단지 여러 페이지를 한 단위로 검수, 사용자 결정). 이미지는 모두 비공개이고 관리자만 본다. AI 추출(T13)·마스킹(T12)·처리 상태(T14)는 이 절 밖이다. 이 절의 엔드포인트는 외부 AI를 부르지 않는다.
 
@@ -536,10 +536,10 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | `POST /admin/collections` | `{collection_type, store_id, image_count, idempotency_key}` | 201 `{collection, uploads}`. 같은 키·같은 본문이면 200(같은 수집, `PENDING` 슬롯만 다시 안내 — 원본이 이미 있으면 `uploaded: true`) |
 | `GET /admin/collections?collection_type&store_id&status&limit&cursor` | — | 200 목록. `created_at` desc, id. 커서 종류 `admin-collections` |
 | `GET /admin/collections/{id}` | — | 200 수집 + `images`(순서대로) |
-| `POST /admin/collections/{id}/images/{image_id}/upload-url` | 본문 없음 또는 `{replace: bool}`(기본 false, strict) | 200 업로드 항목 1개(아래). `PENDING` 슬롯만. 원본이 이미 있으면 `uploaded: true`(URL 없음 → verify). `replace: true`면 시도(`upload_id`)를 새로 만들고 옛 원본을 지운 뒤 새 경로 URL |
-| `POST /admin/collections/{id}/images/{image_id}/verify` | 본문 없음 | 200 이미지(`VERIFIED`). 이미 `VERIFIED`면 같은 결과 200(확정 뒤 재시도 포함. 취소된 수집은 409 `not_uploading`) |
+| `POST /admin/collections/{id}/images/{image_id}/upload-url` | 본문 없음 또는 `{replace: bool, attempt_id: uuid}`(replace 기본 false, strict. replace=true면 attempt_id 필수, 없으면 422) | 200 업로드 항목 1개(아래, 현재 시도의 `attempt_id` 포함). `PENDING` 슬롯만. 원본이 이미 있으면 `uploaded: true`(URL 없음 → verify). `replace: true`면 수집 → 슬롯 순으로 잠그고 `UPLOADING`·`PENDING`·`attempt_id` = 현재 시도를 한 트랜잭션에서 확인한 뒤 새 시도를 만들고(옛 원본 삭제) 새 경로 URL. 현재 시도가 아니면 409 `attempt_mismatch`(URL·새 시도 값을 주지 않는다), 취소가 먼저면 409 `not_uploading`(경로 그대로) |
+| `POST /admin/collections/{id}/images/{image_id}/verify` | `{attempt_id: uuid}` 필수(검증할 업로드 시도 = 그 파일을 올린 업로드 항목의 `attempt_id`) | 200 이미지(`VERIFIED`). 같은 시도가 이미 `VERIFIED`면 같은 결과 200(확정 뒤 재시도 포함. 취소된 수집은 409 `not_uploading`). `attempt_id`가 현재 시도가 아니면 409 `attempt_mismatch`(그 시도가 거부돼 바뀐 경우는 그 거부 type) — **다른 파일을 확정하지 않는다** |
 | `POST /admin/collections/{id}/finalize` | 본문 없음 | 200 수집(`UPLOADED`). 이미 `UPLOADED`면 200 |
-| `POST /admin/collections/{id}/cancel` | 본문 없음 | 200 수집(`CANCELLED`) + `objects_deleted: bool`(이번 요청에서 객체 삭제까지 끝났는지). 이미 `CANCELLED`면 200(남은 객체 삭제를 다시 시도) |
+| `POST /admin/collections/{id}/cancel` | 본문 없음 | 200 수집(`CANCELLED`) + `objects_deleted: bool`(이번 요청 끝에 이 수집의 객체가 **하나도 남지 않았음**을 확인했는지 — 과거 시도 포함). 이미 `CANCELLED`면 200(남은 객체 삭제를 다시 시도) |
 | `GET /admin/collections/{id}/images/{image_id}/content?variant=display\|original` | `variant` 기본 `display` | 200 이미지 바이트(아래 "바이트 응답") |
 
 - `collection_type`: `FLYER`·`RECEIPT`·`PRICE_TAG`(가격 출처 `source_type`과 같은 값. 이름은 `source_type`·`price_type`과 맞춤)
@@ -566,8 +566,8 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
     ]
   },
   "uploads": [
-    { "image_id": "…", "position": 1, "uploaded": false, "upload_url": "https://…/storage/v1/object/upload/sign/collection-images/originals/…?token=…", "expires_at": "…Z" },
-    { "image_id": "…", "position": 2, "uploaded": true, "upload_url": null, "expires_at": null }
+    { "image_id": "…", "position": 1, "attempt_id": "…", "uploaded": false, "upload_url": "https://…/storage/v1/object/upload/sign/collection-images/originals/…?token=…", "expires_at": "…Z" },
+    { "image_id": "…", "position": 2, "attempt_id": "…", "uploaded": true, "upload_url": null, "expires_at": null }
   ]
 }
 ```
@@ -579,8 +579,10 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 **이어 올리기**(T11 리뷰 1차 S1-3·웹 S2-2, 2026-12-14 확정)
 - 서명은 upsert 없이 발급하므로 원본이 이미 있는 경로에는 Storage가 서명을 거절한다(400 + 본문 `statusCode: "409"`). 이건 장애가 아니라 "이미 올라감"이라 503이 아니라 업로드 항목 `uploaded: true`(URL·만료 null)로 답한다. 생성 재요청과 upload-url이 같은 모양이다
 - 세 경계: (1) PUT 성공·verify 전 → `uploaded: true` → verify 200. (2) verify 성공·응답 소실 → 슬롯 `VERIFIED` → upload-url 409 `already_verified`, 생성 재요청의 `uploads`에서 빠짐, verify 다시 200. (3) 객체 없음 → `uploaded: false` + 새 URL, verify는 409 `not_uploaded`
-- 사용자가 **다른 파일을 새로 고르면** `upload-url {replace: true}` → 새 경로로 PUT → verify. 파일을 새로 고르지 않은 재진입·재시도는 verify부터. 이렇게 하면 서버가 검증·확정한 파일 = 마지막으로 고른 파일(테스트 `test_replace_switches_to_newly_chosen_file`)
-- replace와 진행 중인 verify가 겹치면 verify는 409 `upload_replaced`로 끝나고 자기 파생본을 지운다
+- **업로드 시도 식별자 `attempt_id`**(재리뷰 1 S1-3): 업로드 항목마다 그 시도의 `attempt_id`(= 슬롯 `upload_id`, `uploaded: true`여도 그 시도의 값)를 준다. 웹은 파일을 올린 항목의 `attempt_id`를 그 파일과 묶어 두고 verify·replace에 그대로 보낸다. 서버는 처음 읽을 때와 마지막 잠금 때 현재 시도와 대조한다
+- 사용자가 **다른 파일을 새로 고르면** `upload-url {replace: true, attempt_id: <지금 알고 있는 시도>}` → 받은 새 항목의 URL로 PUT → 그 항목의 `attempt_id`로 verify. 파일을 새로 고르지 않은 재진입은 `upload-url`(replace 없이)로 현재 시도를 받아 verify부터(이때 확정되는 것은 이미 올라가 있는 파일이다)
+- **409 `attempt_mismatch`는 자동 재검증 금지 신호**다: 다른 화면·탭이 이 슬롯을 바꿨다. 웹은 현재 시도로 다시 verify하지 말고 멈춰 사용자에게 파일을 다시 고르게 한다(다시 고르면 replace). 같은 `attempt_id`로 재시도해도 같은 409다. 이렇게 하면 서버가 확정하는 파일은 그 시도를 받은 화면이 올린 파일이다(테스트 `test_replace_before_verify_never_confirms_other_file`·`test_replace_during_verify_never_confirms_other_file`·`test_concurrent_replace_loser_gets_no_url`)
+- replace와 진행 중인 verify가 겹치면 verify는 409 `attempt_mismatch`로 끝나고 자기 파생본을 지운다
 
 **웹 업로드 규칙**(claude-1용)
 - `PUT upload_url`, 본문 = 파일 바이트 그대로(멀티파트 아님), `Content-Type` = `image/jpeg`·`image/png`·`image/webp`·`image/heic`·`image/heif` 중 하나. 브라우저가 형식을 비워 주면(HEIC에서 흔함) 확장자로 정하고, 그래도 모르면 올리지 않고 안내한다. `x-upsert` 헤더를 보내지 않는다
@@ -607,7 +609,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 5. **실제 디코드**(Pillow 13.0.0, HEIC는 pillow-heif 1.9.0 — 번들 libheif 1.23.7·libde265 1.1.3. pi-heif 1.4.0은 libheif 1.23.0이 CVE-2026-84383(1.22.0~1.23.1 힙 범위 밖 쓰기) 영향이고 유지보수가 끝나 교체, 리뷰 1차 S1-1. 로드된 libheif ≥ 1.23.2를 테스트 `test_heic_decoder_has_fixed_libheif`가 CI x64에서도 확인. Pillow에는 판별한 형식의 디코더만 쓰게 한다). 주 이미지 전체를 픽셀까지 읽는다. 깨짐·잘림·헤더와 다른 형식이면 422 `undecodable`. 여러 프레임인 **WebP·PNG(APNG)만** 415 `animated`. JPEG의 MPF 보조 이미지(카메라 미리보기·게인맵, Pillow가 MPO로 여는 일반 사진)와 HEIC의 보조 이미지는 무시하고 주 이미지만 쓴다(리뷰 1차 S2-1)
 6. sha256을 계산하고 **중복**을 본다: 취소되지 않은 다른 이미지(같은 수집 포함)에 같은 값이 있으면 409 `duplicate_image`. 이 조회를 통과한 뒤 같은 바이트의 다른 검증이 먼저 커밋하면 8의 DB 고유 인덱스(`collection_images_sha256_key`)가 막고 같은 409가 된다(방금 만든 파생본도 지운다)
 7. **보기용 파생본**을 만든다: 긴 변 최대 4096px로 먼저 축소(확대하지 않음, 메모리) → 회전 적용 → RGB(투명은 흰 배경) → JPEG 품질 85. **RGB 색공간 ICC 프로필만** 남긴다(CMYK·GRAY 프로필은 RGB 픽셀과 맞지 않아 뺀다, 리뷰 1차 S3-3). EXIF·XMP·GPS 등 메타데이터는 모두 뺀다. `display/` 경로에 저장(같은 `upload_id`면 덮어쓰기)
-8. 수집 행 `FOR SHARE`, 슬롯 행 `FOR UPDATE`로 잠그고 **잠금 안에서 읽은 현재 상태**로 정한다(리뷰 1차 S1-2): 슬롯의 `upload_id`가 1에서 읽은 값과 다르면 방금 만든 파생본을 지우고 409(`last_rejection`이 있으면 그 거부, 없으면 `upload_replaced`). 수집이 취소됐으면 파생본을 지우고 409 `not_uploading`. 같은 시도가 이미 `VERIFIED`면(다른 verify가 먼저 통과, 확정까지 끝났어도) **아무것도 지우지 않고** 200 — 같은 바이트라 같은 경로에 같은 파생본이고 DB가 가리킨다. 아니면 `VERIFIED`로 바꾼다
+8. 수집 행 `FOR SHARE`, 슬롯 행 `FOR UPDATE`로 잠그고 **잠금 안에서 읽은 현재 상태**로 정한다(리뷰 1차 S1-2): 슬롯의 `upload_id`가 요청의 `attempt_id`와 다르면 방금 만든 파생본을 지우고 409(`last_rejection`이 있으면 그 거부, 없으면 `attempt_mismatch`). 1단계(처음 읽기)에서도 같은 대조를 해서 다르면 내려받지 않고 409. 수집이 취소됐으면 파생본을 지우고 409 `not_uploading`. 같은 시도가 이미 `VERIFIED`면(다른 verify가 먼저 통과, 확정까지 끝났어도) **아무것도 지우지 않고** 200 — 같은 바이트라 같은 경로에 같은 파생본이고 DB가 가리킨다. 아니면 `VERIFIED`로 바꾼다
 
 - 3~6에서 거부하면 슬롯의 `upload_id`를 새로 만든 뒤(`last_rejection` 기록, DB 커밋) **옛 원본 객체를 지우고** 오류로 답한다. 웹은 URL을 다시 받아 올린다. `upload_id`를 바꾸지 못했으면(다른 요청이 먼저 바꿈) 다시 읽고, 같은 시도가 그사이 `VERIFIED`가 됐으면(중복을 막던 수집이 취소된 경우 등) 그 결과 200을 주고 지우지 않는다(리뷰 1차 S3-1). DB가 가리키는 경로는 어느 경우에도 지우지 않는다
 - 같은 바이트는 항상 같은 결과다(결정적. 예외는 `duplicate_image`로, 막던 수집이 취소되면 바뀐다)
@@ -616,7 +618,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 
 **finalize** — 모든 이미지가 `VERIFIED`면 `UPLOADED`, `uploaded_at` 기록. 아니면 409 `images_not_verified` + `image_ids`(아직 `PENDING`인 이미지). 다른 작업은 하지 않는다
 
-**cancel** — `UPLOADING`만. DB를 먼저 `CANCELLED`로 커밋한 뒤 그 수집의 원본·파생본 객체를 지운다. 삭제가 실패해도 200이고 `objects_deleted: false`(웹은 "취소됨"과 "사진까지 삭제됨"을 구분해 보여 줄 수 있다). 남은 객체는 다시 cancel하거나 T14가 지운다. 취소된 수집의 이미지는 중복 판정에서 빠진다 — `released_at`은 DB 트리거 `collections_release_images`가 취소 전이와 같은 트랜잭션에서 채운다. Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`)이 없으면 핸들러 전에 503 `STORAGE_UNAVAILABLE`(취소 안 됨). `UPLOADED` 이후의 취소·반려는 T14·T16이 정한다
+**cancel** — `UPLOADING`만. DB를 먼저 `CANCELLED`로 커밋한 뒤 그 수집의 객체를 **모두** 지운다: DB의 현재 경로 + Storage 목록으로 찾은 `originals/{id}/`·`display/{id}/` 아래 전부(replace·거부 때 지우지 못한 과거 시도의 원본, 남은 파생본, 옛 토큰 고아 포함). 지운 뒤 다시 목록을 봐서 비어 있을 때만 `objects_deleted: true`. 목록·삭제가 실패하거나 남은 것이 있으면 200 + `false`(웹은 "취소됨"과 "사진까지 삭제됨"을 구분해 보여 준다, 재리뷰 1 S2-5). 남은 객체는 다시 cancel하거나 T14가 지운다. 취소된 수집의 이미지는 중복 판정에서 빠진다 — `released_at`은 DB 트리거 `collections_release_images`가 취소 전이와 같은 트랜잭션에서 채운다. Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`)이 없으면 핸들러 전에 503 `STORAGE_UNAVAILABLE`(취소 안 됨). `UPLOADED` 이후의 취소·반려는 T14·T16이 정한다
 
 **바이트 응답**(`.../content`) — API가 Storage에서 읽어 그대로 흘려보낸다. 서명 다운로드 URL은 쓰지 않는다(링크가 새면 로그인 없이 열린다, claude-main 결정 2e)
 
@@ -641,7 +643,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | 409 | `CONFLICT` | `already_verified` | `["path","image_id"]` | | upload-url |
 | 409 | `CONFLICT` | `not_uploaded` | `["path","image_id"]` | | verify(객체 없음) |
 | 409 | `CONFLICT` | `duplicate_image` | `["path","image_id"]` | `existing_collection_id`·`existing_image_id` | verify |
-| 409 | `CONFLICT` | `upload_replaced` | `["path","image_id"]` | | verify(검증 도중 슬롯이 replace로 바뀜) |
+| 409 | `CONFLICT` | `attempt_mismatch` | `["body","attempt_id"]` | | verify(요청한 시도가 현재 시도가 아님), upload-url replace(바꾸려는 시도가 현재가 아님 — 다른 replace가 먼저). 자동 재시도 금지 |
 | 409 | `CONFLICT` | `images_not_verified` | `["path","id"]` | `image_ids` | finalize |
 | 409 | `CONFLICT` | `not_verified` | `["path","image_id"]` | | content |
 | 413 | `PAYLOAD_TOO_LARGE` | `file_too_large` · `too_many_pixels` | `["path","image_id"]` | | verify |
@@ -655,7 +657,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | 503 | `VERIFY_BUSY`(5xx 코드, 2절 표에 등록) | | | | verify 차례 대기 10초 초과. `Retry-After: 5` |
 
 - 413·415는 요청 본문이 아니라 **검증한 객체**에 대한 판정이다(이 API에는 업로드 본문이 없다). 3절 표의 T11 행이 이것이다
-- `cancel`의 객체 삭제 실패는 503이 아니라 200 + `objects_deleted: false`다(취소는 DB 기준으로 끝났고 남은 객체는 다시 지운다). Storage 설정 없음은 503(OpenAPI에 선언)
+- `cancel`의 객체 목록·삭제 실패나 남은 객체는 503이 아니라 200 + `objects_deleted: false`다(취소는 DB 기준으로 끝났고 다시 cancel하면 다시 지운다). Storage 설정 없음은 503(OpenAPI에 선언)
 
 ### 5.5.4 저장소
 
@@ -681,9 +683,12 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | verify 거부 | DB(`upload_id` 교체) 커밋 → 옛 객체 삭제 실패 | 옛 경로 고아 객체 | 응답은 거부 4xx 그대로. 고아는 T14. DB 커밋이 실패하면 객체를 지우지 않는다(다시 verify하면 같은 거부) |
 | verify 성공 | 파생본 저장 뒤 DB 갱신 실패 | `display/…/{upload_id}.jpg` + 슬롯 `PENDING` | 503. 다시 verify하면 같은 경로에 덮어쓴다(쌓이지 않음) |
 | verify vs cancel | 파생본 저장 뒤 수집이 취소됨 | 취소된 수집의 파생본 | 409 `not_uploading`, 그 자리에서 지운다. 삭제 실패면 cancel 재시도나 T14 |
-| verify vs 거부·replace | 같은 슬롯의 다른 verify가 거부해 `upload_id`를 바꿈(3자 경합), 또는 replace | 옛 `upload_id`의 파생본 | 409(`last_rejection` 또는 `upload_replaced`), 그 자리에서 지운다. 삭제 실패면 T14 규칙 (2) |
+| verify vs 거부·replace | 같은 슬롯의 다른 verify가 거부해 `upload_id`를 바꿈(3자 경합), 또는 replace | 옛 `upload_id`의 파생본 | 409(`last_rejection` 또는 `attempt_mismatch`), 그 자리에서 지운다. 삭제 실패면 cancel(prefix 전체) 또는 T14 규칙 (2) |
 | verify vs verify·finalize | 같은 시도를 다른 verify가 먼저 통과(확정까지) | 없음(같은 경로의 같은 파생본) | 둘 다 200. 지우지 않는다 |
-| replace | DB(`upload_id` 교체) 커밋 → 옛 원본 삭제 실패 | 옛 경로 고아 원본 | 200 새 URL. 고아는 T14 규칙 (2) |
+| replace | DB(`upload_id` 교체) 커밋 → 옛 원본 삭제 실패 | 옛 경로 고아 원본 | 200 새 URL. 취소하면 cancel이 prefix 목록으로 찾아 지운다(`objects_deleted`는 다 지웠을 때만 true). 확정되면 T14 규칙 (2) |
+| replace vs replace | 같은 시도를 두 요청이 바꾸려 함 | 없음 | 슬롯 잠금으로 하나만 성공. 진 쪽은 409 `attempt_mismatch`(URL·새 시도 값 없음) |
+| replace vs cancel | 취소가 먼저 커밋 | 없음 | replace 409 `not_uploading`, 경로 그대로, URL 없음. replace가 먼저면 cancel이 새 시도까지 지운다 |
+| upload-url(replace 없이) vs cancel | 서명 발급 직후 취소 | 그 URL로 올린 고아 원본 | 다시 cancel하면 지운다. 아니면 T14 규칙 (3) |
 | cancel | DB 커밋 뒤 객체 삭제 일부 실패 | 취소된 수집의 객체 | 200. cancel 다시 부르면 다시 지운다. 아니면 T14 |
 | 옛 토큰 | 거부·교체된 경로에 2시간 안에 다시 업로드 | 고아 객체 | T14 |
 

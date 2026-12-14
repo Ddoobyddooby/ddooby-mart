@@ -142,6 +142,9 @@ class Upload:
 
     image_id: uuid.UUID
     position: int
+    attempt_id: (
+        uuid.UUID
+    )  # 이 안내가 가리키는 업로드 시도(upload_id). verify·replace에 그대로 보낸다
     upload_url: str | None
     expires_at: datetime | None
     uploaded: bool
@@ -155,18 +158,20 @@ def _sign(storage: Storage, rows: list[Row]) -> list[Upload]:
         path = row["original_path"]
         position = row["position"]
         image_id = row["id"]
-        assert isinstance(path, str)
+        attempt = row["upload_id"]
+        assert isinstance(path, str) and isinstance(attempt, uuid.UUID)
         assert isinstance(position, int) and isinstance(image_id, uuid.UUID)
         issued = datetime.now(UTC)
         try:
             url = storage.sign_upload(path)
         except AlreadyUploaded:
             # PUT은 끝났고 verify 전에 끊긴 슬롯(T11 리뷰 S1-3). 같은 경로엔 다시 올릴 수 없다
-            uploads.append(Upload(image_id, position, None, None, True))
+            uploads.append(Upload(image_id, position, attempt, None, None, True))
             continue
         except StorageUnavailable:
             raise storage_unavailable() from None
-        uploads.append(Upload(image_id, position, url, issued + UPLOAD_URL_LIFETIME, False))
+        expires = issued + UPLOAD_URL_LIFETIME
+        uploads.append(Upload(image_id, position, attempt, url, expires, False))
     return uploads
 
 
@@ -253,34 +258,56 @@ def _already_verified() -> AppError:
     )
 
 
+def attempt_mismatch() -> AppError:
+    return _error(
+        409,
+        "CONFLICT",
+        ["body", "attempt_id"],
+        "이 슬롯의 파일이 바뀌었습니다. 올릴 파일을 다시 고르세요.",
+        "attempt_mismatch",
+    )
+
+
 def upload_url(
     conn: Conn,
     storage: Storage,
     collection_id: uuid.UUID,
     image_id: uuid.UUID,
     replace: bool,
+    attempt_id: uuid.UUID | None,
 ) -> Upload:
-    """슬롯의 업로드 안내.
+    """슬롯의 업로드 안내(현재 시도).
 
-    `replace`면 새 시도(`upload_id`)로 바꾸고 옛 원본을 지운 뒤 새 URL을 준다.
+    `replace`면 `attempt_id`가 현재 시도일 때만 새 시도로 바꾸고(옛 원본 삭제) 새 URL을 준다.
+    수집 → 슬롯 순으로 잠그고 UPLOADING·PENDING·예상 시도를 한 트랜잭션에서 확인한다
+    (T11 재리뷰 1 S1-3·S2-R1). 경합에서 진 요청에는 이긴 쪽의 URL·시도를 주지 않는다.
     """
-    row = _image_or_404(conn, collection_id, image_id)
-    if _status(conn, collection_id) != "UPLOADING":
-        raise not_uploading()
-    if row["status"] != "PENDING":
-        raise _already_verified()
-    if replace:
-        upload_id = row["upload_id"]
-        assert isinstance(upload_id, uuid.UUID)
-        with transient_errors(), conn.transaction():
-            rotated = repository.rotate_upload(conn, collection_id, image_id, upload_id, None)
-        if rotated:
-            old = row["original_path"]
-            assert isinstance(old, str)
-            _delete_quietly(storage, [old], "replace")
+    if not replace:
         row = _image_or_404(conn, collection_id, image_id)
+        if _status(conn, collection_id) != "UPLOADING":
+            raise not_uploading()
         if row["status"] != "PENDING":
-            raise _already_verified()  # 바꾸기 전에 다른 검증이 통과시켰다
+            raise _already_verified()
+        return _sign(storage, [row])[0]
+
+    assert attempt_id is not None
+    with transient_errors(), conn.transaction():
+        locked = repository.lock_collection(conn, collection_id, "share")
+        current = repository.lock_image(conn, collection_id, image_id)
+        if locked is None or current is None:
+            raise not_found()
+        if locked["status"] != "UPLOADING":
+            raise not_uploading()
+        if current["status"] != "PENDING":
+            raise _already_verified()
+        if current["upload_id"] != attempt_id:
+            raise attempt_mismatch()
+        rotated = repository.rotate_upload(conn, collection_id, image_id, attempt_id, None)
+        assert rotated  # 슬롯 잠금 안이라 바뀔 수 없다
+        row = _image_or_404(conn, collection_id, image_id)
+    old = current["original_path"]
+    assert isinstance(old, str)
+    _delete_quietly(storage, [old], "replace")
     return _sign(storage, [row])[0]
 
 
@@ -309,17 +336,11 @@ def _delete_quietly(storage: Storage, paths: list[str], action: str) -> bool:
 
 
 def _replaced(current: Row) -> AppError:
-    """이 검증이 읽은 시도가 그사이 바뀌었다(다른 검증의 거부 또는 replace)."""
+    """요청한 시도가 현재 시도가 아니다(다른 검증의 거부 또는 replace). 자동 재검증 금지 신호."""
     kind = current["last_rejection"]
     if current["status"] == "PENDING" and isinstance(kind, str):
-        return rejection_error(kind)  # 같은 바이트면 같은 판정이다
-    return _error(
-        409,
-        "CONFLICT",
-        ["path", "image_id"],
-        "이 슬롯의 파일이 바뀌었습니다. 다시 올리세요.",
-        "upload_replaced",
-    )
+        return rejection_error(kind)  # 이 시도가 거부됐다(같은 바이트면 같은 판정)
+    return attempt_mismatch()
 
 
 def _reject(
@@ -369,9 +390,22 @@ def _duplicate(conn: Conn, storage: Storage, row: Row, sha256: str, extra: list[
     )
 
 
-def verify(conn: Conn, storage: Storage, collection_id: uuid.UUID, image_id: uuid.UUID) -> Row:
+def verify(
+    conn: Conn,
+    storage: Storage,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+) -> Row:
+    """`attempt_id` 시도의 원본을 검증한다.
+
+    처음 읽을 때와 마지막 잠금 때 현재 시도와 대조하고, 다르면 409(`attempt_mismatch` 또는 그
+    시도의 거부) — 다른 파일을 확정하지 않는다(재리뷰 1 S1-3).
+    """
     row = _image_or_404(conn, collection_id, image_id)
     status = _status(conn, collection_id)
+    if row["upload_id"] != attempt_id:
+        raise _replaced(row) if row["status"] == "PENDING" else attempt_mismatch()
     if row["status"] == "VERIFIED" and status != "CANCELLED":
         return row  # 같은 결과(확정 뒤 재시도 포함)
     if status != "UPLOADING":
@@ -500,9 +534,32 @@ def cancel(
             raise not_uploading()
         if locked["status"] == "UPLOADING":
             repository.cancel(conn, collection_id, admin_id)
-    paths = repository.object_paths(repository.images(conn, collection_id))
-    deleted = _delete_quietly(storage, paths, "cancel")
+    rows = repository.images(conn, collection_id)
+    deleted = _delete_collection_objects(storage, collection_id, rows)
     return {**detail(conn, collection_id), "objects_deleted": deleted}
+
+
+def _collection_prefixes(collection_id: uuid.UUID) -> list[str]:
+    return [f"originals/{collection_id}", f"display/{collection_id}"]
+
+
+def _delete_collection_objects(storage: Storage, collection_id: uuid.UUID, rows: list[Row]) -> bool:
+    """수집의 객체를 **모두** 지운다: DB의 현재 경로 + prefix 목록(과거 시도의 원본, 지우지 못한
+    파생본, 옛 토큰으로 올린 고아까지). 지운 뒤 다시 목록을 봐서 비어 있을 때만 True
+    (재리뷰 1 S2-5: 현재 경로만 지우고 '삭제 완료'라 하지 않는다)."""
+    paths = set(repository.object_paths(rows))
+    listed = True
+    for prefix in _collection_prefixes(collection_id):
+        try:
+            paths.update(storage.list_paths(prefix))
+        except StorageUnavailable:
+            listed = False
+    if not _delete_quietly(storage, sorted(paths), "cancel") or not listed:
+        return False
+    try:
+        return not any(storage.list_paths(p) for p in _collection_prefixes(collection_id))
+    except StorageUnavailable:
+        return False
 
 
 # ───────────────────────────── 바이트 ─────────────────────────────

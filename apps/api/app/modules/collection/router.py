@@ -27,6 +27,7 @@ from app.modules.collection.schemas import (
     UploadTarget,
     UploadUrlRequest,
     Variant,
+    VerifyRequest,
 )
 from app.modules.collection.storage import (
     ObjectStream,
@@ -139,7 +140,8 @@ def admin_create_collection(
     responses=error_responses(
         {
             404: NOT_FOUND,
-            409: NOT_UPLOADING + ", 이미 검증됨 (already_verified)",
+            409: NOT_UPLOADING
+            + ", 이미 검증됨 (already_verified), replace의 시도가 현재가 아님 (attempt_mismatch)",
             503: STORAGE_503,
         }
     ),
@@ -151,8 +153,10 @@ def admin_collection_upload_url(
     image_id: uuid.UUID,
     body: UploadUrlRequest | None = None,
 ) -> UploadTarget:
-    replace = body.replace if body is not None else False
-    upload = service.upload_url(db, storage, collection_id, image_id, replace)
+    request = body or UploadUrlRequest()
+    upload = service.upload_url(
+        db, storage, collection_id, image_id, request.replace, request.attempt_id
+    )
     return UploadTarget.model_validate(upload, from_attributes=True)
 
 
@@ -165,7 +169,7 @@ def admin_collection_upload_url(
             404: NOT_FOUND,
             409: NOT_UPLOADING
             + ", 파일 없음 (not_uploaded), 같은 이미지 (duplicate_image), "
-            + "슬롯 파일이 바뀜 (upload_replaced), "
+            + "요청한 시도가 현재가 아님 (attempt_mismatch), "
             + RETRY,
             413: "15MiB 초과·픽셀 수 초과 (file_too_large, too_many_pixels)",
             415: "허용 밖 형식·움직이는 이미지 (unsupported_format, animated)",
@@ -175,9 +179,15 @@ def admin_collection_upload_url(
     ),
 )
 def admin_verify_collection_image(
-    db: AutocommitDB, storage: StorageDep, collection_id: uuid.UUID, image_id: uuid.UUID
+    db: AutocommitDB,
+    storage: StorageDep,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    body: VerifyRequest,
 ) -> CollectionImage:
-    return CollectionImage.model_validate(service.verify(db, storage, collection_id, image_id))
+    return CollectionImage.model_validate(
+        service.verify(db, storage, collection_id, image_id, body.attempt_id)
+    )
 
 
 @admin_router.post(
