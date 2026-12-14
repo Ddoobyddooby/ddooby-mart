@@ -28,6 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import SecretStr
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
 from app.core.config import Settings
 from app.main import create_app
@@ -215,8 +216,28 @@ def collector(migration_connect: Connect) -> Iterator[uuid.UUID]:
             conn.execute("delete from auth.users where id = %s", (user_id,))
 
 
+class IsolatedSettings(Settings):
+    """넘긴 값만 쓰는 설정. `apps/api/.env`·환경 변수를 읽지 않는다.
+
+    `Settings.model_validate`는 넘기지 않은 필드를 `.env`에서 채운다. 로컬 `.env`의
+    `SUPABASE_URL`·`SUPABASE_SECRET_KEY`·`SUPABASE_STORAGE_PUBLIC_URL`이 "Storage 설정 없음"·
+    서명 URL 주소를 바꾸지 않게 한다(CI에는 .env가 없어 드러나지 않았다).
+    """
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)
+
+
 def settings_for(api_login: ApiLogin, supabase_url: str | None = SUPABASE_URL) -> Settings:
-    return Settings.model_validate(
+    return IsolatedSettings.model_validate(
         {
             "database_url": SecretStr(api_login.url),
             "supabase_url": supabase_url,
@@ -839,7 +860,7 @@ def test_unreachable_storage_is_503(env: Env) -> None:
 
 
 def test_missing_storage_config_is_503(env: Env) -> None:
-    settings = Settings.model_validate(
+    settings = IsolatedSettings.model_validate(
         {"database_url": SecretStr(env.api_login.url), "cors_allowed_origins": ""}
     )
     with client_for(settings, env.user_id) as client:
