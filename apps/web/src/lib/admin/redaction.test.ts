@@ -8,7 +8,7 @@ const ID = "33333333-3333-4333-8333-000000000001";
 const box = { x: 0.1, y: 0.2, width: 0.3, height: 0.1 };
 const red = (over: Partial<Redaction> = {}): Redaction => ({ id: "r1", boxes: [box], no_pii_confirmed: false, redacted_at: "2026-12-20T00:00:00Z", redacted_by_name: "운영자", ...over });
 const image = (over: Partial<AdminCollectionImage> = {}) =>
-  ({ id: ID, position: 1, status: "VERIFIED", format: "jpeg", byte_size: 1, width: 1, height: 1, sha256: null, verified_at: null, last_rejection: null, ...over }) as AdminCollectionImage;
+  ({ id: ID, position: 1, status: "VERIFIED", format: "jpeg", byte_size: 1, width: 1, height: 1, sha256: null, verified_at: null, last_rejection: null, redaction: null, ai_ready: false, ...over }) as AdminCollectionImage;
 
 describe("redactionStatus", () => {
   it("영수증: 가린 본 없음 / 상자 있음 / 가릴 정보 없음 확인", () => {
@@ -25,18 +25,12 @@ describe("redactionStatus", () => {
 
 describe("AI 전송 준비 n/m", () => {
   const collection = (type: AdminCollection["collection_type"], images: AdminCollectionImage[]) => ({ collection_type: type, images }) as AdminCollection;
-  it("서버 ai_ready를 따른다", () => {
-    expect(imageAiReady("RECEIPT", image({ ai_ready: true }))).toBe(true);
-    expect(imageAiReady("RECEIPT", image({ ai_ready: false, redaction: red() }))).toBe(false);
-  });
-  it("없으면 같은 규칙으로 계산: 영수증은 가린 본 필요, 그 밖은 확인만", () => {
-    expect(imageAiReady("RECEIPT", image())).toBe(false);
-    expect(imageAiReady("RECEIPT", image({ redaction: red() }))).toBe(true);
-    expect(imageAiReady("FLYER", image())).toBe(true);
-    expect(imageAiReady("FLYER", image({ status: "PENDING" }))).toBe(false);
+  it("서버 ai_ready를 그대로 따른다", () => {
+    expect(imageAiReady(image({ ai_ready: true }))).toBe(true);
+    expect(imageAiReady(image({ ai_ready: false, redaction: red() }))).toBe(false);
   });
   it("확인된 사진 기준으로 센다", () => {
-    const c = collection("RECEIPT", [image({ redaction: red() }), image({ id: "x" }), image({ status: "PENDING" })]);
+    const c = collection("RECEIPT", [image({ redaction: red(), ai_ready: true }), image({ id: "x" }), image({ status: "PENDING" })]);
     expect(aiReadyCount(c)).toEqual({ ready: 1, total: 2 });
   });
 });
@@ -101,8 +95,10 @@ describe("응답 파싱", () => {
     expect(parseRedaction({ ...red(), no_pii_confirmed: "true" })).toBeNull();
     expect(parseRedaction(null)).toBeNull();
   });
-  it("parseImage: redaction·ai_ready가 없어도 되고, 있으면 모양을 확인한다", () => {
+  it("parseImage: redaction(null 가능)·ai_ready는 필수, 모양을 확인한다", () => {
     expect(parseImage(image())).not.toBeNull();
+    expect(parseImage({ ...image(), redaction: undefined })).toBeNull();
+    expect(parseImage({ ...image(), ai_ready: undefined })).toBeNull();
     expect(parseImage(image({ redaction: red(), ai_ready: true }))).not.toBeNull();
     expect(parseImage(image({ redaction: null }))).not.toBeNull();
     expect(parseImage({ ...image(), redaction: { id: 1 } })).toBeNull();

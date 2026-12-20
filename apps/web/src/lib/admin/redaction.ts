@@ -4,7 +4,7 @@
  * - 상자 좌표·이미지 내용은 로그·URL·localStorage에 남기지 않는다
  */
 import type { ApiErrorBody } from "@/lib/admin/api";
-import type { AdminCollection, AdminCollectionImage, CollectionType, Redaction } from "@/lib/admin/collections-types";
+import type { AdminCollection, AdminCollectionImage, CollectionType, Redaction, RedactionRequest } from "@/lib/admin/collections-types";
 import { clampBox, MAX_BOXES, sameBoxes, type Box } from "@/lib/admin/redaction-geometry";
 
 // ───────────────────────────── 응답 파싱 ─────────────────────────────
@@ -47,17 +47,15 @@ export const REDACTION_STATUS_LABELS: Record<RedactionStatus, string> = {
   applied: "가림 적용",
 };
 
-/** 이 이미지가 AI 전송 준비됐는지. 서버의 ai_ready를 따르고, 없으면 같은 규칙으로 계산한다(표시용). */
-export function imageAiReady(collectionType: CollectionType, image: AdminCollectionImage): boolean {
-  if (typeof image.ai_ready === "boolean") return image.ai_ready;
-  if (image.status !== "VERIFIED") return false;
-  return collectionType === "RECEIPT" ? Boolean(image.redaction) : true;
+/** 이 이미지가 AI 전송 준비됐는지(표시용). 판정은 서버(ai_ready)가 한다. */
+export function imageAiReady(image: Pick<AdminCollectionImage, "ai_ready">): boolean {
+  return image.ai_ready;
 }
 
 /** "AI 전송 준비 n/m장" — 확인된 사진 기준. 실제 전송은 T13. */
 export function aiReadyCount(collection: AdminCollection): { ready: number; total: number } {
   const images = (collection.images ?? []).filter((image) => image.status === "VERIFIED");
-  return { ready: images.filter((image) => imageAiReady(collection.collection_type, image)).length, total: images.length };
+  return { ready: images.filter((image) => imageAiReady(image)).length, total: images.length };
 }
 
 /** 화면 안내 문구(사용자 결정 2026-12-19). 가릴 것과 남길 것. */
@@ -68,7 +66,7 @@ export const REDACTION_GUIDE = {
 
 // ───────────────────────────── 저장 본문 ─────────────────────────────
 
-export type RedactionPutBody = { boxes: Box[]; no_pii_confirmed: boolean; base_redaction_id: string | null };
+export type RedactionPutBody = RedactionRequest;
 
 export type DraftCheck = { ok: true; body: RedactionPutBody } | { ok: false; problem: "need_confirm" | "too_many" };
 

@@ -150,9 +150,9 @@ export function parseImage(raw: unknown): AdminCollectionImage | null {
   if (raw.status !== "PENDING" && raw.status !== "VERIFIED") return null;
   if (!isStringOrNull(raw.format) || !isIntOrNull(raw.byte_size) || !isIntOrNull(raw.width) || !isIntOrNull(raw.height)) return null;
   if (!isStringOrNull(raw.sha256) || !isStringOrNull(raw.verified_at) || !isStringOrNull(raw.last_rejection)) return null;
-  // T12 추가 필드(contract 5.6.3): 없을 수 있다(구버전 응답). 있으면 모양을 확인한다
-  if (raw.ai_ready !== undefined && typeof raw.ai_ready !== "boolean") return null;
-  if (raw.redaction != null && parseRedaction(raw.redaction) === null) return null;
+  // T12 필드(contract 5.6.3): 항상 온다(redaction은 없으면 null)
+  if (typeof raw.ai_ready !== "boolean" || raw.redaction === undefined) return null;
+  if (raw.redaction !== null && parseRedaction(raw.redaction) === null) return null;
   return raw as unknown as AdminCollectionImage;
 }
 
