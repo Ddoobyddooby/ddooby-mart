@@ -129,6 +129,8 @@ describe("응답 파싱", () => {
     sha256: null,
     verified_at: null,
     last_rejection: null,
+    redaction: null,
+    ai_ready: false,
   });
 
   it("이미지를 순서대로 정렬", () => {

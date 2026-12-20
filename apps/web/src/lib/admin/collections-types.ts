@@ -4,6 +4,11 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
+/** 가린 본 정보(contract 5.6.3). boxes는 요청한 값 그대로(display 기준 0~1) */
+export type Redaction = Schema<"Redaction">;
+export type RedactionBox = Schema<"RedactionBox">;
+export type RedactionRequest = Schema<"RedactionRequest">;
+/** redaction: 가린 본 없으면 null. ai_ready: 표시용(외부 전송 허용의 진짜 판정은 서버가 매번 다시 한다, contract 5.6.5) */
 export type AdminCollectionImage = Schema<"CollectionImage">;
 /** 목록 항목(CollectionSummary)과 상세(Collection = 요약 + images)를 함께 다룬다. images는 상세·변경 응답에만 있다. */
 export type AdminCollection = Schema<"CollectionSummary"> & Partial<Pick<Schema<"Collection">, "images">>;
