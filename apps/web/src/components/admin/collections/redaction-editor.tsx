@@ -45,7 +45,6 @@ export function RedactionEditor({
   const surface = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ start: Point; current: Point; pointerId: number } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [reloading, setReloading] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [live, setLive] = useState("");
   const rows = useRef<(HTMLLIElement | null)[]>([]);
@@ -55,7 +54,8 @@ export function RedactionEditor({
   const display = contentHref(collectionId, image.id, "display");
   const dirty = isDirty(state.boxes, state.noPii, state.saved);
   const blocker = saveBlocker(state);
-  const busy = state.phase === "saving" || state.phase === "deleting";
+  const reloading = state.phase === "reloading";
+  const busy = state.phase === "saving" || state.phase === "deleting" || reloading;
   const ready = state.image === "ready";
 
   const ctx: EditorContext = useMemo(
@@ -130,15 +130,11 @@ export function RedactionEditor({
     setLive(`${index + 1}번 상자: ${describeBox(next)}`);
   };
 
-  const reload = async () => {
-    setReloading(true);
-    await performReload(ctx);
-    setReloading(false);
-  };
+  const reload = () => performReload(state, ctx);
 
   if (!display) return null;
-  const conflict = state.phase === "conflict";
-  const canReload = conflict || state.failure?.kind === "uncertain";
+  const conflict = state.phase === "conflict" || (reloading && state.reloadFrom === "conflict");
+  const canReload = conflict || reloading || state.failure?.kind === "uncertain";
 
   return (
     <div className="flex flex-col gap-3" aria-busy={busy}>

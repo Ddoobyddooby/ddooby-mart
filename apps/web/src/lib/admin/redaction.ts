@@ -119,7 +119,9 @@ export function classifyRedactionFailure(status: number | null, error: ApiErrorB
   if (status === 422 && type === "box_out_of_bounds") return { kind: "invalid", message: "사진 밖으로 나간 상자가 있어요. 상자를 지우고 다시 그려 주세요." };
   if (status === 422) return { kind: "invalid", message: "저장할 수 없는 값이에요. 상자는 50개까지예요." };
   if (status === 503 && error?.code === "VERIFY_BUSY") return { kind: "busy", message: "사진을 처리하는 차례가 밀려 있어요. 5초쯤 뒤에 다시 눌러 주세요." };
-  if (status === 503) return { kind: "unavailable", message: "지금은 저장을 마치지 못했어요. 잠시 뒤 다시 시도해 주세요." };
+  // 서버가 DB를 바꾸지 않았다고 계약한 503만 "저장되지 않음"으로 안내한다(STORAGE_UNAVAILABLE, contract 5.6.4).
+  // 프록시가 만든 503 SERVICE_UNAVAILABLE(헤더 시간 초과·연결 단절)이나 DATABASE_UNAVAILABLE은 API가 이미 처리했을 수 있다
+  if (status === 503 && error?.code === "STORAGE_UNAVAILABLE") return { kind: "unavailable", message: "지금은 저장을 마치지 못했어요(저장되지 않았어요). 잠시 뒤 다시 시도해 주세요." };
   if (status !== null && status >= 400 && status < 500) return { kind: "unknown", message: "저장하지 못했어요. 화면을 새로 고친 뒤 다시 시도해 주세요." };
   // 응답을 받지 못했거나 알 수 없는 오류: 저장이 됐는지 알 수 없다. 실패라고 단정하지 않고 확인하게 한다
   return { kind: "uncertain", message: "저장 결과를 알 수 없어요(저장됐을 수도 있어요). ‘현재 상태 다시 불러오기’로 확인한 뒤 필요하면 다시 그려 주세요." };

@@ -92,8 +92,14 @@ describe("classifyRedactionFailure", () => {
     expect(classifyRedactionFailure(422, err("VALIDATION_ERROR", "box_out_of_bounds")).kind).toBe("invalid");
     expect(classifyRedactionFailure(503, err("VERIFY_BUSY", "")).kind).toBe("busy");
     expect(classifyRedactionFailure(503, err("STORAGE_UNAVAILABLE", "")).kind).toBe("unavailable");
-    expect(classifyRedactionFailure(503, err("STORAGE_UNAVAILABLE", "")).kind).toBe("unavailable");
     expect(classifyRedactionFailure(403, null).kind).toBe("unknown");
+  });
+  it("프록시가 만든 503(헤더 시간 초과·연결 단절)과 DATABASE_UNAVAILABLE은 API가 처리했을 수 있어 결과 불명", () => {
+    for (const code of ["SERVICE_UNAVAILABLE", "DATABASE_UNAVAILABLE"]) {
+      const f = classifyRedactionFailure(503, err(code, ""));
+      expect(f.kind).toBe("uncertain");
+    }
+    expect(classifyRedactionFailure(503, null).kind).toBe("uncertain");
   });
   it("연결 끊김·알 수 없는 5xx는 실패로 단정하지 않는다(결과 불명, 다시 불러와 확인)", () => {
     for (const status of [null, 500, 502]) {

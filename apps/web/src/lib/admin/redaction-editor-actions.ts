@@ -53,8 +53,14 @@ export async function performRemove(state: EditorState, ctx: EditorContext): Pro
   return true;
 }
 
-/** 사용자가 고른 다시 불러오기: 서버의 현재 상태로 바꾸고 화면의 미저장 상자는 버린다. */
-export async function performReload(ctx: EditorContext): Promise<boolean> {
+/**
+ * 사용자가 고른 다시 불러오기: 서버의 현재 상태로 바꾸고 화면의 미저장 상자는 버린다.
+ * 조회 중에는 편집·저장·해제가 잠겨(phase reloading) 늦게 온 응답이 새 작업을 덮을 수 없다.
+ * 충돌이거나 저장 결과가 불명일 때만 시작한다.
+ */
+export async function performReload(state: EditorState, ctx: EditorContext): Promise<boolean> {
+  if (state.phase !== "conflict" && !(state.phase === "editing" && state.failure?.kind === "uncertain")) return false;
+  ctx.dispatch({ type: "reloadStart" });
   const result = await ctx.collectionsApi.get(ctx.collectionId);
   const image = result.ok ? result.data.images?.find((item) => item.id === ctx.imageId) : undefined;
   if (!image) {

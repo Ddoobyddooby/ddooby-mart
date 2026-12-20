@@ -8,6 +8,7 @@ import { useLeaveGuard } from "@/components/admin/collections/use-leave-guard";
 import { Button } from "@/components/ui/button";
 import { contentHref, formatBytes } from "@/lib/admin/collections";
 import type { AdminCollection, AdminCollectionImage } from "@/lib/admin/collections-types";
+import { switchDecision } from "@/lib/admin/redaction-switch";
 import { aiReadyCount, REDACTION_STATUS_LABELS, redactionStatus, type RedactionStatus } from "@/lib/admin/redaction";
 import { cn } from "@/lib/utils";
 
@@ -45,17 +46,23 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
   const receipt = collection.collection_type === "RECEIPT";
 
   const update = useCallback((next: AdminCollectionImage) => setImages((current) => current.map((image) => (image.id === next.id ? next : image))), []);
-  const onStatus = useCallback((next: { dirty: boolean; busy: boolean }) => setStatus((current) => (current.dirty === next.dirty && current.busy === next.busy ? current : next)), []);
+  const onStatus = useCallback((next: { dirty: boolean; busy: boolean }) => {
+    setStatus((current) => (current.dirty === next.dirty && current.busy === next.busy ? current : next));
+    // 저장·해제·조회가 시작되면 열려 있던 전환 확인은 닫는다(확인한 상태와 달라졌다)
+    if (next.busy) setPendingTo(null);
+  }, []);
 
   const switchTo = (to: string | null) => {
+    if (switchDecision(status, false) === "blocked") return; // 확인 창에서도 진행 중에는 옮기지 못한다
     setEditingId(to);
     setStatus({ dirty: false, busy: false });
     setPendingTo(null);
   };
   /** 다른 사진으로 옮기거나 닫는다. 진행 중이면 막고, 저장 안 한 변경이 있으면 먼저 묻는다. */
   const request = (to: string | null) => {
-    if (status.busy) return;
-    if (editingId !== null && status.dirty) setPendingTo({ to });
+    const decision = switchDecision(status, editingId !== null);
+    if (decision === "blocked") return;
+    if (decision === "ask") setPendingTo({ to });
     else switchTo(to);
   };
 
@@ -66,7 +73,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
         AI 전송 준비 {ready}/{total}장
         {receipt && ready < total ? <span className="font-normal">· 영수증은 모든 사진의 가림을 마쳐야 해요</span> : null}
       </p>
-      {pendingTo ? (
+      {pendingTo && !status.busy ? (
         <div role="alertdialog" aria-label="저장하지 않은 변경" className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <p>저장하지 않은 변경이 있어요. {pendingTo.to === null ? "닫으면" : "다른 사진으로 옮기면"} 그린 상자가 사라져요.</p>
           <div className="flex gap-2">
@@ -81,7 +88,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
       ) : null}
       {guard.attempt ? (
         <div role="alertdialog" aria-label="화면 이동 확인" className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          <p>{status.busy ? "지금 저장 중이에요. 나가면 저장 결과를 확인하지 못할 수 있어요." : "저장하지 않은 변경이 있어요. 나가면 그린 상자가 사라져요."}</p>
+          <p>{status.busy ? "지금 저장하거나 불러오는 중이에요. 나가면 결과를 확인하지 못할 수 있어요." : "저장하지 않은 변경이 있어요. 나가면 그린 상자가 사라져요."}</p>
           <div className="flex gap-2">
             <Button type="button" variant="outline" autoFocus onClick={guard.stay}>
               머무르기

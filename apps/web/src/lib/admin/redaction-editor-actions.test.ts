@@ -94,7 +94,7 @@ describe("performRemove — 확인을 연 가린 본에만 적용된다", () => 
     const h = harness(editorReducer(initialEditorState(redaction("r-a"), "ready"), { type: "askRemove" }), { put: () => fail(409, "redaction_mismatch") });
     await performSave(h.state(), h.ctx); // 노출된 확인은 저장 시작과 함께 닫힌다
     h.set(editorReducer(h.state(), { type: "noPii", value: false }));
-    await performReload(h.ctx);
+    await performReload(h.state(), h.ctx);
     expect(h.state().saved?.id).toBe("r-b");
     expect(h.state().removing).toBeNull();
     expect(await performRemove(h.state(), h.ctx)).toBe(false);
@@ -110,10 +110,79 @@ describe("performRemove — 확인을 연 가린 본에만 적용된다", () => 
   });
 });
 
+describe("performSave — 이미 상자가 있어도 사진이 보이지 않으면 PUT 0번(재리뷰 권장)", () => {
+  it("유효한 상자 두 개 + 로드 전·실패는 0번, 로드되면 1번", async () => {
+    const two = { ...redaction("r1"), boxes: [box, { ...box, x: 0.6 }] };
+    for (const image of ["loading", "failed"] as const) {
+      const h = harness(initialEditorState(two, image));
+      h.set(editorReducer(h.state(), { type: "add", box: { ...box, y: 0.7 } })); // 막혀서 무시
+      expect(await performSave(h.state(), h.ctx)).toBe(false);
+      expect(h.put).not.toHaveBeenCalled();
+    }
+    const ready = harness(initialEditorState(two, "loading"));
+    ready.set(editorReducer(ready.state(), { type: "imageLoaded" }));
+    expect(await performSave(ready.state(), ready.ctx)).toBe(true);
+    expect(ready.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("일반 상자만 옮겨도 얇은 상자가 함께 저장된다", async () => {
+    const thin = { x: 0.55, y: 0.31, width: 0.25, height: 0.004 };
+    const h = harness(initialEditorState({ ...redaction("r1"), boxes: [box, thin] }, "ready"));
+    h.set(editorReducer(h.state(), { type: "replace", index: 0, box: { ...box, x: 0.2 } }));
+    await performSave(h.state(), h.ctx);
+    expect(h.put).toHaveBeenCalledWith(C, I, { boxes: [{ ...box, x: 0.2 }, thin], no_pii_confirmed: false, base_redaction_id: "r1" });
+  });
+});
+
+describe("조회(다시 불러오기) 중에는 잠기고 늦은 응답이 새 작업을 덮지 못한다", () => {
+  it("결과 불명 → 조회 보류 중 편집·저장·해제·재조회가 모두 막히고, 응답은 한 번만 반영된다", async () => {
+    let release!: (value: unknown) => void;
+    const pending = new Promise((resolve) => (release = resolve));
+    const h = harness(initialEditorState(redaction("r-a"), "ready"), { put: () => fail(null), get: () => pending });
+    h.set(editorReducer(h.state(), { type: "noPii", value: false }));
+    h.set(editorReducer(h.state(), { type: "add", box: { ...box, y: 0.7 } }));
+    await performSave(h.state(), h.ctx); // 연결 끊김 → uncertain
+    expect(h.state().failure?.kind).toBe("uncertain");
+    expect(h.put).toHaveBeenCalledTimes(1);
+
+    const reload = performReload(h.state(), h.ctx); // GET 보류
+    expect(h.state().phase).toBe("reloading");
+    // 조회 중: 추가·저장·해제·두 번째 조회 모두 무시
+    h.set(editorReducer(h.state(), { type: "add", box }));
+    expect(h.state().boxes).toHaveLength(2);
+    expect(await performSave(h.state(), h.ctx)).toBe(false);
+    expect(await performRemove(h.state(), h.ctx)).toBe(false);
+    expect(await performReload(h.state(), h.ctx)).toBe(false);
+    expect(h.put).toHaveBeenCalledTimes(1);
+    expect(h.get).toHaveBeenCalledTimes(1);
+
+    release(ok({ images: [imageWith(redaction("r-b"))] }));
+    expect(await reload).toBe(true);
+    expect(h.state().saved?.id).toBe("r-b");
+    expect(h.state().phase).toBe("editing");
+  });
+
+  it("조회가 실패하면 충돌이었던 경우 잠금이 유지되고, 불명이었던 경우 편집으로 돌아간다", async () => {
+    const c = harness(editorReducer(initialEditorState(redaction("r-a"), "ready"), { type: "failed", failure: { kind: "conflict", message: "m" } }), { get: () => fail(null) });
+    await performReload(c.state(), c.ctx);
+    expect(c.state().phase).toBe("conflict");
+    const u = harness(editorReducer(initialEditorState(redaction("r-a"), "ready"), { type: "failed", failure: { kind: "uncertain", message: "m" } }), { get: () => fail(null) });
+    await performReload(u.state(), u.ctx);
+    expect(u.state().phase).toBe("editing");
+    expect(u.state().failure?.kind).toBe("uncertain");
+  });
+
+  it("충돌도 불명도 아닐 때는 조회를 시작하지 않는다", async () => {
+    const h = harness(initialEditorState(redaction("r-a"), "ready"));
+    expect(await performReload(h.state(), h.ctx)).toBe(false);
+    expect(h.get).not.toHaveBeenCalled();
+  });
+});
+
 describe("performReload", () => {
   it("서버 상태로 바꾼다", async () => {
     const h = harness(editorReducer(initialEditorState(redaction("r-a"), "ready"), { type: "failed", failure: { kind: "conflict", message: "m" } }));
-    expect(await performReload(h.ctx)).toBe(true);
+    expect(await performReload(h.state(), h.ctx)).toBe(true);
     expect(h.state().phase).toBe("editing");
     expect(h.state().saved?.id).toBe("r-b");
     expect(h.onImage).toHaveBeenCalled();
@@ -121,7 +190,7 @@ describe("performReload", () => {
 
   it("불러오기가 실패하면 충돌 잠금을 유지한다", async () => {
     const h = harness(editorReducer(initialEditorState(redaction("r-a"), "ready"), { type: "failed", failure: { kind: "conflict", message: "m" } }), { get: () => fail(503) });
-    expect(await performReload(h.ctx)).toBe(false);
+    expect(await performReload(h.state(), h.ctx)).toBe(false);
     expect(h.state().phase).toBe("conflict");
   });
 });
