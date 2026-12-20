@@ -7,9 +7,11 @@
   해서 부동소수 오차로 덮는 범위가 줄지 않는다
 - 검은 칠은 JPEG 인코드 **전에** 한다. 상자 안 원래 픽셀은 결과 어디에도 남지 않는다
 - 결과 JPEG: 품질 85, 4:4:4(크로마 서브샘플링 없음 — 상자 가장자리 번짐을 줄인다,
-  claude-main 결정 B),
-  RGB ICC 프로필만 남기고 EXIF·XMP·GPS·COM 없음
-- `check_jpeg`: 외부 전송 직전 바이트 확인. JFIF(APP0)·ICC(APP2)와 이미지 구조 마커만 허용
+  claude-main 결정 B). **ICC 프로필을 넣지 않는다**: display에 원본 유래 RGB ICC가 있으면 sRGB로
+  색 변환한 뒤 프로필 없이 저장한다(ICC 안의 임의 바이트가 가린 본에 남지 않게, T12 리뷰 S1-1).
+  EXIF·XMP·GPS·COM도 없다
+- `parse_jpeg`: 외부 전송 직전 바이트 확인. 서버 인코더가 쓰는 모양만 허용(T12 리뷰 S2-2)
+- `strip_for_ai`: 확인을 통과한 바이트에서 ICC(APP2)를 무손실로 뺀다(T11 display의 원본 유래 ICC)
 """
 
 import hashlib
@@ -20,13 +22,11 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Literal
 
-from PIL import Image
+from PIL import Image, ImageCms
 
 from app.modules.collection import images
 
 REDACTED_QUALITY = 85
-# 합이 1을 이만큼 넘는 것까지 받고 경계로 자른다(x=0.7, width=0.3 같은 부동소수 합)
-BOUND_EPSILON = 1e-9
 MAX_BOXES = 50
 
 
@@ -79,6 +79,8 @@ def render(display: bytes, boxes: Sequence[Box]) -> Rendered:
             rgb = source.convert("RGB")
         except images.DECODE_ERRORS:
             raise SourceInvalid from None
+    if icc is not None:
+        rgb = _to_srgb(rgb, icc)
     # 새 이미지에 픽셀만 옮겨 info(EXIF 등)를 끊는다
     clean = Image.new("RGB", rgb.size)
     clean.paste(rgb)
@@ -90,71 +92,213 @@ def render(display: bytes, boxes: Sequence[Box]) -> Rendered:
         "subsampling": 0,
         "optimize": True,
     }
-    if icc is not None:
-        options["icc_profile"] = icc
-    clean.save(out, format="JPEG", **options)
+    clean.save(out, format="JPEG", **options)  # ICC·EXIF 없음
     data = out.getvalue()
     return Rendered(data, hashlib.sha256(data).hexdigest())
+
+
+_SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+
+
+def _to_srgb(image: Image.Image, icc: bytes) -> Image.Image:
+    """원본 유래 RGB ICC 기준 픽셀을 sRGB로 바꾼다.
+
+    프로필을 읽지 못하면 픽셀 그대로 둔다(색만 조금 달라진다 — 개인정보와 무관). 프로필 바이트는
+    어느 경우에도 결과에 넣지 않는다.
+    """
+    try:
+        converted = ImageCms.profileToProfile(  # pyright: ignore[reportUnknownMemberType]
+            image, ImageCms.ImageCmsProfile(io.BytesIO(icc)), _SRGB, outputMode="RGB"
+        )
+    except (ImageCms.PyCMSError, OSError, ValueError, TypeError):
+        return image
+    return converted if isinstance(converted, Image.Image) else image
 
 
 # ───────────────────────────── JPEG 구조 확인 ─────────────────────────────
 
 JpegProblem = Literal["not_jpeg", "metadata_present"]
 
-_SOF = frozenset({0xC0, 0xC1, 0xC2})  # baseline·extended·progressive 허프만
-_STRUCTURE = _SOF | {0xC4, 0xDB, 0xDD}  # DHT·DQT·DRI
+_SOF = frozenset({0xC0, 0xC1, 0xC2})  # baseline·extended·progressive 허프만(8비트)
+_DHT, _DQT, _DRI, _SOS, _EOI, _APP0, _APP2, _COM = 0xC4, 0xDB, 0xDD, 0xDA, 0xD9, 0xE0, 0xE2, 0xFE
 _JFIF = b"JFIF\x00"
 _ICC = b"ICC_PROFILE\x00"
 
 
-def check_jpeg(data: bytes) -> JpegProblem | None:
-    """허용한 마커만 있는 하나의 JPEG이면 None.
+class _Bad(Exception):
+    def __init__(self, problem: JpegProblem) -> None:
+        super().__init__(problem)
+        self.problem: JpegProblem = problem
 
-    허용: SOI, APP0(JFIF), APP2(ICC_PROFILE), DQT·DHT·SOF0~2·DRI,
-    SOS(+엔트로피 데이터·RST), EOI.
-    그 밖의 APPn(EXIF·XMP·IPTC 등)·COM은 `metadata_present`.
-    구조가 깨졌거나 EOI 뒤에 바이트가 있으면
-    `not_jpeg`(덧붙인 데이터에 무엇이 들었는지 모른다 — fail-closed).
+
+@dataclass(frozen=True)
+class JpegInfo:
+    width: int
+    height: int
+    # 외부 전송용으로 남길 바이트 구간(SOI·EOI 제외, ICC APP2 제외)
+    kept: tuple[tuple[int, int], ...]
+
+
+def parse_jpeg(data: bytes) -> JpegInfo | JpegProblem:
+    """서버 인코더(Pillow)가 쓰는 모양의 JPEG 하나이면 `JpegInfo`, 아니면 문제 종류.
+
+    허용(T12 리뷰 S2-2·S3-1 — 마커 이름만이 아니라 내용·길이까지 본다):
+    - SOI로 시작, EOI로 끝(뒤에 바이트 없음)
+    - APP0: 첫 SOF 앞에 한 번, JFIF 정확히 16바이트(썸네일 0x0)
+    - APP2: 첫 SOS 앞, ICC_PROFILE 조각. 순번 1..n이 한 번씩,
+      이어 붙인 크기 = 프로필 머리의 선언 크기, 서명 `acsp`
+    - DQT·DHT: 표 길이의 합 = 세그먼트 길이. DRI: 길이 4
+    - SOF0~2: 정확히 한 번, SOS 앞. 8비트, 크기 > 0, 성분 1·3개, 길이 일치
+    - SOS: SOF 뒤, 길이 일치, 엔트로피 데이터가 있다. 스캔 사이에는 DHT·DQT·DRI·SOS만
+    그 밖의 APPn(EXIF·XMP·IPTC 등)·COM은 `metadata_present`, 나머지 어긋남은 `not_jpeg`.
     """
+    try:
+        return _parse(data)
+    except _Bad as bad:
+        return bad.problem
+
+
+def check_jpeg(data: bytes) -> JpegProblem | None:
+    parsed = parse_jpeg(data)
+    return None if isinstance(parsed, JpegInfo) else parsed
+
+
+def strip_for_ai(data: bytes, info: JpegInfo) -> bytes:
+    """`parse_jpeg`를 통과한 바이트에서 ICC(APP2)를 뺀 JPEG. 영상 데이터는 그대로(무손실)."""
+    return b"\xff\xd8" + b"".join(data[a:b] for a, b in info.kept) + b"\xff\xd9"
+
+
+def _parse(data: bytes) -> JpegInfo:
     if not data.startswith(b"\xff\xd8"):
-        return "not_jpeg"
-    pos, size, scanned = 2, len(data), False
+        raise _Bad("not_jpeg")
+    size, pos = len(data), 2
+    kept: list[tuple[int, int]] = []
+    icc: dict[int, bytes] = {}
+    icc_count: int | None = None
+    frame: tuple[int, int, int] | None = None  # (width, height, components)
+    seen_app0 = scanned = False
     while True:
-        if pos >= size or data[pos] != 0xFF:
-            return "not_jpeg"
-        while pos < size and data[pos] == 0xFF:  # 채움 바이트
-            pos += 1
-        if pos >= size:
-            return "not_jpeg"
-        marker = data[pos]
-        pos += 1
-        if marker == 0xD9:  # EOI
-            return None if scanned and pos == size else "not_jpeg"
+        if pos + 2 > size or data[pos] != 0xFF:
+            raise _Bad("not_jpeg")
+        start, marker = pos, data[pos + 1]
+        pos += 2
+        if marker == _EOI:
+            if not scanned or pos != size:
+                raise _Bad("not_jpeg")
+            if icc and (icc_count is None or set(icc) != set(range(1, icc_count + 1))):
+                raise _Bad("metadata_present")
+            if icc:
+                _check_icc(b"".join(icc[i] for i in sorted(icc)))
+            assert frame is not None  # scanned이면 SOF를 지났다
+            return JpegInfo(frame[0], frame[1], tuple(kept))
+        if (0xE0 <= marker <= 0xEF or marker == _COM) and (marker not in (_APP0, _APP2) or scanned):
+            raise _Bad("metadata_present")
         if pos + 2 > size:
-            return "not_jpeg"
+            raise _Bad("not_jpeg")
         length = int.from_bytes(data[pos : pos + 2], "big")
         if length < 2 or pos + length > size:
-            return "not_jpeg"
+            raise _Bad("not_jpeg")
         payload = data[pos + 2 : pos + length]
-        if marker == 0xE0:
-            if not payload.startswith(_JFIF):
-                return "metadata_present"
-        elif marker == 0xE2:
-            if not payload.startswith(_ICC):
-                return "metadata_present"
-        elif 0xE1 <= marker <= 0xEF or marker == 0xFE:
-            return "metadata_present"
-        elif marker not in _STRUCTURE and marker != 0xDA:
-            return "not_jpeg"
         pos += length
-        if marker == 0xDA:  # SOS: 엔트로피 데이터는 다음 마커(FF + 0이 아니고 RST가 아닌 값)까지
-            scanned = True
-            pos = _skip_entropy(data, pos)
-            if pos < 0:
-                return "not_jpeg"
+        if marker == _APP0:
+            if seen_app0 or frame is not None or not _jfif_ok(payload):
+                raise _Bad("metadata_present")
+            seen_app0 = True
+        elif marker == _APP2:
+            if not payload.startswith(_ICC) or len(payload) < len(_ICC) + 3:
+                raise _Bad("metadata_present")
+            seq, count = payload[len(_ICC)], payload[len(_ICC) + 1]
+            if seq == 0 or seq > count or seq in icc or icc_count not in (None, count):
+                raise _Bad("metadata_present")
+            icc[seq], icc_count = payload[len(_ICC) + 2 :], count
+            continue  # 외부 전송본에서 뺀다
+        elif marker == _DQT:
+            _check_dqt(payload)
+        elif marker == _DHT:
+            _check_dht(payload)
+        elif marker == _DRI:
+            if len(payload) != 2:
+                raise _Bad("not_jpeg")
+        elif marker in _SOF:
+            if frame is not None or scanned:
+                raise _Bad("not_jpeg")
+            frame = _check_sof(payload)
+        elif marker == _SOS:
+            if frame is None:
+                raise _Bad("not_jpeg")
+            components = payload[0] if payload else 0
+            if not 1 <= components <= frame[2] or len(payload) != 1 + 2 * components + 3:
+                raise _Bad("not_jpeg")
+            end = _skip_entropy(data, pos)
+            if end <= pos:  # 영상 데이터 없음
+                raise _Bad("not_jpeg")
+            kept.append((start, end))
+            pos, scanned = end, True
+            continue
+        else:
+            raise _Bad("not_jpeg")
+        kept.append((start, pos))
+
+
+def _jfif_ok(payload: bytes) -> bool:
+    # JFIF\0 + 버전 2 + 단위 1 + 밀도 4 + 썸네일 크기 2(0x0) = 14바이트(세그먼트 길이 16)
+    return len(payload) == 14 and payload.startswith(_JFIF) and payload[12:14] == b"\x00\x00"
+
+
+def _check_icc(profile: bytes) -> None:
+    if (
+        len(profile) < 128
+        or int.from_bytes(profile[:4], "big") != len(profile)
+        or profile[36:40] != b"acsp"
+    ):
+        raise _Bad("metadata_present")
+
+
+def _check_dqt(payload: bytes) -> None:
+    i = 0
+    while i < len(payload):
+        precision, table = payload[i] >> 4, payload[i] & 0x0F
+        if precision > 1 or table > 3:
+            raise _Bad("not_jpeg")
+        i += 1 + 64 * (precision + 1)
+    if i != len(payload) or not payload:
+        raise _Bad("not_jpeg")
+
+
+def _check_dht(payload: bytes) -> None:
+    i = 0
+    while i < len(payload):
+        kind, table = payload[i] >> 4, payload[i] & 0x0F
+        if kind > 1 or table > 3 or i + 17 > len(payload):
+            raise _Bad("not_jpeg")
+        count = sum(payload[i + 1 : i + 17])
+        if count > 256:
+            raise _Bad("not_jpeg")
+        i += 17 + count
+    if i != len(payload) or not payload:
+        raise _Bad("not_jpeg")
+
+
+def _check_sof(payload: bytes) -> tuple[int, int, int]:
+    if len(payload) < 6:
+        raise _Bad("not_jpeg")
+    precision = payload[0]
+    height = int.from_bytes(payload[1:3], "big")
+    width = int.from_bytes(payload[3:5], "big")
+    components = payload[5]
+    if (
+        precision != 8
+        or width == 0
+        or height == 0
+        or components not in (1, 3)
+        or len(payload) != 6 + 3 * components
+    ):
+        raise _Bad("not_jpeg")
+    return width, height, components
 
 
 def _skip_entropy(data: bytes, pos: int) -> int:
+    """엔트로피 데이터 끝(다음 마커의 FF 위치). 없으면 -1."""
     size = len(data)
     while True:
         pos = data.find(b"\xff", pos)
@@ -164,7 +308,17 @@ def _skip_entropy(data: bytes, pos: int) -> int:
         if following == 0x00 or 0xD0 <= following <= 0xD7:  # 바이트 채움 · RST
             pos += 2
             continue
-        if following == 0xFF:  # 채움 바이트: 다음 마커 앞
+        if following == 0xFF:  # 채움 바이트
             pos += 1
             continue
         return pos
+
+
+def decoded_size(data: bytes) -> tuple[int, int] | None:
+    """실제로 끝까지 디코드한 크기. 디코드 실패면 None. 디코드 차례는 부르는 쪽이 잡는다."""
+    try:
+        with Image.open(io.BytesIO(data), formats=["JPEG"]) as image:
+            image.load()
+            return image.size
+    except images.DECODE_ERRORS:
+        return None
