@@ -29,11 +29,13 @@ alter table app.collection_images
     redaction_sha256 is null or redaction_sha256 ~ '^[0-9a-f]{64}$'),
   -- 배열 0~50개, 요소는 {x, y, width, height} 숫자만(다른 키 없음). display 기준 0~1 정규화:
   -- x·y는 [0, 1), width·height > 0, 합은 1 + 1e-9 이하(API와 같은 부동소수 여유).
-  -- lax 모드에서 키가 없거나 타입이 다르면 비교가 거짓이 되어 위반으로 잡힌다
+  -- lax 모드에서 키가 없거나 타입이 다르면 비교가 거짓이 되어 위반으로 잡힌다. lax는 원소가 배열이면
+  -- 풀어서 검사하므로([[상자]]·[[]] 통과) 원소가 모두 객체인지를 strict로 따로 본다(T12 리뷰 S2-3)
   add constraint collection_images_redaction_boxes_shape check (
     redaction_boxes is null or (
       jsonb_typeof(redaction_boxes) = 'array'
       and jsonb_array_length(redaction_boxes) <= 50
+      and not jsonb_path_exists(redaction_boxes, 'strict $[*] ? (@.type() != "object")')
       and not jsonb_path_exists(redaction_boxes,
         'lax $[*] ? (!(@.type() == "object"
           && !exists(@.keyvalue() ? (@.key != "x" && @.key != "y" && @.key != "width" && @.key != "height"))

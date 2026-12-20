@@ -2,13 +2,14 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, Field, StrictBool, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.core.fields import CreateModel, UtcTimestamp
-from app.modules.collection.redaction import BOUND_EPSILON, MAX_BOXES
+from app.modules.collection.redaction import MAX_BOXES
 from app.modules.price.schemas import IdempotencyKey
 
 CollectionType = Literal["FLYER", "RECEIPT", "PRICE_TAG"]
@@ -37,6 +38,7 @@ class CollectionCreate(CreateModel):
     idempotency_key: IdempotencyKey
 
 
+BOUND_LIMIT = Decimal("1.000000001")  # 1 + 1e-9, DB CHECK와 같은 값
 Coordinate = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
@@ -50,14 +52,17 @@ class RedactionBox(CreateModel):
 
     @model_validator(mode="after")
     def _in_bounds(self) -> "RedactionBox":
-        limit = 1 + BOUND_EPSILON
+        # DB CHECK와 같은 값으로 비교한다: 저장되는 JSON의 십진 표현(repr, json.dumps와 같음)을
+        # 정확한 Decimal로 더한다. double 합으로 비교하면 0.5 + 0.5000000010000001처럼 API는 받고
+        # DB는 거부(500)하는 경계가 생긴다(T12 리뷰 S2-3)
+        x, y, w, h = (Decimal(repr(v)) for v in (self.x, self.y, self.width, self.height))
         if not (
-            0 <= self.x < 1
-            and 0 <= self.y < 1
-            and self.width > 0
-            and self.height > 0
-            and self.x + self.width <= limit
-            and self.y + self.height <= limit
+            0 <= x < 1
+            and 0 <= y < 1
+            and w > 0
+            and h > 0
+            and x + w <= BOUND_LIMIT
+            and y + h <= BOUND_LIMIT
         ):
             raise PydanticCustomError("box_out_of_bounds", "상자가 이미지 범위(0~1)를 벗어났습니다")
         return self
