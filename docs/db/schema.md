@@ -480,6 +480,35 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 **Storage**(DB 밖이지만 같은 migration): 버킷 `collection-images` 행을 `storage.buckets`에 넣는다(`public = false`, `file_size_limit = 15728640`, `allowed_mime_types` 5개). `storage.objects`에 이 버킷 정책을 두지 않는다. 테스트: (1) 버킷 설정값, (2) `storage.objects`·`storage.buckets`에 anon·authenticated가 이 버킷 행을 보거나 쓰게 하는 정책이 없음(`pg_policies`), (3) publishable key·로그인 사용자 토큰으로 Storage REST 목록·다운로드·업로드·서명 발급이 모두 실패, (4) 서버 비밀 키로는 됨. 테스트 객체는 끝에 지운다
 
+## 5.2 가린 영수증 (T12, 2026-12-20 · 1단계 초안)
+
+> 상태: **초안(구현 전, claude-main 확정 대기 — 확정 전 공유 DB에 migration을 적용하지 않는다)**. API 계약은 [contract 5.6절](../api/contract.md). migration `20261220090000_t12_redaction.sql`(예정). 테스트 `tests/db/test_redaction_api.py`·`test_ai_input.py`, 카탈로그는 `test_privileges.py`·`test_contract.py`·`test_migration_chain.py`(T04 → … → T11 → T12)
+
+`collection_images`에 **가린 본**(검은 상자로 가린 사본) 열을 더한다. 새 표는 없다. 가린 본 1개 = 이미지 1행의 열 묶음이다(이미지마다 최신 1개만, 옛 것은 DB에 남기지 않는다).
+
+| 열 | 타입 | 규칙 |
+|---|---|---|
+| `redaction_id` | uuid | 현재 가린 본의 id. 경로 일부. 가릴 때마다 새 값(5.5의 `upload_id`와 같은 역할 — 낙관적 대조의 기준) |
+| `redaction_path` | text | `redacted/{collection_id}/{id}/{redaction_id}.jpg`와 같아야 함(`collection_images_redaction_path_format`) |
+| `redaction_boxes` | jsonb | 배열 0~50개. 각 요소 `{x, y, width, height}` 숫자, display 기준 0~1 정규화(`collection_images_redaction_boxes_shape`) |
+| `redaction_no_pii` | boolean | "개인정보 없음 확인". 상자 0개 ⇔ true(`collection_images_redaction_no_pii_consistent`) |
+| `redaction_sha256` | text | 가린 본 바이트의 `^[0-9a-f]{64}$`. 외부 전송 전 재확인용(contract 5.6.5) |
+| `redacted_at` | timestamptz | |
+| `redacted_by` | uuid | FK `admin_users` RESTRICT, 인덱스 `collection_images_redacted_by_idx` |
+
+- **전부 있거나 전부 없음**(`collection_images_redaction_all_or_none`): 7열 모두 null이거나 모두 값이 있다. 일부만 채워 "가렸다고 표시만" 하는 상태를 DB가 거부한다
+- `redaction_boxes` 요소 검사는 `jsonb_path_exists`로 한다: 모든 요소가 네 숫자를 갖고 `x`·`y` ≥ 0, `width`·`height` > 0, 합이 1 + 1e-9 이하. 이 한 식이 DB에서 표현하기 어려우면 API만 확인하고 DB는 배열 길이·타입만 확인한다(구현 때 확정해 여기에 적는다)
+- **트리거**: 이 7열은 `collection_images_status_rules`가 **이미지 `VERIFIED`·미해제이고 수집이 `UPLOADED`일 때만** 바뀌게 한다(null → 값, 값 → 다른 값, 값 → null 모두). 다른 상태에서는 거부(23000). T13이 `UPLOADED` 뒤 상태(`PROCESSING` 등)를 추가할 때 이 허용 상태를 같이 정한다 — 처리 시작 뒤에는 변경 불가가 기본. 기존 불변 규칙(검증 결과 열 불변, `released_at` 전이)은 그대로
+- 수집 취소(`UPLOADING` → `CANCELLED`)는 가린 본이 없는 상태에서만 일어난다(가림은 `UPLOADED`에서만). `UPLOADED` 이후의 취소는 T14·T16이 정하고 `redacted/` 객체 삭제를 포함한다
+- 행·열은 지우지 않는다. DELETE(해제)는 7열을 null로 되돌리는 UPDATE다
+- 인덱스: FK `collection_images_redacted_by_idx`. 가린 본으로 조회하지 않는다(이미지 id로 접근)
+
+**권한**: `app_api`에 `collection_images`의 UPDATE 열 7개를 추가한다(`redaction_id`·`redaction_path`·`redaction_boxes`·`redaction_no_pii`·`redaction_sha256`·`redacted_at`·`redacted_by`). INSERT(생성)는 이 열들을 채우지 않는다(null만). RLS·정책(`app_api_all`)·`revoke` 기존 방식 그대로. 새 함수는 `revoke all … from public`.
+
+**Storage**: 버킷 `collection-images`(T11)에 `redacted/` 접두사를 쓴다. 새 버킷·정책은 없다(정책 없음 유지, `anon`·`authenticated`는 여전히 접근 불가). 가린 본 객체는 `image/jpeg`만.
+
+**T14로 넘김**: contract 5.6.6의 보관·고아·취소 규칙. 이 migration은 객체를 지우지 않는다.
+
 ## 6. 역할과 권한
 
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
@@ -496,6 +525,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `price_sources` | 없음 | SELECT, INSERT (UPDATE 없음. 마트·유형은 소유자에게도 불변) |
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
 | `collections`, `collection_images` (T11) | 없음 | 5.1절 "권한" |
+| `collection_images` 가린 본 열 (T12) | 없음 | UPDATE(7열, 5.2절 "권한") — 초안 |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |
