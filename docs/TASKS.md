@@ -120,20 +120,26 @@
   - QA(2026-12-14): 듀얼 리뷰(WORKFLOW 8.8) codex-main + claude-review, API·웹. 1차 codex 반영 보류(S1-1 pi-heif libheif CVE-2026-84383·S1-2 늦은 verify가 확정 파생본 삭제·S1-3 이어 올리기 막힘), claude-review 보류 없음(MPO 오거부·rotate 실패 원본 삭제 등) → 수정 1차 → 재리뷰 1: claude-review 통과, codex 보류 유지(교체 경합에서 고르지 않은 원본 자동 확정) → 수정 2차(attempt_id) → 재리뷰 2: claude-review 통과, codex 보류 유지(생성 재시도로 다른 화면 사진 자동 확정) → 수정 3차(웹 자동 확정 원칙) → 재리뷰 3: 둘 다 **통과**. 원문 [codex](../.codex-out/T11-review.md)·[claude-review](../.claude-out/T11-review.md).
   - 넘김: T12 영수증 가린 본, T14 청소(아래), T16 검수 화면 썸네일 필요 시 추가, T17 수집↔출처 연결, T31 Safari·휴대폰 카메라 촬영, 소비자 화면 CSP는 공개 화면 태스크(T21~)에서.
 
-- [ ] **T12** claude-2 — 개인정보·결제 정보 마스킹, 외부 전송 전 확인 및 실패 차단
+- [x] **T12** claude-1/2 — 개인정보·결제 정보 마스킹, 외부 전송 전 확인 및 실패 차단
   - 선행: T11; 담당 경로 후보: `collection preprocessing`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 개인정보.
+  - 결정(2026-12-19 사용자): 관리자가 직접 상자를 그려 가림(OCR·OpenAI로 찾기 없음), 가릴 항목(결제·구매자 정보 전부, 마트 정보·일시·품목·가격은 남김), 영수증만 필수·전단지·가격표는 선택([SPEC](../SPEC.md) 6절). claude-main: display 기준 0~1 정규화 좌표·바깥쪽 반올림(정확한 유리수)·인코드 전 불투명 검정·가린 본 `redacted/…`(4:4:4, ICC 없음), 상자 0개는 `no_pii_confirmed` 명시 때만, `base_redaction_id` 낙관적 대조(409 `redaction_mismatch`, 자동 재시도 금지), `VERIFY_BUSY` 재사용(이미지 처리 차례), display 해시는 넣지 않음(결정 A, 남은 위험 기록), 관문은 APP2 무손실 제거 방식(고정 프로필 허용은 정상 P3 display를 막아 기각), 웹 앱 안 뒤로 가기 보호는 단순화로 포기(링크·beforeunload·미저장 안내 유지).
+  - 확인 메모(2026-12-20): migration `20261220090000_t12_redaction`(collection_images 가린 본 7열·전부/전무·상자 0개⇔no_pii·jsonb strict 모양 CHECK·UPLOADED에서만 변경 트리거·app_api 열 권한), `PUT/DELETE .../redaction`·`content?variant=redacted`, 전송 관문 `load_ai_inputs`(원본 미반환·fail-closed·가린 본 해시·엄격 JPEG 구조와 영상 데이터 하한·ICC 제거·디코드·긴 변 ≤4096·내려받은 뒤 재확인, `allowed_statuses` 필수) → [계약](api/contract.md) 5.6절, [스키마](db/schema.md) 5.2절. API 1814 passed·skip 0(.env 유/무), 웹 523 passed, CI 4잡. 실제 API 브라우저 확인(claude-1, ego-browser): 그리기·저장·가린 본 미리보기(상자 안 최대 채널 16)·두 탭 409·0개 확인·해제·옛 가린 본 삭제. 미확인: 전단지·가격표 화면·VERIFY_BUSY·응답 유실 재전송은 단위 테스트만, 리뷰 수정 뒤 웹 브라우저 재확인 없음, 터치·보조기기·회전 사진 실기기, 훅↔라우터 통합 테스트(React 렌더 도구 없음).
+  - QA(2026-12-20): API·DB 듀얼 리뷰(codex-main + claude-review). 1차 codex 반영 보류(S1-1 원본 ICC 임의 바이트가 전체 가림 뒤에도 관문 통과·S1-2 COMMIT 결과 불명 시 현재 객체 삭제), claude-review S3 4건 → 수정 1차 → 재리뷰 1: claude-review 통과, codex 보류 유지(영상 없는 스캔 통과) → 수정 2차 → 재리뷰 2: 둘 다 **통과** + 하한 경계 테스트 추가(96d039b, 테스트만이라 claude-main 확인). 웹 codex-main 단독 리뷰(서버가 좌표를 다시 검사하고 결과 미리보기로 확인되는 UI라 단독): 1차 보류(얇은 상자 재저장 누락·사진 미로드 중 저장) → 재리뷰 1 해제 + S2 4건 → 재리뷰 2 S2 1건 → 재리뷰 3 **통과**. 원문 [codex API](../.codex-out/T12-review.md)·[codex 웹](../.codex-out/T12-web-review.md)·[claude-review](../.claude-out/T12-review.md).
+  - 넘김: T13 관문 호출 순서(아래), T14 가린 본 보관·청소(아래), R01 display 해시·가린 본 남은 위험(아래).
 
 - [ ] **T13** claude-2 — OpenAI/Mock provider, 구조 검증, 실패·누락값 처리
   - 선행: T12; 담당 경로 후보: `integrations/openai`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략: AI 품질.
+  - T12 넘김(병합 조건, [계약](api/contract.md) 5.6.5·5.6.8): AI로 보낼 이미지는 `load_ai_inputs`로만 얻는다(Storage 직접 읽기 금지). 수집을 **처리 중 상태로 전이·커밋한 뒤** 그 상태만 `allowed_statuses`로 넘겨 호출(`UPLOADED` 금지 — 교체·해제 경합 시 옛 가린 본 위험). 같은 migration에서 collections 상태 CHECK와 가린 본 트리거(`collection_images_status_rules`)의 허용 상태를 함께 정해 처리 시작 뒤 가린 본 변경을 DB가 거부하게 한다. `AiInputBlocked.reason`을 수집 상태·사유로 기록.
 
 - [ ] **T14** claude-2 — 상태/잠금/재시도/만료·중복·비용 한도 검증
   - 선행: T13; 담당 경로 후보: `jobs, processing tables`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 장애 복구.
+  - T12 넘김([계약](api/contract.md) 5.6.6·5.6.8): `originals_delete_after` 뒤 영수증은 가린 본(`redacted/`)만 남기고, 전단지·가격표 가린 본은 원본·보기용 사본과 함께 삭제. 가린 본 없이 끝난 영수증은 이미지가 남지 않음(의도). 고아 규칙 (2)·취소 prefix 삭제에 `redacted/` 포함(교체·해제 뒤 옛 가린 본 삭제 실패, COMMIT 결과 불명으로 보존된 객체 포함).
   - T11 넘김(청소, [계약](api/contract.md) 5.5.5·5.5.7): (1) UPLOADING 24시간 초과 수집 만료·객체 삭제 (2) DB 현재 경로가 아닌 버킷 객체는 만든 지 24시간 뒤 삭제(서명 수명 2시간 + 여유 — 취소 뒤 옛 서명 URL로 늦게 올라온 객체 포함) (3) 취소된 수집 객체 삭제 (4) `originals_delete_after`(검수 완료 + 30일) 지나면 원본·보기용 파생본 삭제(영수증은 T12 가린 본만 남김), 행은 남겨 sha256 중복 판정 유지 (5) 삭제 뒤 content 응답(지금 404, 410 여부 판단).
 
 - [ ] **T15** claude-2 — 바코드·문자열·속성 기반 추천, 충돌 보류
@@ -247,6 +253,7 @@
   - 공개 전 확인(T08 넘김): 운영 데이터에 T08 migration을 적용하기 전에 [스키마](db/schema.md) "T08 이관 전 확인" 1)~8)을 실행해 모두 0행인지 확인. 1)~7)은 정리 절차 A~D로 처리, 8)이 행을 내면 이관을 멈추고 결정.
   - 공개 전 확인(Q01 넘김): 운영 API 로그인 연결의 기본 트랜잭션 격리(READ COMMITTED 전제, 다르면 요청 트랜잭션 고정 + 동시 입력 회귀), 운영 MFA(TOTP·`aal2`)·로그인 시도 제한·가입 비활성·키/발급자·배포 프록시 forwarded-host 신뢰 설정, 이관 전 확인은 운영 대상 데이터에서 실행([Q01](../.codex-out/Q01-review.md) 4절).
   - 공개 전 확인(T11 넘김): 배포 메모리(50MP 디코드 약 0.4~0.6GB)·verify 동시성·대기 시간을 호스팅 시간 제한(웹 프록시 헤더 대기 15초)과 함께 재조정, 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정·오류 응답 형식 재확인, `SUPABASE_STORAGE_PUBLIC_URL`과 웹 `NEXT_PUBLIC_SUPABASE_URL` 출처 일치, httpx2 로거 WARNING, 보안 강화 후보: HEIC 디코드를 자원 제한·환경 변수 비운 별도 프로세스로 격리, pillow-heif GPLv2는 배포 형태(앱·컨테이너 외부 배포)가 바뀌면 재검토.
+  - 보안 강화 후보(T12 넘김): display 해시(`display_sha256` 열 + verify 기록)로 전단지·가격표 관문 경로도 해시 대조(지금은 구조 검사만 — 비밀 키로 display를 바꾸거나 스캔 끝 꼬리 바이트를 붙이면 통과, [계약](api/contract.md) 5.6.5 남은 위험). 운영 Storage에서 `redacted/` 경로 권한·upsert 금지 재확인.
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
 ## v0.4 — 스마트 장보기
