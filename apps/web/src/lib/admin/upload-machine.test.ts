@@ -14,7 +14,7 @@ const NOW = Date.parse("2026-12-14T00:00:00Z");
 const LATER = "2026-12-14T02:00:00Z";
 
 function image(n: number, status: "PENDING" | "VERIFIED" = "PENDING", lastRejection: AdminCollectionImage["last_rejection"] = null): AdminCollectionImage {
-  return { id: imageId(n), position: n, status, format: status === "VERIFIED" ? "JPEG" : null, byte_size: null, width: null, height: null, sha256: null, verified_at: null, last_rejection: lastRejection };
+  return { id: imageId(n), position: n, status, format: status === "VERIFIED" ? "JPEG" : null, byte_size: null, width: null, height: null, sha256: null, verified_at: null, last_rejection: lastRejection, redaction: null, ai_ready: false };
 }
 
 function collection(count: number, status: AdminCollection["status"] = "UPLOADING", images?: AdminCollectionImage[]): AdminCollection {
@@ -33,6 +33,8 @@ function collection(count: number, status: AdminCollection["status"] = "UPLOADIN
     cancelled_at: null,
     review_completed_at: null,
     originals_delete_after: null,
+    redaction_required: false,
+    ai_ready: false,
     images: images ?? Array.from({ length: count }, (_, i) => image(i + 1)),
   };
 }

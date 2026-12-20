@@ -1,4 +1,4 @@
-"""수집 이미지 업로드 (T11, docs/api/contract.md 5.5절).
+"""수집 이미지 업로드·가리기 (T11·T12, docs/api/contract.md 5.5·5.6절).
 
 연결은 autocommit이고 DB 쓰기마다 짧은 트랜잭션을 연다. Storage 호출은 트랜잭션 밖에서 한다.
 실패 순서별 잔여물과 청소 담당은 contract 5.5.5절이다. 이 모듈의 순서 규칙:
@@ -11,6 +11,8 @@
   방금 만든 파생본만 지운다
 - 다시 올리기(replace): DB(`upload_id` 교체) 커밋 → 옛 원본 삭제 → 새 경로 서명
 - 취소: DB 커밋 → 객체 삭제(실패해도 200, 다시 취소하면 다시 지운다)
+- 가리기(T12): 가린 본 저장(upsert 없음, 새 id 경로) → 잠금 안에서 base 대조·DB 커밋(지면 방금
+  올린 객체 삭제, 409) → 옛 가린 본 삭제(실패하면 고아, T14). 해제: DB 커밋 → 객체 삭제
 """
 
 import logging
@@ -27,8 +29,8 @@ from app.core.listing import page
 from app.db.connection import Conn, Row
 from app.db.integrity import transient_errors
 from app.db.locks import lock_store
-from app.modules.collection import images, repository
-from app.modules.collection.schemas import CollectionCreate
+from app.modules.collection import images, redaction, repository
+from app.modules.collection.schemas import CollectionCreate, RedactionRequest
 from app.modules.collection.storage import (
     AlreadyUploaded,
     Storage,
@@ -540,7 +542,8 @@ def cancel(
 
 
 def _collection_prefixes(collection_id: uuid.UUID) -> list[str]:
-    return [f"originals/{collection_id}", f"display/{collection_id}"]
+    # T11 cancel은 UPLOADING만이라 가린 본이 없지만, 수집의 모든 접두사를 한곳에 둔다(T12·T14)
+    return [f"originals/{collection_id}", f"display/{collection_id}", f"redacted/{collection_id}"]
 
 
 def _delete_collection_objects(storage: Storage, collection_id: uuid.UUID, rows: list[Row]) -> bool:
@@ -586,6 +589,13 @@ def content(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID, variant: 
         )
     fmt = row["format"]
     assert isinstance(fmt, str)
+    if variant == "redacted":
+        path = row["redaction_path"]
+        if not isinstance(path, str):
+            raise _error(
+                409, "CONFLICT", ["path", "image_id"], "가린 본이 없습니다.", "not_redacted"
+            )
+        return Content(path, "image/jpeg", None)
     if variant == "display":
         path = row["display_path"]
         assert isinstance(path, str)
@@ -593,3 +603,142 @@ def content(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID, variant: 
     path = row["original_path"]
     assert isinstance(path, str)
     return Content(path, CONTENT_TYPES[fmt], f"{image_id}.{EXTENSIONS[fmt]}")
+
+
+# ───────────────────────────── 가리기 (T12) ─────────────────────────────
+
+
+def redaction_mismatch(loc: str) -> AppError:
+    return _error(
+        409,
+        "CONFLICT",
+        [loc, "base_redaction_id"],
+        "다른 화면에서 이 이미지의 가림을 바꿨습니다. 다시 불러와 확인하세요.",
+        "redaction_mismatch",
+    )
+
+
+def not_redactable() -> AppError:
+    return _error(
+        409,
+        "CONFLICT",
+        ["path", "id"],
+        "업로드를 마친 수집의 검증된 이미지만 가릴 수 있습니다.",
+        "not_redactable",
+    )
+
+
+def _redactable(collection_status: object, image: Row) -> bool:
+    return (
+        collection_status == "UPLOADED"
+        and image["status"] == "VERIFIED"
+        and image["released_at"] is None
+    )
+
+
+def redact(
+    conn: Conn,
+    storage: Storage,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    body: RedactionRequest,
+    admin_id: uuid.UUID,
+) -> Row:
+    """display에 상자를 검게 칠한 가린 본을 만들고 DB가 그것을 가리키게 한다(contract 5.6.2)."""
+    row = _image_or_404(conn, collection_id, image_id)
+    if not _redactable(_status(conn, collection_id), row):
+        raise not_redactable()
+    if row["redaction_id"] != body.base_redaction_id:
+        raise redaction_mismatch("body")  # 내려받기 전에 낡은 화면을 돌려보낸다
+    source = row["display_path"]
+    assert isinstance(source, str)
+    boxes = [redaction.Box(b.x, b.y, b.width, b.height) for b in body.boxes]
+    if not _VERIFY_SLOTS.acquire(timeout=VERIFY_WAIT_SECONDS):
+        raise verify_busy()
+    try:
+        try:
+            display = storage.download(source, images.MAX_BYTES)
+        except (StorageUnavailable, TooLarge):
+            raise storage_unavailable() from None
+        if display is None:
+            logger.warning("collection_object_missing variant=display action=redact")
+            raise storage_unavailable()
+        try:
+            with images.decode_turn():
+                rendered = redaction.render(display, boxes)
+        except images.Busy:
+            raise verify_busy() from None
+        except redaction.SourceInvalid:
+            logger.warning("redaction_source_invalid")
+            raise storage_unavailable() from None
+    finally:
+        _VERIFY_SLOTS.release()
+
+    redaction_id = uuid.uuid4()
+    path = repository.redaction_path(collection_id, image_id, redaction_id)
+    try:
+        storage.upload(path, rendered.jpeg, "image/jpeg", upsert=False)
+    except (StorageUnavailable, AlreadyUploaded):  # 새 uuid 경로라 있을 수 없다 — 장애로 본다
+        raise storage_unavailable() from None
+
+    outcome: Row | AppError
+    old: object = None
+    try:
+        with transient_errors(), conn.transaction():
+            locked = repository.lock_collection(conn, collection_id, "share")
+            current = repository.lock_image(conn, collection_id, image_id)
+            if locked is None or current is None:
+                outcome = not_found()
+            elif not _redactable(locked["status"], current):
+                outcome = not_redactable()
+            elif current["redaction_id"] != body.base_redaction_id:
+                outcome = redaction_mismatch("body")
+            else:
+                old = current["redaction_path"]
+                repository.set_redaction(
+                    conn,
+                    collection_id,
+                    image_id,
+                    redaction_id,
+                    [b.model_dump() for b in body.boxes],
+                    rendered.sha256,
+                    admin_id,
+                )
+                outcome = _image_or_404(conn, collection_id, image_id)
+    except BaseException:
+        # DB에 반영되지 않았다(503·409 retry 등). 방금 올린 객체는 DB가 가리키지 않는다
+        _delete_quietly(storage, [path], "redact_failed")
+        raise
+    if isinstance(outcome, AppError):
+        _delete_quietly(storage, [path], "redact_lost")
+        raise outcome
+    if isinstance(old, str):
+        _delete_quietly(storage, [old], "redact_replaced")
+    logger.info("collection_image_redacted boxes=%d", len(boxes))
+    return outcome
+
+
+def unredact(
+    conn: Conn,
+    storage: Storage,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    base_redaction_id: uuid.UUID,
+) -> Row:
+    """가린 본 해제(contract 5.6.2). 영수증은 다시 외부 전송 차단 상태가 된다."""
+    with transient_errors(), conn.transaction():
+        locked = repository.lock_collection(conn, collection_id, "share")
+        current = repository.lock_image(conn, collection_id, image_id)
+        if locked is None or current is None:
+            raise not_found()
+        if not _redactable(locked["status"], current):
+            raise not_redactable()
+        if current["redaction_id"] is None or current["redaction_id"] != base_redaction_id:
+            raise redaction_mismatch("query")
+        old = current["redaction_path"]
+        repository.clear_redaction(conn, image_id)
+        row = _image_or_404(conn, collection_id, image_id)
+    assert isinstance(old, str)
+    _delete_quietly(storage, [old], "unredact")
+    logger.info("collection_image_unredacted")
+    return row
