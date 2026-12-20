@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button";
 import { contentHref } from "@/lib/admin/collections";
 import { createCollectionsApi, createRedactionApi } from "@/lib/admin/collections-client";
 import type { AdminCollectionImage, CollectionType } from "@/lib/admin/collections-types";
-import { classifyRedactionFailure, buildPutBody, DELETE_CONFIRM_RECEIPT, isDirty, REDACTION_GUIDE } from "@/lib/admin/redaction";
+import { DELETE_CONFIRM_RECEIPT, isDirty, REDACTION_GUIDE } from "@/lib/admin/redaction";
+import { performReload, performRemove, performSave, type EditorContext } from "@/lib/admin/redaction-editor-actions";
 import { editorReducer, initialEditorState, saveBlocker } from "@/lib/admin/redaction-editor-state";
-import { boxFromPoints, boxStyle, DEFAULT_BOX, nudgeBox, resizeBox, toNormalized, type Box, type Point } from "@/lib/admin/redaction-geometry";
+import { boxFromPoints, boxStyle, DEFAULT_BOX, describeBox, focusAfterRemove, nudgeBox, resizeBox, toNormalized, type Box, type Point } from "@/lib/admin/redaction-geometry";
 import { cn } from "@/lib/utils";
 
 const STEP = 0.01;
@@ -26,38 +27,63 @@ export function RedactionEditor({
   collectionType,
   image,
   onImageChange,
-  onClose,
+  onRequestClose,
+  onStatus,
 }: {
   collectionId: string;
   collectionType: CollectionType;
   image: AdminCollectionImage;
   onImageChange: (image: AdminCollectionImage) => void;
-  onClose: () => void;
+  /** 닫기 요청. 저장 안 한 변경 확인·진행 중 잠금은 상위(갤러리)가 정한다 */
+  onRequestClose: () => void;
+  /** 저장 안 한 변경(dirty)·진행 중(busy)을 상위에 알린다 */
+  onStatus: (status: { dirty: boolean; busy: boolean }) => void;
 }) {
-  const [state, dispatch] = useReducer(editorReducer, image.redaction ?? null, initialEditorState);
+  const [state, dispatch] = useReducer(editorReducer, image.redaction ?? null, (saved) => initialEditorState(saved, "loading"));
   const redactionApi = useMemo(() => createRedactionApi(), []);
   const collectionsApi = useMemo(() => createCollectionsApi(), []);
   const surface = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ start: Point; current: Point; pointerId: number } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [live, setLive] = useState("");
+  const rows = useRef<(HTMLLIElement | null)[]>([]);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<number | "add" | null>(null);
 
   const display = contentHref(collectionId, image.id, "display");
   const dirty = isDirty(state.boxes, state.noPii, state.saved);
   const blocker = saveBlocker(state);
   const busy = state.phase === "saving" || state.phase === "deleting";
+  const ready = state.image === "ready";
 
-  // 저장 안 한 상자가 있으면 이탈 경고(새로고침·탭 닫기·주소 이동)
+  const ctx: EditorContext = useMemo(
+    () => ({ redactionApi, collectionsApi, collectionId, imageId: image.id, dispatch, onImage: onImageChange }),
+    [redactionApi, collectionsApi, collectionId, image.id, onImageChange],
+  );
+
+  // 저장 안 한 변경·진행 중 여부를 상위에 알린다(사진 전환·이동 보호는 상위가 한다)
   useEffect(() => {
-    if (!dirty && !busy) return;
-    const handler = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [dirty, busy]);
+    onStatus({ dirty, busy });
+  }, [dirty, busy, onStatus]);
+
+  // 삭제 뒤 초점 이동(상자 목록 줄이 사라지면 키보드 초점이 문서 처음으로 튀지 않게)
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (target === null) return;
+    pendingFocus.current = null;
+    if (target === "add") addButton.current?.focus();
+    else rows.current[target]?.focus();
+  }, [state.boxes.length]);
+
+  const removeAt = (index: number) => {
+    pendingFocus.current = focusAfterRemove(index, state.boxes.length - 1) ?? "add";
+    dispatch({ type: "remove", index });
+    setLive(`${index + 1}번 상자를 삭제했어요. 상자 ${state.boxes.length - 1}개`);
+  };
+
+  const editable = state.phase === "editing" && ready;
 
   const point = (event: PointerEvent): Point | null => {
     const el = surface.current;
@@ -65,7 +91,7 @@ export function RedactionEditor({
   };
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (state.phase !== "editing" || (event.pointerType === "mouse" && event.button !== 0)) return;
+    if (!editable || (event.pointerType === "mouse" && event.button !== 0)) return;
     const p = point(event);
     if (!p) return;
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -88,11 +114,10 @@ export function RedactionEditor({
 
   const onBoxKey = (event: KeyboardEvent<HTMLLIElement>, index: number) => {
     const box = state.boxes[index];
-    if (!box || state.phase !== "editing") return;
+    if (!box || !editable) return;
     if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
-      dispatch({ type: "remove", index });
-      setSelected(null);
+      removeAt(index);
       return;
     }
     const delta: Record<string, [number, number]> = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] };
@@ -100,44 +125,20 @@ export function RedactionEditor({
     if (!move) return;
     event.preventDefault();
     // Shift+화살표 = 크기, 화살표 = 위치
-    dispatch({ type: "replace", index, box: event.shiftKey ? resizeBox(box, move[0], move[1]) : nudgeBox(box, move[0], move[1]) });
+    const next = event.shiftKey ? resizeBox(box, move[0], move[1]) : nudgeBox(box, move[0], move[1]);
+    dispatch({ type: "replace", index, box: next });
+    setLive(`${index + 1}번 상자: ${describeBox(next)}`);
   };
 
-  const save = async () => {
-    const built = buildPutBody(state.boxes, state.noPii, state.saved?.id ?? null);
-    if (!built.ok || state.phase !== "editing") return;
-    dispatch({ type: "saveStart" });
-    const result = await redactionApi.putRedaction(collectionId, image.id, built.body);
-    if (!result.ok) return dispatch({ type: "failed", failure: classifyRedactionFailure(result.status, result.error) });
-    if (!result.data.redaction) return dispatch({ type: "failed", failure: { kind: "unknown", message: "저장 결과를 확인하지 못했어요. 현재 상태를 다시 불러와 확인해 주세요." } });
-    onImageChange(result.data);
-    dispatch({ type: "saved", redaction: result.data.redaction });
-  };
-
-  const remove = async () => {
-    const base = state.saved?.id;
-    if (!base || state.phase !== "editing") return;
-    setConfirmingRemove(false);
-    dispatch({ type: "deleteStart" });
-    const result = await redactionApi.deleteRedaction(collectionId, image.id, base);
-    if (!result.ok) return dispatch({ type: "failed", failure: classifyRedactionFailure(result.status, result.error) });
-    onImageChange(result.data);
-    dispatch({ type: "removed" });
-  };
-
-  /** 사용자가 고른 다시 불러오기: 서버의 현재 상태로 바꾸고, 화면의 미저장 상자는 버린다. */
   const reload = async () => {
     setReloading(true);
-    const result = await collectionsApi.get(collectionId);
+    await performReload(ctx);
     setReloading(false);
-    const fresh = result.ok ? result.data.images?.find((item) => item.id === image.id) : undefined;
-    if (!fresh) return dispatch({ type: "failed", failure: { kind: "conflict", message: "현재 상태를 불러오지 못했어요. 잠시 뒤 다시 불러오기를 눌러 주세요." } });
-    onImageChange(fresh);
-    dispatch({ type: "reloaded", redaction: fresh.redaction ?? null });
   };
 
   if (!display) return null;
   const conflict = state.phase === "conflict";
+  const canReload = conflict || state.failure?.kind === "uncertain";
 
   return (
     <div className="flex flex-col gap-3" aria-busy={busy}>
@@ -154,9 +155,21 @@ export function RedactionEditor({
       <div className="flex justify-center rounded-lg border bg-muted p-2">
         <div ref={surface} className="relative inline-block max-w-full touch-none select-none">
           {/* eslint-disable-next-line @next/next/no-img-element -- 관리자 전용 이미지(같은 출처 프록시, no-store)는 next/image 최적화·캐시를 거치지 않는다 */}
-          <img src={display} alt={`${image.position}번 사진 (가릴 곳을 끌어서 표시)`} draggable={false} className="block h-auto max-h-[70vh] w-auto max-w-full" />
+          <img
+            key={loadAttempt}
+            ref={(el) => {
+              // 하이드레이션 전에 이미 끝난 로드(캐시)도 놓치지 않는다
+              if (el?.complete) dispatch(el.naturalWidth > 0 && el.naturalHeight > 0 ? { type: "imageLoaded" } : { type: "imageFailed" });
+            }}
+            src={display}
+            alt={`${image.position}번 사진 (가릴 곳을 끌어서 표시)`}
+            draggable={false}
+            onLoad={(event) => dispatch(event.currentTarget.naturalWidth > 0 && event.currentTarget.naturalHeight > 0 ? { type: "imageLoaded" } : { type: "imageFailed" })}
+            onError={() => dispatch({ type: "imageFailed" })}
+            className={cn("block h-auto max-h-[70vh] w-auto max-w-full", !ready && "min-h-40 min-w-40 opacity-60")}
+          />
           <div
-            className={cn("absolute inset-0 cursor-crosshair", state.phase !== "editing" && "cursor-not-allowed")}
+            className={cn("absolute inset-0 cursor-crosshair", !editable && "cursor-not-allowed")}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -178,36 +191,70 @@ export function RedactionEditor({
         </div>
       </div>
 
+      {state.image === "loading" ? (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle aria-hidden className="size-4 animate-spin" />
+          사진을 불러오는 중이에요. 사진이 보이면 가릴 수 있어요.
+        </p>
+      ) : null}
+      {state.image === "failed" ? (
+        <div role="alert" className="flex flex-col gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+          <p className="flex items-start gap-2">
+            <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <span>사진을 불러오지 못했어요. 사진을 볼 수 없으면 가릴 수도, 확인할 수도 없어요.</span>
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="self-start"
+            onClick={() => {
+              dispatch({ type: "imageRetry" });
+              setLoadAttempt((n) => n + 1);
+            }}
+          >
+            <RefreshCw aria-hidden />
+            사진 다시 불러오기
+          </Button>
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={state.phase !== "editing" || state.boxes.length >= 50} onClick={() => dispatch({ type: "add", box: DEFAULT_BOX })}>
+        <Button ref={addButton} type="button" variant="outline" size="sm" disabled={!editable || state.boxes.length >= 50} onClick={() => dispatch({ type: "add", box: DEFAULT_BOX })}>
           <Plus aria-hidden />
           가운데에 상자 추가
         </Button>
-        <Button type="button" variant="outline" size="sm" disabled={state.phase !== "editing" || state.boxes.length === 0} onClick={() => dispatch({ type: "clear" })}>
+        <Button type="button" variant="outline" size="sm" disabled={!editable || state.boxes.length === 0} onClick={() => dispatch({ type: "clear" })}>
           <Eraser aria-hidden />
           전체 지우기
         </Button>
         <span className="text-sm text-muted-foreground">상자 {state.boxes.length}/50개</span>
       </div>
+      {/* 키보드·낭독 사용자에게 변경 결과를 알려 준다 */}
+      <p aria-live="polite" className="sr-only">
+        {live}
+      </p>
 
       {state.boxes.length > 0 ? (
         <ol aria-label="가림 상자 목록" className="flex flex-col gap-1">
           {state.boxes.map((box, index) => (
             <li
               key={index}
+              ref={(el) => {
+                rows.current[index] = el;
+              }}
               tabIndex={0}
               onFocus={() => setSelected(index)}
               onBlur={() => setSelected((current) => (current === index ? null : current))}
               onKeyDown={(event) => onBoxKey(event, index)}
+              aria-describedby={`box-help-${image.id}`}
               className="flex items-center justify-between gap-2 rounded-md border bg-surface px-2 py-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
             >
               <span>
-                {index + 1}번 상자 <span className="text-muted-foreground">(화살표: 이동, Shift+화살표: 크기, Delete: 삭제)</span>
-                <span className="sr-only">
-                  가로 {Math.round(box.x * 100)}퍼센트 위치, 폭 {Math.round(box.width * 100)}퍼센트
-                </span>
+                {index + 1}번 상자 <span className="text-muted-foreground">(가로 {Math.round(box.x * 100)}%·세로 {Math.round(box.y * 100)}%, 폭 {Math.round(box.width * 100)}%·높이 {Math.round(box.height * 100)}%)</span>
+                <span className="sr-only">{describeBox(box)}</span>
               </span>
-              <Button type="button" variant="ghost" size="sm" disabled={state.phase !== "editing"} aria-label={`${index + 1}번 상자 삭제`} onClick={() => dispatch({ type: "remove", index })}>
+              <Button type="button" variant="ghost" size="sm" disabled={!editable} aria-label={`${index + 1}번 상자 삭제`} onClick={() => removeAt(index)}>
                 <Trash2 aria-hidden />
                 삭제
               </Button>
@@ -217,13 +264,18 @@ export function RedactionEditor({
       ) : (
         <p className="text-sm text-muted-foreground">사진 위를 끌어서 가릴 곳에 상자를 그려 주세요. 가릴 정보가 없으면 아래 확인을 켜 주세요.</p>
       )}
+      {state.boxes.length > 0 ? (
+        <p id={`box-help-${image.id}`} className="text-xs text-muted-foreground">
+          상자 줄에서 화살표: 위치 이동, Shift+화살표: 크기(오른쪽·아래 모서리), Delete: 삭제
+        </p>
+      ) : null}
 
-      <label className={cn("flex items-start gap-2 text-sm", (state.boxes.length > 0 || state.phase !== "editing") && "opacity-60")}>
+      <label className={cn("flex items-start gap-2 text-sm", (state.boxes.length > 0 || !editable) && "opacity-60")}>
         <input
           type="checkbox"
           className="mt-0.5 size-4"
           checked={state.noPii}
-          disabled={state.boxes.length > 0 || state.phase !== "editing"}
+          disabled={state.boxes.length > 0 || !editable}
           onChange={(event) => dispatch({ type: "noPii", value: event.target.checked })}
         />
         <span>이 사진에 가릴 정보가 없음을 확인했어요{state.boxes.length > 0 ? " (상자가 있으면 켤 수 없어요)" : ""}</span>
@@ -235,7 +287,7 @@ export function RedactionEditor({
             <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
             <span>{state.failure.message}</span>
           </p>
-          {conflict ? (
+          {canReload ? (
             <Button type="button" variant="outline" size="sm" className="self-start" disabled={reloading} onClick={() => void reload()}>
               {reloading ? <LoaderCircle aria-hidden className="animate-spin" /> : <RefreshCw aria-hidden />}
               현재 상태 다시 불러오기
@@ -254,30 +306,32 @@ export function RedactionEditor({
       {dirty && !busy && !conflict ? <p className="text-sm text-amber-800">저장하지 않은 변경이 있어요.</p> : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" disabled={blocker !== null} onClick={() => void save()}>
+        <Button type="button" disabled={blocker !== null} onClick={() => void performSave(state, ctx)}>
           {state.phase === "saving" ? <LoaderCircle aria-hidden className="animate-spin" /> : <Save aria-hidden />}
           {state.phase === "saving" ? "저장하는 중…" : "저장하고 가린 본 보기"}
         </Button>
-        {state.saved && !confirmingRemove ? (
-          <Button type="button" variant="outline" disabled={state.phase !== "editing"} onClick={() => setConfirmingRemove(true)}>
+        {state.saved && state.removing === null ? (
+          <Button type="button" variant="outline" disabled={state.phase !== "editing"} onClick={() => dispatch({ type: "askRemove" })}>
             <Undo2 aria-hidden />
             가림 해제
           </Button>
         ) : null}
-        <Button type="button" variant="ghost" disabled={busy || conflict} onClick={onClose}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onRequestClose}>
           닫기
         </Button>
         {blocker === "need_confirm" ? <span className="text-sm text-muted-foreground">상자를 그리거나 ‘가릴 정보 없음’을 확인해 주세요.</span> : null}
+        {blocker === "invalid_box" ? <span className="text-sm text-red-800">저장할 수 없는 상자가 있어요. 전체 지우기 뒤 다시 그려 주세요.</span> : null}
+        {blocker === "too_many" ? <span className="text-sm text-red-800">상자는 50개까지예요.</span> : null}
       </div>
 
-      {confirmingRemove ? (
+      {state.removing !== null ? (
         <div role="group" aria-label="가림 해제 확인" className="flex flex-col gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
           <p>{collectionType === "RECEIPT" ? DELETE_CONFIRM_RECEIPT : "가림을 해제하면 가린 본이 사라지고 원래 보기용 사진이 쓰여요."}</p>
           <div className="flex gap-2">
-            <Button type="button" className="bg-red-700 text-white hover:bg-red-800" onClick={() => void remove()}>
+            <Button type="button" className="bg-red-700 text-white hover:bg-red-800" onClick={() => void performRemove(state, ctx)}>
               가림 해제하기
             </Button>
-            <Button type="button" variant="outline" autoFocus onClick={() => setConfirmingRemove(false)}>
+            <Button type="button" variant="outline" autoFocus onClick={() => dispatch({ type: "cancelRemove" })}>
               그대로 두기
             </Button>
           </div>

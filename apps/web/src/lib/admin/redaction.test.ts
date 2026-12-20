@@ -43,10 +43,19 @@ describe("buildPutBody", () => {
   it("상자가 있으면 no_pii_confirmed는 항상 false", () => {
     expect(buildPutBody([box], true, null)).toEqual({ ok: true, body: { boxes: [box], no_pii_confirmed: false, base_redaction_id: null } });
   });
-  it("경계 밖은 안으로 자르고 크기 0은 버린다(→ 0개면 확인 필요)", () => {
+  it("경계 밖으로 넘친 부분은 안으로 자른다", () => {
     const out = buildPutBody([{ x: 0.8, y: 0.8, width: 0.4, height: 0.4 }], false, null);
     expect(out.ok && out.body.boxes[0]!.x + out.body.boxes[0]!.width).toBeLessThanOrEqual(1);
-    expect(buildPutBody([{ x: 2, y: 2, width: 0.1, height: 0.1 }], false, null)).toEqual({ ok: false, problem: "need_confirm" });
+  });
+  it("얇지만 양수 크기인 상자(서버가 허용)는 그대로 보존한다", () => {
+    const thin = { x: 0.55, y: 0.31, width: 0.25, height: 0.004 };
+    const out = buildPutBody([box, thin], false, "r1");
+    expect(out.ok && out.body.boxes).toEqual([box, thin]);
+  });
+  it("변환할 수 없는 상자가 있으면 조용히 빼지 않고 저장 전체를 막는다", () => {
+    expect(buildPutBody([box, { x: 0.1, y: 0.1, width: 0, height: 0.1 }], false, null)).toEqual({ ok: false, problem: "invalid_box" });
+    expect(buildPutBody([{ x: 2, y: 2, width: 0.1, height: 0.1 }], false, null)).toEqual({ ok: false, problem: "invalid_box" });
+    expect(buildPutBody([{ x: Number.NaN, y: 0, width: 0.1, height: 0.1 }], false, null)).toEqual({ ok: false, problem: "invalid_box" });
   });
   it("50개 초과는 거부", () => {
     expect(buildPutBody(Array.from({ length: 51 }, () => box), false, null)).toEqual({ ok: false, problem: "too_many" });
@@ -83,8 +92,16 @@ describe("classifyRedactionFailure", () => {
     expect(classifyRedactionFailure(422, err("VALIDATION_ERROR", "box_out_of_bounds")).kind).toBe("invalid");
     expect(classifyRedactionFailure(503, err("VERIFY_BUSY", "")).kind).toBe("busy");
     expect(classifyRedactionFailure(503, err("STORAGE_UNAVAILABLE", "")).kind).toBe("unavailable");
-    expect(classifyRedactionFailure(null, null).kind).toBe("unavailable");
-    expect(classifyRedactionFailure(500, null).kind).toBe("unknown");
+    expect(classifyRedactionFailure(503, err("STORAGE_UNAVAILABLE", "")).kind).toBe("unavailable");
+    expect(classifyRedactionFailure(403, null).kind).toBe("unknown");
+  });
+  it("연결 끊김·알 수 없는 5xx는 실패로 단정하지 않는다(결과 불명, 다시 불러와 확인)", () => {
+    for (const status of [null, 500, 502]) {
+      const f = classifyRedactionFailure(status, null);
+      expect(f.kind).toBe("uncertain");
+      expect(f.message).toContain("알 수 없어요");
+      expect(f.message).not.toContain("저장하지 못했어요");
+    }
   });
 });
 

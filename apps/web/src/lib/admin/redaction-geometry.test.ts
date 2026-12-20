@@ -42,6 +42,14 @@ describe("clampBox", () => {
   it("넘친 부분을 자른다", () => {
     expect(clampBox({ x: 0.8, y: 0.8, width: 0.5, height: 0.5 })).toEqual({ x: 0.8, y: 0.8, width: expect.closeTo(0.2), height: expect.closeTo(0.2) });
   });
+  it("최소 드래그 크기보다 얇아도 양수면 보존한다(서버가 가진 상자)", () => {
+    expect(clampBox({ x: 0.55, y: 0.31, width: 0.25, height: 0.004 })).toEqual({ x: 0.55, y: 0.31, width: 0.25, height: 0.004 });
+  });
+  it("크기 0·음수·숫자가 아니면 null", () => {
+    expect(clampBox({ x: 0.1, y: 0.1, width: 0, height: 0.2 })).toBeNull();
+    expect(clampBox({ x: 0.1, y: 0.1, width: -0.2, height: 0.2 })).toBeNull();
+    expect(clampBox({ x: 0.1, y: Number.NaN, width: 0.2, height: 0.2 })).toBeNull();
+  });
   it("완전히 밖이면 null", () => {
     expect(clampBox({ x: 1.2, y: 0.1, width: 0.2, height: 0.2 })).toBeNull();
   });
@@ -92,5 +100,18 @@ describe("resizeBox", () => {
   it("기본 상자는 경계 안", () => {
     expect(DEFAULT_BOX.x + DEFAULT_BOX.width).toBeLessThanOrEqual(1);
     expect(DEFAULT_BOX.y + DEFAULT_BOX.height).toBeLessThanOrEqual(1);
+  });
+});
+
+import { describeBox, focusAfterRemove } from "./redaction-geometry";
+
+describe("키보드 안내", () => {
+  it("낭독 설명은 위치·크기 네 값을 모두 담는다", () => {
+    expect(describeBox({ x: 0.1, y: 0.25, width: 0.4, height: 0.08 })).toBe("가로 위치 10%, 세로 위치 25%, 폭 40%, 높이 8%");
+  });
+  it("삭제 뒤 초점: 같은 자리, 마지막이면 앞줄, 없으면 null(추가 버튼)", () => {
+    expect(focusAfterRemove(1, 3)).toBe(1);
+    expect(focusAfterRemove(2, 2)).toBe(1);
+    expect(focusAfterRemove(0, 0)).toBeNull();
   });
 });

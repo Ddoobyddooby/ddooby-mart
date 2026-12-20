@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Download, EyeOff, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-react";
 
 import { RedactionEditor } from "@/components/admin/collections/redaction-editor";
+import { useLeaveGuard } from "@/components/admin/collections/use-leave-guard";
 import { Button } from "@/components/ui/button";
 import { contentHref, formatBytes } from "@/lib/admin/collections";
 import type { AdminCollection, AdminCollectionImage } from "@/lib/admin/collections-types";
@@ -36,10 +37,27 @@ function RedactionBadge({ status }: { status: RedactionStatus }) {
 export function RedactionGallery({ collection }: { collection: AdminCollection }) {
   const [images, setImages] = useState<AdminCollectionImage[]>(() => (collection.images ?? []).filter((image) => image.status === "VERIFIED"));
   const [editingId, setEditingId] = useState<string | null>(null);
+  // 열려 있는 편집기가 알려 주는 상태. 저장 안 한 변경(dirty)이 있으면 전환 전에 묻고, 저장·해제 중(busy)이면 전환을 막는다
+  const [status, setStatus] = useState({ dirty: false, busy: false });
+  const [pendingTo, setPendingTo] = useState<{ to: string | null } | null>(null);
+  const guard = useLeaveGuard(editingId !== null && (status.dirty || status.busy));
   const { ready, total } = aiReadyCount({ ...collection, images });
   const receipt = collection.collection_type === "RECEIPT";
 
-  const update = (next: AdminCollectionImage) => setImages((current) => current.map((image) => (image.id === next.id ? next : image)));
+  const update = useCallback((next: AdminCollectionImage) => setImages((current) => current.map((image) => (image.id === next.id ? next : image))), []);
+  const onStatus = useCallback((next: { dirty: boolean; busy: boolean }) => setStatus((current) => (current.dirty === next.dirty && current.busy === next.busy ? current : next)), []);
+
+  const switchTo = (to: string | null) => {
+    setEditingId(to);
+    setStatus({ dirty: false, busy: false });
+    setPendingTo(null);
+  };
+  /** 다른 사진으로 옮기거나 닫는다. 진행 중이면 막고, 저장 안 한 변경이 있으면 먼저 묻는다. */
+  const request = (to: string | null) => {
+    if (status.busy) return;
+    if (editingId !== null && status.dirty) setPendingTo({ to });
+    else switchTo(to);
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -48,10 +66,36 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
         AI 전송 준비 {ready}/{total}장
         {receipt && ready < total ? <span className="font-normal">· 영수증은 모든 사진의 가림을 마쳐야 해요</span> : null}
       </p>
+      {pendingTo ? (
+        <div role="alertdialog" aria-label="저장하지 않은 변경" className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>저장하지 않은 변경이 있어요. {pendingTo.to === null ? "닫으면" : "다른 사진으로 옮기면"} 그린 상자가 사라져요.</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" autoFocus onClick={() => setPendingTo(null)}>
+              계속 편집
+            </Button>
+            <Button type="button" className="bg-red-700 text-white hover:bg-red-800" onClick={() => switchTo(pendingTo.to)}>
+              버리고 {pendingTo.to === null ? "닫기" : "옮기기"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {guard.attempt ? (
+        <div role="alertdialog" aria-label="화면 이동 확인" className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <p>{status.busy ? "지금 저장 중이에요. 나가면 저장 결과를 확인하지 못할 수 있어요." : "저장하지 않은 변경이 있어요. 나가면 그린 상자가 사라져요."}</p>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" autoFocus onClick={guard.stay}>
+              머무르기
+            </Button>
+            <Button type="button" className="bg-red-700 text-white hover:bg-red-800" onClick={guard.leave}>
+              나가기
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <ol className="grid gap-4 sm:grid-cols-2" aria-label="사진">
         {images.map((image) => {
           const editing = editingId === image.id;
-          const status = redactionStatus(collection.collection_type, image);
+          const redactionState = redactionStatus(collection.collection_type, image);
           const display = contentHref(collection.id, image.id, "display");
           const redacted = image.redaction ? contentHref(collection.id, image.id, "redacted") : null;
           const original = contentHref(collection.id, image.id, "original");
@@ -59,7 +103,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
             <li key={image.id} className={cn("flex flex-col gap-2 rounded-xl border bg-surface p-3", editing && "sm:col-span-2")}>
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="font-bold">{image.position}번</span>
-                <RedactionBadge status={status} />
+                <RedactionBadge status={redactionState} />
               </div>
               {editing ? (
                 <RedactionEditor
@@ -67,7 +111,8 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
                   collectionType={collection.collection_type}
                   image={image}
                   onImageChange={update}
-                  onClose={() => setEditingId(null)}
+                  onRequestClose={() => request(null)}
+                  onStatus={onStatus}
                 />
               ) : null}
               {redacted ? (
@@ -86,7 +131,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
               ) : null}
               {!editing ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" variant={status === "needed" ? "default" : "outline"} size="sm" onClick={() => setEditingId(image.id)}>
+                  <Button type="button" variant={redactionState === "needed" ? "default" : "outline"} size="sm" disabled={status.busy} onClick={() => request(image.id)}>
                     <EyeOff aria-hidden />
                     {image.redaction ? "가림 고치기" : receipt ? "가리기" : "가리기(선택)"}
                   </Button>
