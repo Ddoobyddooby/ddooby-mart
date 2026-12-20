@@ -1,4 +1,4 @@
-"""수집 이미지 업로드 API (T11, docs/api/contract.md 5.5절).
+"""수집 이미지 업로드·가리기 API (T11·T12, docs/api/contract.md 5.5·5.6절).
 
 관리자 전용: /api/v1/admin/collections.
 """
@@ -24,6 +24,7 @@ from app.modules.collection.schemas import (
     CollectionStatus,
     CollectionSummary,
     CollectionType,
+    RedactionRequest,
     UploadTarget,
     UploadUrlRequest,
     Variant,
@@ -233,14 +234,14 @@ _IMAGE_TYPES: dict[str, Any] = {
 
 @admin_router.get(
     "/{collection_id}/images/{image_id}/content",
-    summary="이미지 바이트(보기용 JPEG 또는 원본 첨부)",
+    summary="이미지 바이트(보기용 JPEG·가린 본 JPEG 또는 원본 첨부)",
     response_class=StreamingResponse,
     responses={
         200: {"content": _IMAGE_TYPES, "description": "이미지 바이트"},
         **error_responses(
             {
                 404: NOT_FOUND + " · 취소된 수집 · 객체 없음",
-                409: "검증 전 이미지 (not_verified)",
+                409: "검증 전 이미지 (not_verified), 가린 본 없음 (not_redacted)",
                 503: STORAGE_503,
             }
         ),
@@ -252,7 +253,13 @@ def admin_collection_image_content(
     collection_id: uuid.UUID,
     image_id: uuid.UUID,
     variant: Annotated[
-        Variant, Query(description="display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부")
+        Variant,
+        Query(
+            description=(
+                "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부 · "
+                "redacted: 가린 본 JPEG(T12)"
+            )
+        ),
     ] = "display",
 ) -> StreamingResponse:
     found = service.content(db, collection_id, image_id, variant)
@@ -270,3 +277,54 @@ def admin_collection_image_content(
         # 원본은 받은 그대로라 EXIF·GPS(촬영 위치)가 들어 있을 수 있다(2026-12-14 사용자 결정)
         headers["Content-Disposition"] = f'attachment; filename="{found.filename}"'
     return ObjectResponse(stream, found.content_type, headers)
+
+
+REDACT_409 = (
+    "다른 화면이 가림을 바꿈 (redaction_mismatch), "
+    "업로드를 마친 수집의 검증된 이미지가 아님 (not_redactable), " + RETRY
+)
+
+
+@admin_router.put(
+    "/{collection_id}/images/{image_id}/redaction",
+    response_model=CollectionImage,
+    summary="이미지 가리기(검은 상자로 가린 본 만들기, T12)",
+    responses=error_responses(
+        {
+            404: NOT_FOUND,
+            409: REDACT_409,
+            503: STORAGE_503 + ", 이미지 처리 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After)",
+        }
+    ),
+)
+def admin_redact_collection_image(
+    db: AutocommitDB,
+    storage: StorageDep,
+    admin: CurrentAdmin,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    body: RedactionRequest,
+) -> CollectionImage:
+    return CollectionImage.model_validate(
+        service.redact(db, storage, collection_id, image_id, body, admin_id(db, admin))
+    )
+
+
+@admin_router.delete(
+    "/{collection_id}/images/{image_id}/redaction",
+    response_model=CollectionImage,
+    summary="가린 본 해제(영수증은 다시 AI 전송 차단, T12)",
+    responses=error_responses({404: NOT_FOUND, 409: REDACT_409, 503: STORAGE_503}),
+)
+def admin_unredact_collection_image(
+    db: AutocommitDB,
+    storage: StorageDep,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    base_redaction_id: Annotated[
+        uuid.UUID, Query(description="화면이 알고 있는 현재 가린 본 id. 다르면 409")
+    ],
+) -> CollectionImage:
+    return CollectionImage.model_validate(
+        service.unredact(db, storage, collection_id, image_id, base_redaction_id)
+    )

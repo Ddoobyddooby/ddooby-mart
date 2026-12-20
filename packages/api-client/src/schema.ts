@@ -115,11 +115,29 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 이미지 바이트(보기용 JPEG 또는 원본 첨부) */
+        /** 이미지 바이트(보기용 JPEG·가린 본 JPEG 또는 원본 첨부) */
         get: operations["admin_collection_image_content_api_v1_admin_collections__collection_id__images__image_id__content_get"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/images/{image_id}/redaction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 이미지 가리기(검은 상자로 가린 본 만들기, T12) */
+        put: operations["admin_redact_collection_image_api_v1_admin_collections__collection_id__images__image_id__redaction_put"];
+        post?: never;
+        /** 가린 본 해제(영수증은 다시 AI 전송 차단, T12) */
+        delete: operations["admin_unredact_collection_image_api_v1_admin_collections__collection_id__images__image_id__redaction_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -816,6 +834,11 @@ export interface components {
         };
         /** CancelledCollection */
         CancelledCollection: {
+            /**
+             * Ai Ready
+             * @description 표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다
+             */
+            ai_ready: boolean;
             /** Cancelled At */
             cancelled_at: string | null;
             /**
@@ -849,6 +872,11 @@ export interface components {
              * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
              */
             originals_delete_after: string | null;
+            /**
+             * Redaction Required
+             * @description 영수증이면 true: 가림 완료 전 AI 전송 차단(T12)
+             */
+            redaction_required: boolean;
             /**
              * Review Completed At
              * @description 검수 완료(T16·T17). T11은 null
@@ -977,6 +1005,11 @@ export interface components {
         };
         /** Collection */
         Collection: {
+            /**
+             * Ai Ready
+             * @description 표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다
+             */
+            ai_ready: boolean;
             /** Cancelled At */
             cancelled_at: string | null;
             /**
@@ -1005,6 +1038,11 @@ export interface components {
              * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
              */
             originals_delete_after: string | null;
+            /**
+             * Redaction Required
+             * @description 영수증이면 true: 가림 완료 전 AI 전송 차단(T12)
+             */
+            redaction_required: boolean;
             /**
              * Review Completed At
              * @description 검수 완료(T16·T17). T11은 null
@@ -1069,6 +1107,11 @@ export interface components {
         };
         /** CollectionImage */
         CollectionImage: {
+            /**
+             * Ai Ready
+             * @description 표시용: 영수증은 가린 본이 있음, 그 밖은 VERIFIED. 실제 외부 전송 판정은 서버가 매번 한다
+             */
+            ai_ready: boolean;
             /** Byte Size */
             byte_size: number | null;
             /**
@@ -1093,6 +1136,8 @@ export interface components {
              * @description 1~10, 수집 안 순서
              */
             position: number;
+            /** @description 가린 본(T12). 없으면 null */
+            redaction: components["schemas"]["Redaction"] | null;
             /**
              * Sha256
              * @description 원본 바이트의 sha256(소문자 16진수 64자)
@@ -1113,6 +1158,11 @@ export interface components {
         };
         /** CollectionSummary */
         CollectionSummary: {
+            /**
+             * Ai Ready
+             * @description 표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다
+             */
+            ai_ready: boolean;
             /** Cancelled At */
             cancelled_at: string | null;
             /**
@@ -1139,6 +1189,11 @@ export interface components {
              * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
              */
             originals_delete_after: string | null;
+            /**
+             * Redaction Required
+             * @description 영수증이면 true: 가림 완료 전 AI 전송 차단(T12)
+             */
+            redaction_required: boolean;
             /**
              * Review Completed At
              * @description 검수 완료(T16·T17). T11은 null
@@ -2295,6 +2350,74 @@ export interface components {
              */
             status: "ok" | "unavailable";
         };
+        /** Redaction */
+        Redaction: {
+            /**
+             * Boxes
+             * @description 요청한 상자 그대로(반올림 전)
+             */
+            boxes: components["schemas"]["RedactionBox"][];
+            /**
+             * Id
+             * Format: uuid
+             * @description 가린 본 id. 다음 PUT·DELETE의 base_redaction_id
+             */
+            id: string;
+            /** No Pii Confirmed */
+            no_pii_confirmed: boolean;
+            /**
+             * Redacted At
+             * Format: date-time
+             */
+            redacted_at: string;
+            /** Redacted By Name */
+            redacted_by_name: string | null;
+        };
+        /**
+         * RedactionBox
+         * @description display(회전 적용) 기준 0~1 정규화 상자. 왼쪽 위가 원점.
+         */
+        RedactionBox: {
+            /**
+             * Height
+             * @description 0 초과, y + height ≤ 1(1e-9 여유, 경계로 자름)
+             */
+            height: number;
+            /**
+             * Width
+             * @description 0 초과, x + width ≤ 1(1e-9 여유, 경계로 자름)
+             */
+            width: number;
+            /**
+             * X
+             * @description 0 이상 1 미만, 폭 대비
+             */
+            x: number;
+            /**
+             * Y
+             * @description 0 이상 1 미만, 높이 대비
+             */
+            y: number;
+        };
+        /** RedactionRequest */
+        RedactionRequest: {
+            /**
+             * Base Redaction Id
+             * @description 화면이 알고 있는 현재 가린 본 id(없으면 null). 현재 값과 다르면 409 redaction_mismatch — 다른 화면의 결과를 덮어쓰지 않는다. 자동 재시도 금지
+             */
+            base_redaction_id: string | null;
+            /**
+             * Boxes
+             * @description 가릴 상자 0~50개(display 기준 0~1 좌표)
+             */
+            boxes: components["schemas"]["RedactionBox"][];
+            /**
+             * No Pii Confirmed
+             * @description 상자 0개일 때만 true: 개인정보가 없음을 관리자가 확인했다. 상자가 있으면 false
+             * @default false
+             */
+            no_pii_confirmed: boolean;
+        };
         /** RegionAdmin */
         RegionAdmin: {
             /** Active */
@@ -3216,8 +3339,8 @@ export interface operations {
     admin_collection_image_content_api_v1_admin_collections__collection_id__images__image_id__content_get: {
         parameters: {
             query?: {
-                /** @description display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부 */
-                variant?: "display" | "original";
+                /** @description display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부 · redacted: 가린 본 JPEG(T12) */
+                variant?: "display" | "original" | "redacted";
             };
             header?: never;
             path: {
@@ -3267,7 +3390,186 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 검증 전 이미지 (not_verified) */
+            /** @description 검증 전 이미지 (not_verified), 가린 본 없음 (not_redacted) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_redact_collection_image_api_v1_admin_collections__collection_id__images__image_id__redaction_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedactionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionImage"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 다른 화면이 가림을 바꿈 (redaction_mismatch), 업로드를 마친 수집의 검증된 이미지가 아님 (not_redactable), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE), 이미지 처리 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_unredact_collection_image_api_v1_admin_collections__collection_id__images__image_id__redaction_delete: {
+        parameters: {
+            query: {
+                /** @description 화면이 알고 있는 현재 가린 본 id. 다르면 409 */
+                base_redaction_id: string;
+            };
+            header?: never;
+            path: {
+                collection_id: string;
+                image_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionImage"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 다른 화면이 가림을 바꿈 (redaction_mismatch), 업로드를 마친 수집의 검증된 이미지가 아님 (not_redactable), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
             409: {
                 headers: {
                     [name: string]: unknown;

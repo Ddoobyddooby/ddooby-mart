@@ -1,12 +1,15 @@
-"""수집 이미지 업로드 스키마 (T11, docs/api/contract.md 5.5절)."""
+"""수집 이미지 업로드·가리기 스키마 (T11·T12, docs/api/contract.md 5.5·5.6절)."""
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from fractions import Fraction
+from typing import Annotated, Any, Literal, cast
 
-from pydantic import BaseModel, Field, StrictBool, model_validator
+from pydantic import BaseModel, Field, StrictBool, ValidationInfo, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from app.core.fields import CreateModel, UtcTimestamp
+from app.modules.collection.redaction import MAX_BOXES
 from app.modules.price.schemas import IdempotencyKey
 
 CollectionType = Literal["FLYER", "RECEIPT", "PRICE_TAG"]
@@ -21,7 +24,7 @@ Rejection = Literal[
     "undecodable",
     "duplicate_image",
 ]
-Variant = Literal["display", "original"]
+Variant = Literal["display", "original", "redacted"]
 
 MAX_IMAGES = 10
 
@@ -33,6 +36,81 @@ class CollectionCreate(CreateModel):
         description="이미지 수 1~10(전단지 여러 페이지를 한 수집으로)"
     )
     idempotency_key: IdempotencyKey
+
+
+BOUND_LIMIT = Fraction("1.000000001")  # 1 + 1e-9, DB CHECK와 같은 값
+Coordinate = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+
+
+class RedactionBox(CreateModel):
+    """display(회전 적용) 기준 0~1 정규화 상자. 왼쪽 위가 원점."""
+
+    x: Coordinate = Field(description="0 이상 1 미만, 폭 대비")
+    y: Coordinate = Field(description="0 이상 1 미만, 높이 대비")
+    width: Coordinate = Field(description="0 초과, x + width ≤ 1(1e-9 여유, 경계로 자름)")
+    height: Coordinate = Field(description="0 초과, y + height ≤ 1(1e-9 여유, 경계로 자름)")
+
+    @model_validator(mode="after")
+    def _in_bounds(self) -> "RedactionBox":
+        # DB CHECK와 같은 값으로 비교한다: 저장되는 JSON의 십진 표현(repr, json.dumps와 같음)을
+        # 정확한 유리수(Fraction)로 더한다. double 합은 0.5 + 0.5000000010000001(리뷰 1차 S2-3),
+        # Decimal 합은 기본 28자리 반올림으로 1e-30 + 1.000000001(재리뷰 1 S2-3)에서 API는 받고
+        # DB(numeric, 정확한 합)는 거부하는 경계가 생겼다
+        x, y, w, h = (Fraction(repr(v)) for v in (self.x, self.y, self.width, self.height))
+        if not (
+            0 <= x < 1
+            and 0 <= y < 1
+            and w > 0
+            and h > 0
+            and x + w <= BOUND_LIMIT
+            and y + h <= BOUND_LIMIT
+        ):
+            raise PydanticCustomError("box_out_of_bounds", "상자가 이미지 범위(0~1)를 벗어났습니다")
+        return self
+
+
+class RedactionRequest(CreateModel):
+    boxes: list[RedactionBox] = Field(
+        max_length=MAX_BOXES, description="가릴 상자 0~50개(display 기준 0~1 좌표)"
+    )
+    no_pii_confirmed: StrictBool = Field(
+        default=False,
+        validate_default=True,  # 빠뜨려도(기본 false) 상자 0개면 422가 되게
+        description=(
+            "상자 0개일 때만 true: 개인정보가 없음을 관리자가 확인했다. 상자가 있으면 false"
+        ),
+    )
+    base_redaction_id: uuid.UUID | None = Field(
+        description=(
+            "화면이 알고 있는 현재 가린 본 id(없으면 null). "
+            "현재 값과 다르면 409 redaction_mismatch — 다른 화면의 결과를 덮어쓰지 않는다. "
+            "자동 재시도 금지"
+        )
+    )
+
+    @field_validator("no_pii_confirmed")
+    @classmethod
+    def _no_pii_matches_boxes(cls, value: bool, info: ValidationInfo) -> bool:
+        boxes = info.data.get("boxes")
+        if boxes is None:  # boxes 자체가 잘못됐다(그 오류만 보인다)
+            return value
+        if not boxes and not value:
+            raise PydanticCustomError(
+                "no_pii_not_confirmed", "상자가 없으면 개인정보 없음 확인이 필요합니다"
+            )
+        if boxes and value:
+            raise PydanticCustomError(
+                "no_pii_with_boxes", "상자가 있으면 개인정보 없음 확인을 할 수 없습니다"
+            )
+        return value
+
+
+class Redaction(BaseModel):
+    id: uuid.UUID = Field(description="가린 본 id. 다음 PUT·DELETE의 base_redaction_id")
+    boxes: list[RedactionBox] = Field(description="요청한 상자 그대로(반올림 전)")
+    no_pii_confirmed: bool
+    redacted_at: UtcTimestamp
+    redacted_by_name: str | None
 
 
 class CollectionImage(BaseModel):
@@ -50,6 +128,31 @@ class CollectionImage(BaseModel):
     last_rejection: Rejection | None = Field(
         description="마지막 검증 거부의 type. 슬롯이 다시 PENDING이 된 이유"
     )
+    redaction: Redaction | None = Field(description="가린 본(T12). 없으면 null")
+    ai_ready: bool = Field(
+        description=(
+            "표시용: 영수증은 가린 본이 있음, 그 밖은 VERIFIED. "
+            "실제 외부 전송 판정은 서버가 매번 한다"
+        )
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _nest_redaction(cls, data: Any) -> Any:
+        """DB 행(평평한 redaction_* 열)을 `redaction` 객체로 묶는다."""
+        if not isinstance(data, dict) or "redaction" in data or "redaction_id" not in data:
+            return cast(Any, data)
+        row = cast(dict[str, Any], data)
+        redaction = None
+        if row["redaction_id"] is not None:
+            redaction = {
+                "id": row["redaction_id"],
+                "boxes": row["redaction_boxes"],
+                "no_pii_confirmed": row["redaction_no_pii"],
+                "redacted_at": row["redacted_at"],
+                "redacted_by_name": row.get("redacted_by_name"),
+            }
+        return {**row, "redaction": redaction}
 
 
 class CollectionSummary(BaseModel):
@@ -68,6 +171,10 @@ class CollectionSummary(BaseModel):
     review_completed_at: UtcTimestamp | None = Field(description="검수 완료(T16·T17). T11은 null")
     originals_delete_after: UtcTimestamp | None = Field(
         description="원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)"
+    )
+    redaction_required: bool = Field(description="영수증이면 true: 가림 완료 전 AI 전송 차단(T12)")
+    ai_ready: bool = Field(
+        description="표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다"
     )
 
 
