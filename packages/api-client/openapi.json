@@ -167,6 +167,11 @@
       },
       "CancelledCollection": {
         "properties": {
+          "ai_ready": {
+            "description": "표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다",
+            "title": "Ai Ready",
+            "type": "boolean"
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -238,6 +243,11 @@
             "description": "원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)",
             "title": "Originals Delete After"
           },
+          "redaction_required": {
+            "description": "영수증이면 true: 가림 완료 전 AI 전송 차단(T12)",
+            "title": "Redaction Required",
+            "type": "boolean"
+          },
           "review_completed_at": {
             "anyOf": [
               {
@@ -306,6 +316,8 @@
           "cancelled_at",
           "review_completed_at",
           "originals_delete_after",
+          "redaction_required",
+          "ai_ready",
           "images",
           "objects_deleted"
         ],
@@ -539,6 +551,11 @@
       },
       "Collection": {
         "properties": {
+          "ai_ready": {
+            "description": "표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다",
+            "title": "Ai Ready",
+            "type": "boolean"
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -604,6 +621,11 @@
             ],
             "description": "원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)",
             "title": "Originals Delete After"
+          },
+          "redaction_required": {
+            "description": "영수증이면 true: 가림 완료 전 AI 전송 차단(T12)",
+            "title": "Redaction Required",
+            "type": "boolean"
           },
           "review_completed_at": {
             "anyOf": [
@@ -673,6 +695,8 @@
           "cancelled_at",
           "review_completed_at",
           "originals_delete_after",
+          "redaction_required",
+          "ai_ready",
           "images"
         ],
         "title": "Collection",
@@ -746,6 +770,11 @@
       },
       "CollectionImage": {
         "properties": {
+          "ai_ready": {
+            "description": "표시용: 영수증은 가린 본이 있음, 그 밖은 VERIFIED. 실제 외부 전송 판정은 서버가 매번 한다",
+            "title": "Ai Ready",
+            "type": "boolean"
+          },
           "byte_size": {
             "anyOf": [
               {
@@ -816,6 +845,17 @@
             "title": "Position",
             "type": "integer"
           },
+          "redaction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Redaction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "가린 본(T12). 없으면 null"
+          },
           "sha256": {
             "anyOf": [
               {
@@ -871,13 +911,20 @@
           "height",
           "sha256",
           "verified_at",
-          "last_rejection"
+          "last_rejection",
+          "redaction",
+          "ai_ready"
         ],
         "title": "CollectionImage",
         "type": "object"
       },
       "CollectionSummary": {
         "properties": {
+          "ai_ready": {
+            "description": "표시용: UPLOADED이고 모든 이미지가 ai_ready. 실제 판정은 서버가 매번 한다",
+            "title": "Ai Ready",
+            "type": "boolean"
+          },
           "cancelled_at": {
             "anyOf": [
               {
@@ -936,6 +983,11 @@
             ],
             "description": "원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)",
             "title": "Originals Delete After"
+          },
+          "redaction_required": {
+            "description": "영수증이면 true: 가림 완료 전 AI 전송 차단(T12)",
+            "title": "Redaction Required",
+            "type": "boolean"
           },
           "review_completed_at": {
             "anyOf": [
@@ -1004,7 +1056,9 @@
           "uploaded_at",
           "cancelled_at",
           "review_completed_at",
-          "originals_delete_after"
+          "originals_delete_after",
+          "redaction_required",
+          "ai_ready"
         ],
         "title": "CollectionSummary",
         "type": "object"
@@ -4054,6 +4108,126 @@
         "title": "ReadyResponse",
         "type": "object"
       },
+      "Redaction": {
+        "properties": {
+          "boxes": {
+            "description": "요청한 상자 그대로(반올림 전)",
+            "items": {
+              "$ref": "#/components/schemas/RedactionBox"
+            },
+            "title": "Boxes",
+            "type": "array"
+          },
+          "id": {
+            "description": "가린 본 id. 다음 PUT·DELETE의 base_redaction_id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "no_pii_confirmed": {
+            "title": "No Pii Confirmed",
+            "type": "boolean"
+          },
+          "redacted_at": {
+            "format": "date-time",
+            "title": "Redacted At",
+            "type": "string"
+          },
+          "redacted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redacted By Name"
+          }
+        },
+        "required": [
+          "id",
+          "boxes",
+          "no_pii_confirmed",
+          "redacted_at",
+          "redacted_by_name"
+        ],
+        "title": "Redaction",
+        "type": "object"
+      },
+      "RedactionBox": {
+        "additionalProperties": false,
+        "description": "display(회전 적용) 기준 0~1 정규화 상자. 왼쪽 위가 원점.",
+        "properties": {
+          "height": {
+            "description": "0 초과, y + height ≤ 1(1e-9 여유, 경계로 자름)",
+            "title": "Height",
+            "type": "number"
+          },
+          "width": {
+            "description": "0 초과, x + width ≤ 1(1e-9 여유, 경계로 자름)",
+            "title": "Width",
+            "type": "number"
+          },
+          "x": {
+            "description": "0 이상 1 미만, 폭 대비",
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "description": "0 이상 1 미만, 높이 대비",
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "RedactionBox",
+        "type": "object"
+      },
+      "RedactionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "base_redaction_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "화면이 알고 있는 현재 가린 본 id(없으면 null). 현재 값과 다르면 409 redaction_mismatch — 다른 화면의 결과를 덮어쓰지 않는다. 자동 재시도 금지",
+            "title": "Base Redaction Id"
+          },
+          "boxes": {
+            "description": "가릴 상자 0~50개(display 기준 0~1 좌표)",
+            "items": {
+              "$ref": "#/components/schemas/RedactionBox"
+            },
+            "maxItems": 50,
+            "title": "Boxes",
+            "type": "array"
+          },
+          "no_pii_confirmed": {
+            "default": false,
+            "description": "상자 0개일 때만 true: 개인정보가 없음을 관리자가 확인했다. 상자가 있으면 false",
+            "title": "No Pii Confirmed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "boxes",
+          "base_redaction_id"
+        ],
+        "title": "RedactionRequest",
+        "type": "object"
+      },
       "RegionAdmin": {
         "properties": {
           "active": {
@@ -5538,16 +5712,17 @@
             }
           },
           {
-            "description": "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부",
+            "description": "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부 · redacted: 가린 본 JPEG(T12)",
             "in": "query",
             "name": "variant",
             "required": false,
             "schema": {
               "default": "display",
-              "description": "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부",
+              "description": "display: 보기용 JPEG(메타데이터 없음) · original: 원본 첨부 · redacted: 가린 본 JPEG(T12)",
               "enum": [
                 "display",
-                "original"
+                "original",
+                "redacted"
               ],
               "title": "Variant",
               "type": "string"
@@ -5622,7 +5797,7 @@
                 }
               }
             },
-            "description": "검증 전 이미지 (not_verified)"
+            "description": "검증 전 이미지 (not_verified), 가린 본 없음 (not_redacted)"
           },
           "422": {
             "content": {
@@ -5655,7 +5830,255 @@
             "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
           }
         },
-        "summary": "이미지 바이트(보기용 JPEG 또는 원본 첨부)",
+        "summary": "이미지 바이트(보기용 JPEG·가린 본 JPEG 또는 원본 첨부)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/images/{image_id}/redaction": {
+      "delete": {
+        "operationId": "admin_unredact_collection_image_api_v1_admin_collections__collection_id__images__image_id__redaction_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Image Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "화면이 알고 있는 현재 가린 본 id. 다르면 409",
+            "in": "query",
+            "name": "base_redaction_id",
+            "required": true,
+            "schema": {
+              "description": "화면이 알고 있는 현재 가린 본 id. 다르면 409",
+              "format": "uuid",
+              "title": "Base Redaction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionImage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "다른 화면이 가림을 바꿈 (redaction_mismatch), 업로드를 마친 수집의 검증된 이미지가 아님 (not_redactable), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE)"
+          }
+        },
+        "summary": "가린 본 해제(영수증은 다시 AI 전송 차단, T12)",
+        "tags": [
+          "admin",
+          "admin-collections"
+        ]
+      },
+      "put": {
+        "operationId": "admin_redact_collection_image_api_v1_admin_collections__collection_id__images__image_id__redaction_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "image_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Image Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedactionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionImage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "다른 화면이 가림을 바꿈 (redaction_mismatch), 업로드를 마친 수집의 검증된 이미지가 아님 (not_redactable), 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE), 이미지 처리 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After)"
+          }
+        },
+        "summary": "이미지 가리기(검은 상자로 가린 본 만들기, T12)",
         "tags": [
           "admin",
           "admin-collections"

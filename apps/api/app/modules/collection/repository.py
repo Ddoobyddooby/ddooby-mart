@@ -1,10 +1,11 @@
-"""수집 SQL (T11). 트랜잭션은 서비스가 연다(app/db/connection.py `get_db_autocommit`)."""
+"""수집 SQL (T11·T12). 트랜잭션은 서비스가 연다(app/db/connection.py `get_db_autocommit`)."""
 
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
 from psycopg import sql
+from psycopg.types.json import Jsonb
 
 from app.db.connection import Conn, Row
 
@@ -14,7 +15,12 @@ SUMMARY_SELECT = sql.SQL(
     "   where ci.collection_id = c.id and ci.status = 'VERIFIED')::int as verified_count,"
     " a.display_name as created_by_name, c.created_at, c.updated_at, c.uploaded_at,"
     " c.cancelled_at, c.review_completed_at, c.originals_delete_after,"
-    " c.idempotency_key"
+    " c.idempotency_key,"
+    # 표시용(contract 5.6.3). 외부 전송 허용 판정은 ai_input.load_ai_inputs가 매번 다시 한다
+    " c.collection_type = 'RECEIPT' as redaction_required,"
+    " (c.status = 'UPLOADED' and not exists (select 1 from app.collection_images ci"
+    "   where ci.collection_id = c.id and not (ci.status = 'VERIFIED' and ci.released_at is null"
+    "   and (c.collection_type <> 'RECEIPT' or ci.redaction_id is not null)))) as ai_ready"
     " from app.collections c"
     " join app.stores s on s.id = c.store_id"
     " join app.admin_users a on a.id = c.created_by"
@@ -22,7 +28,22 @@ SUMMARY_SELECT = sql.SQL(
 
 IMAGE_COLUMNS = (
     "id, collection_id, position, status, upload_id, original_path, display_path, format,"
-    " byte_size, sha256, width, height, verified_at, last_rejection, released_at"
+    " byte_size, sha256, width, height, verified_at, last_rejection, released_at,"
+    " redaction_id, redaction_path, redaction_boxes, redaction_no_pii, redaction_sha256,"
+    " redacted_at, redacted_by"
+)
+# API 응답용: 이미지 열 + 수집 유형·가린 본 작성자 이름·ai_ready(contract 5.6.3)
+IMAGE_SELECT = (
+    "select ci.id, ci.collection_id, ci.position, ci.status, ci.upload_id, ci.original_path,"
+    " ci.display_path, ci.format, ci.byte_size, ci.sha256, ci.width, ci.height, ci.verified_at,"
+    " ci.last_rejection, ci.released_at, ci.redaction_id, ci.redaction_path, ci.redaction_boxes,"
+    " ci.redaction_no_pii, ci.redaction_sha256, ci.redacted_at, ci.redacted_by,"
+    " c.collection_type, ra.display_name as redacted_by_name,"
+    " (ci.status = 'VERIFIED' and ci.released_at is null"
+    "  and (c.collection_type <> 'RECEIPT' or ci.redaction_id is not null)) as ai_ready"
+    " from app.collection_images ci"
+    " join app.collections c on c.id = ci.collection_id"
+    " left join app.admin_users ra on ra.id = ci.redacted_by"
 )
 
 
@@ -89,24 +110,20 @@ def lock_collection(conn: Conn, collection_id: uuid.UUID, mode: str) -> Row | No
 def lock_image(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID) -> Row | None:
     """같은 슬롯의 검증·거부·다시 올리기끼리 순서를 맞춘다."""
     return conn.execute(
-        f"select {IMAGE_COLUMNS} from app.collection_images"
-        " where id = %s and collection_id = %s for update",
+        f"{IMAGE_SELECT} where ci.id = %s and ci.collection_id = %s for update of ci",
         (image_id, collection_id),
     ).fetchone()
 
 
 def images(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
     return conn.execute(
-        f"select {IMAGE_COLUMNS} from app.collection_images"
-        " where collection_id = %s order by position",
-        (collection_id,),
+        f"{IMAGE_SELECT} where ci.collection_id = %s order by ci.position", (collection_id,)
     ).fetchall()
 
 
 def image(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID) -> Row | None:
     return conn.execute(
-        f"select {IMAGE_COLUMNS} from app.collection_images where id = %s and collection_id = %s",
-        (image_id, collection_id),
+        f"{IMAGE_SELECT} where ci.id = %s and ci.collection_id = %s", (image_id, collection_id)
     ).fetchone()
 
 
@@ -222,10 +239,48 @@ def cancel(conn: Conn, collection_id: uuid.UUID, admin_id: uuid.UUID) -> None:
     # 트랜잭션에서 채운다(취소 전이와 같은 규칙, T11 리뷰 S2-3)
 
 
+def redaction_path(collection_id: uuid.UUID, image_id: uuid.UUID, redaction_id: uuid.UUID) -> str:
+    return f"redacted/{collection_id}/{image_id}/{redaction_id}.jpg"
+
+
+def set_redaction(
+    conn: Conn,
+    collection_id: uuid.UUID,
+    image_id: uuid.UUID,
+    redaction_id: uuid.UUID,
+    boxes: list[dict[str, float]],
+    sha256: str,
+    admin_id: uuid.UUID,
+) -> None:
+    conn.execute(
+        "update app.collection_images set redaction_id = %s, redaction_path = %s,"
+        " redaction_boxes = %s, redaction_no_pii = %s, redaction_sha256 = %s,"
+        " redacted_at = now(), redacted_by = %s where id = %s",
+        (
+            redaction_id,
+            redaction_path(collection_id, image_id, redaction_id),
+            Jsonb(boxes),
+            not boxes,
+            sha256,
+            admin_id,
+            image_id,
+        ),
+    )
+
+
+def clear_redaction(conn: Conn, image_id: uuid.UUID) -> None:
+    conn.execute(
+        "update app.collection_images set redaction_id = null, redaction_path = null,"
+        " redaction_boxes = null, redaction_no_pii = null, redaction_sha256 = null,"
+        " redacted_at = null, redacted_by = null where id = %s",
+        (image_id,),
+    )
+
+
 def object_paths(rows: Sequence[Row]) -> list[str]:
     paths: list[str] = []
     for row in rows:
-        for key in ("original_path", "display_path"):
+        for key in ("original_path", "display_path", "redaction_path"):
             value = row[key]
             if isinstance(value, str):
                 paths.append(value)

@@ -35,6 +35,8 @@ CHAIN = [
     MIGRATIONS / "20261213090000_t08_price_rules.sql",
     # T11은 새 표만 만든다(T04 데이터에 손대지 않는다). 버킷 행은 임시 DB의 storage 대역에 들어간다
     MIGRATIONS / "20261214090000_t11_collections.sql",
+    # T12는 collection_images에 가린 본 열·제약·권한을 더하고 상태 규칙 함수를 바꾼다
+    MIGRATIONS / "20261220090000_t12_redaction.sql",
 ]
 TABLES = (
     "admin_users",

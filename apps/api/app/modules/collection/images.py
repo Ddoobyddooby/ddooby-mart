@@ -15,6 +15,8 @@ import hashlib
 import io
 import struct
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Literal
 
@@ -51,7 +53,7 @@ _DECODE_LOCK = threading.Lock()
 # 디코드 차례를 기다리는 상한. 웹 프록시의 응답 헤더 대기(15초) 안에 503을 돌려준다(리뷰 S3-2)
 DECODE_WAIT_SECONDS = 10.0
 # 디코더가 깨진 입력에 던지는 예외. 그 밖의 예외(메모리 부족 등)는 500으로 드러나게 둔다
-_DECODE_ERRORS = (OSError, ValueError, SyntaxError, EOFError, struct.error, IndexError)
+DECODE_ERRORS = (OSError, ValueError, SyntaxError, EOFError, struct.error, IndexError)
 
 
 class Busy(Exception):
@@ -62,6 +64,17 @@ class Rejection(Exception):
     def __init__(self, kind: RejectionKind) -> None:
         super().__init__(kind)
         self.kind: RejectionKind = kind
+
+
+@contextmanager
+def decode_turn() -> Generator[None]:
+    """프로세스 전체에서 디코드 차례 하나(verify·가리기 공통, T12). 못 얻으면 `Busy`."""
+    if not _DECODE_LOCK.acquire(timeout=DECODE_WAIT_SECONDS):
+        raise Busy
+    try:
+        yield
+    finally:
+        _DECODE_LOCK.release()
 
 
 @dataclass(frozen=True)
@@ -105,12 +118,8 @@ def inspect(data: bytes) -> Inspected:
     fmt = sniff(data)
     if fmt is None:
         raise Rejection("unsupported_format")
-    if not _DECODE_LOCK.acquire(timeout=DECODE_WAIT_SECONDS):
-        raise Busy
-    try:
+    with decode_turn():
         width, height, display = _decode(data, fmt)
-    finally:
-        _DECODE_LOCK.release()
     return Inspected(
         format=fmt,
         byte_size=len(data),
@@ -126,7 +135,7 @@ def _decode(data: bytes, fmt: ImageFormat) -> tuple[int, int, bytes]:
         image = Image.open(io.BytesIO(data), formats=[_PILLOW_FORMAT[fmt]])
     except Image.DecompressionBombError:
         raise Rejection("too_many_pixels") from None
-    except _DECODE_ERRORS:
+    except DECODE_ERRORS:
         raise Rejection("undecodable") from None
     with image:
         if image.width * image.height > MAX_PIXELS:
@@ -139,7 +148,7 @@ def _decode(data: bytes, fmt: ImageFormat) -> tuple[int, int, bytes]:
             return _display(image)
         except Image.DecompressionBombError:
             raise Rejection("too_many_pixels") from None
-        except _DECODE_ERRORS:
+        except DECODE_ERRORS:
             raise Rejection("undecodable") from None
 
 
@@ -151,7 +160,7 @@ def _display(image: Image.Image) -> tuple[int, int, bytes]:
     잘림은 그대로 잡힌다.
     """
     width, height = image.size
-    icc = _rgb_icc(image.info.get("icc_profile"))
+    icc = rgb_icc(image.info.get("icc_profile"))
     if image.mode == "P":
         image = image.convert("RGBA" if "transparency" in image.info else "RGB")
     if max(image.size) > DISPLAY_MAX_SIDE:
@@ -178,7 +187,7 @@ def _display(image: Image.Image) -> tuple[int, int, bytes]:
     return width, height, out.getvalue()
 
 
-def _rgb_icc(icc: object) -> bytes | None:
+def rgb_icc(icc: object) -> bytes | None:
     """RGB 색공간 ICC만 파생본에 붙인다. CMYK·GRAY 프로필은 RGB 픽셀과 맞지 않는다(리뷰 S3-3)."""
     if isinstance(icc, bytes) and len(icc) >= 20 and icc[16:20] == b"RGB ":
         return icc

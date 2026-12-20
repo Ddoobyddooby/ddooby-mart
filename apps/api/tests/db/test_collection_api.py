@@ -132,7 +132,11 @@ def list_objects(prefix: str) -> list[str]:
 
 
 def collection_objects(collection_id: str) -> list[str]:
-    return list_objects(f"originals/{collection_id}") + list_objects(f"display/{collection_id}")
+    return (
+        list_objects(f"originals/{collection_id}")
+        + list_objects(f"display/{collection_id}")
+        + list_objects(f"redacted/{collection_id}")
+    )
 
 
 def assert_test_storage(url: str) -> None:
@@ -172,11 +176,11 @@ class Faulty:
         self._check("download")
         return self.inner.download(path, max_bytes)
 
-    def upload(self, path: str, data: bytes, content_type: str) -> None:
+    def upload(self, path: str, data: bytes, content_type: str, upsert: bool = True) -> None:
         self._check("upload")
         if self.before_upload:
             self.before_upload()
-        self.inner.upload(path, data, content_type)
+        self.inner.upload(path, data, content_type, upsert)
 
     def delete(self, paths: Sequence[str]) -> None:
         self._check("delete")

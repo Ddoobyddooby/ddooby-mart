@@ -67,7 +67,7 @@
 | `SERVICE_UNAVAILABLE` | 503 기본 | 일시 장애 |
 | `DATABASE_UNAVAILABLE` | 503 | DB 장애를 모듈 경계에서 바꾼 것 |
 | `STORAGE_UNAVAILABLE` | 503 | Supabase Storage 장애·시간 초과·설정 없음을 모듈 경계에서 바꾼 것 (T11, 5.5절) |
-| `VERIFY_BUSY` | 503 | 수집 이미지 검증 차례를 기다리다 시간 초과. `Retry-After: 5` (T11 리뷰 1차, 5.5절) |
+| `VERIFY_BUSY` | 503 | 이미지 처리(검증·가리기) 차례를 기다리다 시간 초과. `Retry-After: 5` (T11 리뷰 1차 5.5절, T12 5.6절) |
 
 새 5xx 코드는 이 표에 적고 `app.core.errors.register_error_codes()`로 등록한다.
 - 예상할 수 있는 의존성 오류(DB·외부 API 장애)는 각 모듈의 경계에서 잡아, 고정 문구의 `AppError`(예: `503 DATABASE_UNAVAILABLE`)로 바꾼다.
@@ -669,7 +669,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 - 경로(claude-main 초안 `originals/{collection_id}/{image_id}`에 시도 id를 더함, 5.5.1 "서명 URL". DB CHECK `collection_images_original_path_format`·`_display_path_format`이 같은 모양을 강제)
   - 원본 `originals/{collection_id}/{image_id}/{upload_id}`(확장자 없음)
   - 보기용 `display/{collection_id}/{image_id}/{upload_id}.jpg`
-  - 영수증 가린 본은 T12가 `redacted/…`로 정한다
+  - 영수증 가린 본 `redacted/{collection_id}/{image_id}/{redaction_id}.jpg`(T12, 5.6)
 - 로그·경로·메타데이터에 원래 파일 이름, 서명 토큰, 이미지 내용을 남기지 않는다. 로그에는 수집·이미지 id, 판정 type, 바이트 수만
 
 ### 5.5.5 Storage와 DB의 일관성
@@ -714,16 +714,16 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 |---|---|
 | `UPLOADING` 만료, 고아·취소 객체 청소, 보관 기한 삭제(5.5.5·5.5.6 규칙) | T14 |
 | 수집 상태 확장(`PROCESSING`·`PENDING_REVIEW` 등), `UPLOADED` 이후 취소·반려 | T13·T14·T16 |
-| 영수증 가린 본(`redacted/`) | T12 |
+| 영수증 가린 본(`redacted/`) | T12: **처리**(5.6) |
 | 수집 ↔ 가격 출처 연결, `review_completed_at` 기록 시점 | T17 |
 | 목록용 작은 썸네일 — 만들지 않음(claude-main 확인). 필요하면 `variant=thumbnail` 추가 | T16 UI가 필요할 때 |
 | 배포 메모리·요청 시간에 맞춘 픽셀 상한·동시성 재조정(입력값: 5.5.1 디코드 메모리 실측) | R01 |
 | HEIC 디코드를 자원 제한된 별도 프로세스로 격리(심층 방어, 리뷰 1차 S1-1 선택지 b) | R01 보안 강화 후보 |
 | 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정 재확인, `httpx2` 로거 WARNING | R01 |
 
-## 5.6 영수증 가리기 (T12, 2026-12-20 사용자 결정 + claude-main 기술 결정 · 1단계 초안)
+## 5.6 영수증 가리기 (T12, 2026-12-19 사용자 결정 + claude-main 기술 결정·확인)
 
-> 상태: **초안(구현 전, claude-main 확정 대기)**. 사용자 결정(2026-12-19): (1) 관리자가 검수 화면에서 **직접 상자를 그려** 가린다. 서버 OCR·OpenAI로 찾지 않는다. (2) 가릴 것: 카드번호(일부 가려져 있어도)·승인번호·할부·회원/포인트 번호와 잔액·구매자 이름/전화·영수증 바코드/거래번호. 남길 것: 마트 이름·사업자번호·주소·전화, 구매 일시, 품목, 가격. (3) **영수증은 가림 완료 전에는 AI로 보내지 못한다(필수)**. 전단지·가격표는 같은 도구로 선택 적용. 근거: PLAN "마스킹은 외부 전송 전 검증, 불확실하면 전송 보류", BR-017, 5.5.4·5.5.6·5.5.7. 이 절의 엔드포인트는 외부 AI를 부르지 않는다.
+> 상태: 확정·구현(2026-12-20). 1단계 초안 제안 1~7을 claude-main이 모두 채택했다(정확한 유리수 반올림·1e-9 여유, 상자 0개도 가린 본, 허용 메타데이터 정의, 호출자가 허용 상태를 넘기는 차단 함수, DELETE base 필수, type 이름, DB 상자 모양 CHECK). 결정 A: `display_sha256` 넣지 않음(5.6.5 남은 위험). 결정 B: 가린 본 4:4:4, 허용 오차 실측값(5.6.7). 구현 `app/modules/collection/redaction.py`·`ai_input.py`·`service.py`, 테스트 `tests/test_collection_redaction.py`·`tests/db/test_redaction_api.py`. 사용자 결정(2026-12-19): (1) 관리자가 검수 화면에서 **직접 상자를 그려** 가린다. 서버 OCR·OpenAI로 찾지 않는다. (2) 가릴 것: 카드번호(일부 가려져 있어도)·승인번호·할부·회원/포인트 번호와 잔액·구매자 이름/전화·영수증 바코드/거래번호. 남길 것: 마트 이름·사업자번호·주소·전화, 구매 일시, 품목, 가격. (3) **영수증은 가림 완료 전에는 AI로 보내지 못한다(필수)**. 전단지·가격표는 같은 도구로 선택 적용. 근거: PLAN "마스킹은 외부 전송 전 검증, 불확실하면 전송 보류", BR-017, 5.5.4·5.5.6·5.5.7. 이 절의 엔드포인트는 외부 AI를 부르지 않는다.
 
 공통은 5.5와 같다: **관리자 전용**(`admin_api`), `Cache-Control: no-store`, autocommit + 쓰기마다 짧은 트랜잭션, 40001·40P01 → 409 `["body"]` type `retry`. 작성자는 로그인한 관리자.
 
@@ -745,8 +745,8 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | `GET /admin/collections/{id}/images/{image_id}/content?variant=redacted` | 5.5.2 `content`에 값 추가 | 200 `image/jpeg` inline, 5.5 "바이트 응답" 헤더 그대로. 가린 본이 없으면 409 `not_redacted` |
 
 **PUT 본문**
-- `boxes`: 0~50개, 각 `{x, y, width, height}` 실수. **display(회전 적용) 기준 0~1 정규화 좌표**(왼쪽 위가 원점, `x`·`width`는 폭 대비, `y`·`height`는 높이 대비). `x`·`y` ≥ 0, `width`·`height` > 0, `x+width` ≤ 1, `y+height` ≤ 1. 부동소수 오차를 위해 합이 1을 **1e-9 넘는 것까지** 받고 이미지 경계로 자른다. NaN·Infinity·문자열·불리언(`"0.5"`·`true`)은 422(strict)
-- `no_pii_confirmed`: bool, 기본 false(`StrictBool`)
+- `boxes`: 0~50개, 각 `{x, y, width, height}` 실수(모르는 키는 422). **display(회전 적용) 기준 0~1 정규화 좌표**(왼쪽 위가 원점, `x`·`width`는 폭 대비, `y`·`height`는 높이 대비). 0 ≤ `x`·`y` < 1, `width`·`height` > 0, `x+width` ≤ 1, `y+height` ≤ 1. 부동소수 오차를 위해 합이 1을 **1e-9 넘는 것까지** 받고 이미지 경계로 자른다. NaN·Infinity·문자열·불리언(`"0.5"`·`true`)은 422(strict)
+- `no_pii_confirmed`: bool, 기본 false(`StrictBool`). 빠뜨려도 기본값으로 아래 규칙을 검사한다(구현 중 발견: pydantic은 기본값에 검사기를 돌리지 않아 `validate_default`를 켬)
   - 상자 0개인데 false → 422 `no_pii_not_confirmed` `["body","no_pii_confirmed"]`(영수증을 실수로 "가림 없이 통과"시키지 못하게)
   - 상자가 있는데 true → 422 `no_pii_with_boxes` `["body","no_pii_confirmed"]`(모순)
 - `base_redaction_id`: uuid 또는 null. **화면이 알고 있는 현재 가린 본 id**(없으면 null). 잠금 안에서 현재 값과 다르면 409 `redaction_mismatch`(5.5의 `attempt_mismatch`와 같은 교훈: 다른 화면·탭의 결과를 덮어쓰지 않는다. 자동 재시도 금지 — 웹은 이미지를 다시 읽어 사용자에게 보여 준다). 같은 요청을 응답 유실로 다시 보내도(앞선 것이 커밋됨) 이 409가 된다: 다시 읽으면 내 결과가 이미 있다
@@ -757,12 +757,12 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 2. verify와 **같은 세마포어**(디코드 1개, 대기 10초)를 얻는다. 못 얻으면 503 `VERIFY_BUSY` + `Retry-After: 5`(의미를 "이미지 처리 차례 대기 초과"로 넓혀 문서화. 새 코드는 만들지 않는다)
 3. display를 내려받아 디코드(JPEG, 15MiB 상한은 파생본에도 적용, 헤더 픽셀 수 먼저 확인)
 4. 상자마다 **바깥쪽 반올림**한 픽셀 사각형을 만든다: `x0 = floor(x·W)`, `y0 = floor(y·H)`, `x1 = ceil((x+width)·W)`, `y1 = ceil((y+height)·H)`, 이미지 경계로 자름. 계산은 **정확한 유리수**(`Fraction`)로 한다 — 부동소수 오차로 덮는 범위가 줄어드는 일이 없게. 상자끼리 겹쳐도 된다
-5. 사각형을 불투명 검정 `(0,0,0)`으로 채운다 → RGB JPEG 품질 85(**ICC 프로필만 남기고** EXIF·XMP·GPS·COM 등 메타데이터 없음) → sha256
+5. 사각형을 불투명 검정 `(0,0,0)`으로 채운다 → RGB JPEG 품질 85, **4:4:4**(크로마 서브샘플링 없음, 결정 B), **RGB ICC 프로필만 남기고** EXIF·XMP·GPS·COM 등 메타데이터 없음 → sha256
 6. `redacted/{collection_id}/{image_id}/{redaction_id}.jpg`에 **upsert 없이** 저장(`redaction_id`는 서버가 새로 만든 uuid → 경로가 매번 새롭다)
 7. (트랜잭션) 수집 `FOR SHARE` → 이미지 `FOR UPDATE`, **잠금 안에서** `UPLOADED`·`VERIFIED`·미해제·`base_redaction_id` = 현재 값을 다시 확인하고 DB를 갱신한다(경로·상자·`no_pii`·sha256·시각·작성자). 하나라도 다르면 방금 올린 객체를 지우고 409. 진 쪽 동시 PUT도 이 경로로 객체가 남지 않는다
 8. 커밋 뒤 **옛 가린 본을 지운다**(실패하면 고아 — T14 규칙, 5.6.6)
 
-- 검은 칠은 JPEG 인코드 **전에** 한다. 그래서 상자 안의 원래 픽셀은 가린 본 어디에도 남지 않는다. JPEG 압축은 상자 가장자리에서 이웃 블록의 색이 번지는 정도의 오차만 만든다(색 번짐은 상자 밖의 내용이라 개인정보가 아니다). 테스트 허용 오차는 실측해 값으로 적는다(5.6.7)
+- 검은 칠은 JPEG 인코드 **전에** 한다. 그래서 상자 안의 원래 픽셀은 가린 본 어디에도 남지 않는다. JPEG 압축은 상자 가장자리에서 이웃 블록의 색이 번지는 정도의 오차만 만든다(색 번짐은 상자 밖의 내용이라 개인정보가 아니다). 허용 오차는 5.6.7
 - **DELETE**: 같은 잠금 안에서 `UPLOADED`·`VERIFIED`·미해제·`base_redaction_id` = 현재 값을 확인하고 DB 열을 비운다. 커밋 뒤 객체를 지운다(실패하면 고아). 가린 본이 없는데 호출하면 `base_redaction_id`가 무엇이든 409 `redaction_mismatch`(이미 해제됨 = 화면이 낡음). `not_redactable`이 `redaction_mismatch`보다 먼저다
 
 ### 5.6.3 응답 추가(기존 필드 불변 — non-breaking)
@@ -795,8 +795,8 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | 409 | `CONFLICT` | `not_redacted` | `["path","image_id"]` | content `variant=redacted`(가린 본 없음) |
 | 409 | `CONFLICT` | `retry` | `["body"]` | PUT·DELETE(40001·40P01) |
 | 422 | `VALIDATION_ERROR` | `no_pii_not_confirmed` · `no_pii_with_boxes` | `["body","no_pii_confirmed"]` | PUT |
-| 422 | `VALIDATION_ERROR` | `box_out_of_bounds` | `["body","boxes",i]` | PUT(`width`·`height` ≤ 0, 경계 밖) |
-| 422 | `VALIDATION_ERROR` | `too_long` 등 pydantic 기본 | `["body","boxes"]`·`["body",…]` | PUT(51개 이상, 모르는 필드, 타입 오류) |
+| 422 | `VALIDATION_ERROR` | `box_out_of_bounds` | `["body","boxes",i]` | PUT(`x`·`y`가 [0,1) 밖, `width`·`height` ≤ 0, 합이 1 + 1e-9 초과) |
+| 422 | `VALIDATION_ERROR` | pydantic 기본(`too_long`·`float_type`·`bool_type`·`extra_forbidden`·`missing`) | `["body","boxes"]`·`["body","boxes",i,"x"]`·`["body",…]` | PUT(51개 이상, 문자열·불리언 좌표, 모르는 필드, `base_redaction_id` 없음). DELETE `base_redaction_id` 없음·uuid 아님 |
 | 404 | `NOT_FOUND` | | | 없는 id, 다른 수집의 이미지, content의 취소·객체 없음(5.5와 같음) |
 | 503 | `STORAGE_UNAVAILABLE` | | | Storage 호출 실패·설정 없음. **DB는 바뀌지 않았다** |
 | 503 | `VERIFY_BUSY` | | | 이미지 처리 차례 대기 10초 초과. `Retry-After: 5` |
@@ -804,7 +804,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ### 5.6.5 외부 전송 전 확인·차단 — T13이 반드시 이 경로로만 이미지를 얻는다
 
-`app/modules/collection/ai_input.py`: `load_ai_inputs(collection_id) -> list[AiImage]`, `AiImage(image_id, position, jpeg_bytes)`. **AI(T13)와 외부 호출은 이 함수가 돌려준 바이트만 쓴다.** 원본·display를 직접 읽어 보내는 경로를 다른 곳에 만들지 않는다(리뷰가 확인할 항목).
+`app/modules/collection/ai_input.py`: `load_ai_inputs(conn, storage, collection_id, allowed_statuses={"UPLOADED"}) -> list[AiImage]`, `AiImage(image_id, position, jpeg_bytes)`. 차단은 `AiInputBlocked(reason, collection_id, image_id)` — `reason`: `collection_not_found`·`collection_not_ready`·`image_not_ready`·`redaction_required`·`unexpected_path`·`storage_unavailable`·`object_missing`·`hash_mismatch`·`not_jpeg`·`metadata_present`. **AI(T13)와 외부 호출은 이 함수가 돌려준 바이트만 쓴다.** 원본·display를 직접 읽어 보내는 경로를 다른 곳에 만들지 않는다(리뷰가 확인할 항목).
 
 - **fail-closed**: 어느 한 단계라도 실패·불확실하면 `AiInputBlocked`(사유 열거형 `reason`)를 던지고 **한 장도 돌려주지 않는다**(수집 전체 차단). 다른 변형으로 **대체하지 않는다**(가린 본이 없다고 display·원본을 주지 않는다)
 - 순서
@@ -817,7 +817,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 - 로그에는 수집·이미지 id와 `reason`만. 바이트·경로·상자 좌표·토큰은 남기지 않는다
 - T13이 `AiInputBlocked`를 잡아 수집 상태·사유로 남긴다. 사유는 사용자에게 보이는 문장이 아니라 열거 값이다
 - **race**: 이 함수가 읽는 중에 PUT·DELETE가 일어나면(옛 객체가 지워지면) 다운로드가 `object_missing`·`hash_mismatch`로 끝나 차단된다(안전한 쪽). 전송 도중의 변경은 T13이 `UPLOADED → 처리 중` 전이 **뒤에** 이 함수를 부르게 해 막는다 — 5.6.6의 DB 트리거가 그 상태에서는 가린 본 열 변경을 거부한다
-- display에는 DB에 해시가 없다(T11). display는 서버가 만든 사본이고 접근은 서버 비밀 키뿐이라 위 6단계 구조 확인만 한다. 필요하면 `display_sha256`을 T13 전에 추가할 수 있다(제안, 5.6.8)
+- **남은 위험(결정 A)**: display 경로(가린 본이 없는 전단지·가격표)는 **해시 대조가 없다**. DB에 display 해시가 없어서다(T11). display는 서버가 만든 사본이고 접근은 서버 비밀 키뿐이라 6단계 구조 확인만 한다. 누군가 비밀 키로 display 객체를 메타데이터 없는 다른 JPEG로 바꾸면 그 바이트가 나간다. 필요해지면 `display_sha256` 열 + verify 기록을 추가한다
 
 ### 5.6.6 Storage·DB 일관성, 보관
 
@@ -833,7 +833,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ### 5.6.7 검증 항목(테스트가 확인할 것)
 
-- **픽셀**: 가린 본을 디코드해 상자 영역(바깥쪽 반올림한 사각형 전체)의 픽셀이 `(0,0,0)` 근처 — 허용 오차는 JPEG 실측값(최대 채널 값)을 문서에 적는다. 경계·1픽셀 상자·이미지 가장자리·겹치는 상자, 상자 밖은 display와 거의 같음(과가림 방지), 바깥쪽 반올림(소수 좌표가 픽셀 중간일 때 덮는 범위가 정확히 `floor`·`ceil`)
+- **픽셀**: 가린 본을 디코드해 상자 영역(바깥쪽 반올림한 사각형 전체)의 최대 채널 값 **≤ 48**, 가장자리에서 8px 안쪽 **≤ 4**(2026-12-20 실측: 잡음 최악 입력 200회에서 전체 최대 29, 8px 안쪽 0. 품질 85·4:4:4). 경계·1픽셀 상자·이미지 가장자리·겹치는 상자, 상자 밖은 display와 거의 같음(과가림 방지), 바깥쪽 반올림(소수 좌표가 픽셀 중간일 때 덮는 범위가 정확히 `floor`·`ceil`)
 - **메타데이터**: 가린 본에 EXIF·GPS·XMP 없음(원본에 GPS가 있어도). ICC만 허용
 - **회전**: EXIF orientation이 있는 원본에서도 display 기준 좌표로 맞는 위치가 가려진다
 - **동시성**: 같은 base로 PUT 두 개 → 하나만 성공, 진 쪽 409·객체 남지 않음. PUT vs DELETE, PUT vs 다른 PUT 결과 덮어쓰기 금지(`redaction_mismatch`)
@@ -844,9 +844,9 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 | 항목 | 담당 |
 |---|---|
-| `load_ai_inputs`를 쓰는 AI 추출, 처리 시작 전이와 트리거 허용 상태 확장 | T13 |
+| `load_ai_inputs`를 쓰는 AI 추출. **처리 중 전이 뒤에** `load_ai_inputs`를 부르고(`allowed_statuses`에 그 상태), 가린 본 트리거(`collection_images_status_rules`)의 허용 상태를 함께 정한다(처리 시작 뒤 변경 불가) | T13 |
 | `redacted/` 고아 정리, 보관(영수증만 가린 본 유지), 취소 prefix | T14 |
-| display 해시(`display_sha256`) — 필요하면 T13 전에 | claude-main 판단 |
+| display 해시(`display_sha256`) — 넣지 않음(결정 A, 남은 위험 5.6.5). 필요해지면 추가 | — |
 | 가린 본 미리보기·상자 편집 화면 | 웹(claude-1, `feat/T12-web`) |
 
 ## 6. 상태 확인

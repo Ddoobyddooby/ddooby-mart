@@ -72,7 +72,7 @@ class ObjectStream:
 class Storage(Protocol):
     def sign_upload(self, path: str) -> str: ...
     def download(self, path: str, max_bytes: int) -> bytes | None: ...
-    def upload(self, path: str, data: bytes, content_type: str) -> None: ...
+    def upload(self, path: str, data: bytes, content_type: str, upsert: bool = True) -> None: ...
     def delete(self, paths: Sequence[str]) -> None: ...
     def list_paths(self, prefix: str) -> list[str]: ...
     def open(self, path: str) -> ObjectStream | None: ...
@@ -157,19 +157,22 @@ class SupabaseStorage:
             self._fail("download", exc)
             raise
 
-    def upload(self, path: str, data: bytes, content_type: str) -> None:
-        """서버가 만든 파생본 저장. 같은 경로면 덮어쓴다(재시도 때 쌓이지 않게)."""
+    def upload(self, path: str, data: bytes, content_type: str, upsert: bool = True) -> None:
+        """서버가 만든 사본 저장. upsert면 같은 경로를 덮어쓴다(파생본 재시도 때 쌓이지 않게).
+        upsert가 아니면(가린 본, T12) 이미 있을 때 `AlreadyUploaded`."""
+        headers = {"content-type": content_type, "x-upsert": "true" if upsert else "false"}
         try:
             with self._client() as client:
                 r = client.post(
-                    f"{self._base}/object/{BUCKET}/{path}",
-                    content=data,
-                    headers={"content-type": content_type, "x-upsert": "true"},
+                    f"{self._base}/object/{BUCKET}/{path}", content=data, headers=headers
                 )
+                failure = None if r.status_code == 200 else _failure(r)
         except httpx2.HTTPError as exc:
             self._fail("upload", exc)
             raise
-        if r.status_code != 200:
+        if failure == "409" and not upsert:
+            raise AlreadyUploaded
+        if failure is not None:
             self._fail("upload", status=r.status_code)
 
     def delete(self, paths: Sequence[str]) -> None:
