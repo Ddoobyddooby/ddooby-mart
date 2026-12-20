@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from decimal import Decimal
+from fractions import Fraction
 from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, Field, StrictBool, ValidationInfo, field_validator, model_validator
@@ -38,7 +38,7 @@ class CollectionCreate(CreateModel):
     idempotency_key: IdempotencyKey
 
 
-BOUND_LIMIT = Decimal("1.000000001")  # 1 + 1e-9, DB CHECK와 같은 값
+BOUND_LIMIT = Fraction("1.000000001")  # 1 + 1e-9, DB CHECK와 같은 값
 Coordinate = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
@@ -53,9 +53,10 @@ class RedactionBox(CreateModel):
     @model_validator(mode="after")
     def _in_bounds(self) -> "RedactionBox":
         # DB CHECK와 같은 값으로 비교한다: 저장되는 JSON의 십진 표현(repr, json.dumps와 같음)을
-        # 정확한 Decimal로 더한다. double 합으로 비교하면 0.5 + 0.5000000010000001처럼 API는 받고
-        # DB는 거부(500)하는 경계가 생긴다(T12 리뷰 S2-3)
-        x, y, w, h = (Decimal(repr(v)) for v in (self.x, self.y, self.width, self.height))
+        # 정확한 유리수(Fraction)로 더한다. double 합은 0.5 + 0.5000000010000001(리뷰 1차 S2-3),
+        # Decimal 합은 기본 28자리 반올림으로 1e-30 + 1.000000001(재리뷰 1 S2-3)에서 API는 받고
+        # DB(numeric, 정확한 합)는 거부하는 경계가 생겼다
+        x, y, w, h = (Fraction(repr(v)) for v in (self.x, self.y, self.width, self.height))
         if not (
             0 <= x < 1
             and 0 <= y < 1
