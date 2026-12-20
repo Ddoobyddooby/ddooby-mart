@@ -10,6 +10,7 @@ import io
 import random
 import struct
 from collections.abc import Callable
+from typing import Any
 
 import pytest
 from PIL import Image, ImageCms
@@ -349,3 +350,84 @@ def test_scan_without_entropy_data_is_blocked() -> None:
     sos = data.index(b"\xff\xda")
     header_end = sos + 2 + int.from_bytes(data[sos + 2 : sos + 4], "big")
     assert check_jpeg(data[:header_end] + b"\xff\xd9") == "not_jpeg"
+
+
+def scan_header_end(data: bytes) -> int:
+    sos = data.index(b"\xff\xda")
+    return sos + 2 + int.from_bytes(data[sos + 2 : sos + 4], "big")
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [b"\xff", b"\xff\xd0", b"\xff\xff\xd0\xff", b"\x00", b"\xff\x00" * 4],
+    ids=["fill", "rst", "fill_rst", "one_byte", "stuffed_only"],
+)
+def test_scan_with_only_fill_rst_or_too_little_data_is_blocked(scan: bytes) -> None:
+    """채움 FF·RST만 있거나 블록당 최소 비트(순차 2비트)에 못 미치는 스캔은 막는다.
+
+    Pillow는 이런 스캔을 회색 영상으로 복구해 크기 대조를 통과시킨다(재리뷰 1 S2-2 재현).
+    """
+    from app.modules.collection.redaction import decoded_size
+
+    data = plain_jpeg()
+    broken = data[: scan_header_end(data)] + scan + b"\xff\xd9"
+    assert decoded_size(broken) == (40, 30)  # 디코드만으로는 못 잡는다
+    assert check_jpeg(broken) == "not_jpeg"
+
+
+def test_progressive_with_one_empty_scan_is_blocked() -> None:
+    """총량은 하한을 넘어도 스캔 하나가 채움뿐이면 막는다(스캔마다 실제 데이터 필요)."""
+    data = plain_jpeg(progressive=True)
+    last = data.rindex(b"\xff\xda")
+    header_end = last + 2 + int.from_bytes(data[last + 2 : last + 4], "big")
+    assert check_jpeg(data[:header_end] + b"\xff\xff\xd9") == "not_jpeg"
+
+
+def encoded(image: Image.Image, **options: Any) -> bytes:
+    out = io.BytesIO()
+    image.save(out, "JPEG", **options)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: encoded(noise(40, 30)),
+        lambda: encoded(noise(40, 30), progressive=True),
+        lambda: encoded(noise(40, 30), subsampling=2),
+        lambda: encoded(noise(40, 30), subsampling=0, optimize=True),
+        lambda: encoded(noise(40, 30).convert("L")),
+        lambda: encoded(noise(40, 30), restart_marker_blocks=1),
+        lambda: encoded(Image.new("RGB", (1, 1), (9, 9, 9)), optimize=True),
+        # 단색 = 블록당 최소 비트에 딱 맞는 영상(하한이 과하지 않은지)
+        lambda: encoded(
+            Image.new("RGB", (4096, 3000), (255, 255, 255)), subsampling=0, optimize=True
+        ),
+        lambda: encoded(Image.new("L", (4096, 4096)), progressive=True, optimize=True),
+        lambda: encoded(Image.new("RGB", (2000, 1500), (50, 60, 70)), subsampling=2, optimize=True),
+    ],
+    ids=[
+        "baseline",
+        "progressive",
+        "420",
+        "444",
+        "gray",
+        "rst",
+        "1x1",
+        "flat444",
+        "flatprog",
+        "flat420",
+    ],
+)
+def test_normal_images_pass_entropy_check(make: Callable[[], bytes]) -> None:
+    assert check_jpeg(make()) is None
+
+
+def test_decoded_size_refuses_truncated_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PIL import ImageFile
+
+    from app.modules.collection.redaction import decoded_size
+
+    assert decoded_size(plain_jpeg()) == (40, 30)
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", True)
+    assert decoded_size(plain_jpeg()) is None

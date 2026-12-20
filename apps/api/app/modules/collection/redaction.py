@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Literal
 
-from PIL import Image, ImageCms
+from PIL import Image, ImageCms, ImageFile
 
 from app.modules.collection import images
 
@@ -175,7 +175,9 @@ def _parse(data: bytes) -> JpegInfo:
     kept: list[tuple[int, int]] = []
     icc: dict[int, bytes] = {}
     icc_count: int | None = None
-    frame: tuple[int, int, int] | None = None  # (width, height, components)
+    frame: _Frame | None = None
+    scanned_ids: set[int] = set()
+    entropy_bytes = 0  # 채움(FF FF…)·RST를 뺀 실제 엔트로피 데이터 바이트 수(FF 00은 1바이트)
     seen_app0 = scanned = False
     while True:
         if pos + 2 > size or data[pos] != 0xFF:
@@ -189,8 +191,11 @@ def _parse(data: bytes) -> JpegInfo:
                 raise _Bad("metadata_present")
             if icc:
                 _check_icc(b"".join(icc[i] for i in sorted(icc)))
-            assert frame is not None  # scanned이면 SOF를 지났다
-            return JpegInfo(frame[0], frame[1], tuple(kept))
+            if frame is None or scanned_ids != set(frame.ids):
+                raise _Bad("not_jpeg")  # 스캔되지 않은 성분 = 그 성분 영상 없음
+            if entropy_bytes * 8 < frame.min_bits():
+                raise _Bad("not_jpeg")  # 블록마다 필요한 최소 비트도 없다 = 영상 데이터 없음
+            return JpegInfo(frame.width, frame.height, tuple(kept))
         if (0xE0 <= marker <= 0xEF or marker == _COM) and (marker not in (_APP0, _APP2) or scanned):
             raise _Bad("metadata_present")
         if pos + 2 > size:
@@ -222,16 +227,21 @@ def _parse(data: bytes) -> JpegInfo:
         elif marker in _SOF:
             if frame is not None or scanned:
                 raise _Bad("not_jpeg")
-            frame = _check_sof(payload)
+            frame = _check_sof(payload, marker)
         elif marker == _SOS:
             if frame is None:
                 raise _Bad("not_jpeg")
             components = payload[0] if payload else 0
-            if not 1 <= components <= frame[2] or len(payload) != 1 + 2 * components + 3:
+            if not 1 <= components <= len(frame.ids) or len(payload) != 1 + 2 * components + 3:
                 raise _Bad("not_jpeg")
-            end = _skip_entropy(data, pos)
-            if end <= pos:  # 영상 데이터 없음
+            ids = {payload[1 + 2 * i] for i in range(components)}
+            if len(ids) != components or not ids <= set(frame.ids):
                 raise _Bad("not_jpeg")
+            scanned_ids |= ids
+            end, count = _skip_entropy(data, pos)
+            if end < 0 or count == 0:  # 영상 데이터 없음(채움·RST만인 스캔 포함)
+                raise _Bad("not_jpeg")
+            entropy_bytes += count
             kept.append((start, end))
             pos, scanned = end, True
             continue
@@ -279,7 +289,33 @@ def _check_dht(payload: bytes) -> None:
         raise _Bad("not_jpeg")
 
 
-def _check_sof(payload: bytes) -> tuple[int, int, int]:
+@dataclass(frozen=True)
+class _Frame:
+    width: int
+    height: int
+    progressive: bool
+    ids: tuple[int, ...]
+    sampling: tuple[tuple[int, int], ...]  # 성분별 (H, V)
+
+    def min_bits(self) -> int:
+        """유효한 엔트로피 데이터의 하한(비트).
+
+        허프만 부호는 1비트 이상이다. 순차(baseline·extended)는 블록마다 DC 부호 + AC(EOB) 부호가
+        있어 2비트 이상, progressive는 DC 첫 스캔만으로도 블록마다 1비트 이상이다. 블록 수는
+        MCU 채움 없이 센다(하한이라 작게 잡는다). T12 재리뷰 1 S2-2: 채움·RST·한두 바이트만 있는
+        스캔을 Pillow가 회색 영상으로 복구해 크기 대조를 통과하던 것을 막는다.
+        """
+        h_max = max(h for h, _ in self.sampling)
+        v_max = max(v for _, v in self.sampling)
+        blocks = sum(
+            math.ceil(math.ceil(self.width * h / h_max) / 8)
+            * math.ceil(math.ceil(self.height * v / v_max) / 8)
+            for h, v in self.sampling
+        )
+        return blocks * (1 if self.progressive else 2)
+
+
+def _check_sof(payload: bytes, marker: int) -> _Frame:
     if len(payload) < 6:
         raise _Bad("not_jpeg")
     precision = payload[0]
@@ -294,28 +330,42 @@ def _check_sof(payload: bytes) -> tuple[int, int, int]:
         or len(payload) != 6 + 3 * components
     ):
         raise _Bad("not_jpeg")
-    return width, height, components
+    specs = [payload[6 + 3 * i : 9 + 3 * i] for i in range(components)]
+    ids = tuple(spec[0] for spec in specs)
+    sampling = tuple((spec[1] >> 4, spec[1] & 0x0F) for spec in specs)
+    if len(set(ids)) != components or any(not (1 <= h <= 4 and 1 <= v <= 4) for h, v in sampling):
+        raise _Bad("not_jpeg")
+    return _Frame(width, height, marker == 0xC2, ids, sampling)
 
 
-def _skip_entropy(data: bytes, pos: int) -> int:
-    """엔트로피 데이터 끝(다음 마커의 FF 위치). 없으면 -1."""
-    size = len(data)
+def _skip_entropy(data: bytes, pos: int) -> tuple[int, int]:
+    """(엔트로피 데이터 끝 = 다음 마커의 FF 위치, 실제 데이터 바이트 수). 끝이 없으면 (-1, 0).
+
+    데이터 바이트 = FF가 아닌 바이트 + 바이트 채움 `FF 00`(데이터 FF 하나). 채움 `FF`·RST는 세지
+    않는다.
+    """
+    size, count = len(data), 0
     while True:
-        pos = data.find(b"\xff", pos)
-        if pos < 0 or pos + 1 >= size:
-            return -1
-        following = data[pos + 1]
-        if following == 0x00 or 0xD0 <= following <= 0xD7:  # 바이트 채움 · RST
-            pos += 2
-            continue
-        if following == 0xFF:  # 채움 바이트
-            pos += 1
-            continue
-        return pos
+        found = data.find(b"\xff", pos)
+        if found < 0 or found + 1 >= size:
+            return -1, 0
+        count += found - pos
+        following = data[found + 1]
+        if following == 0x00:  # 바이트 채움 = 데이터 FF
+            count += 1
+            pos = found + 2
+        elif 0xD0 <= following <= 0xD7:  # RST
+            pos = found + 2
+        elif following == 0xFF:  # 채움 바이트
+            pos = found + 1
+        else:
+            return found, count
 
 
 def decoded_size(data: bytes) -> tuple[int, int] | None:
     """실제로 끝까지 디코드한 크기. 디코드 실패면 None. 디코드 차례는 부르는 쪽이 잡는다."""
+    if ImageFile.LOAD_TRUNCATED_IMAGES:  # 잘린 영상을 회색으로 채워 받는 설정이면 믿지 않는다
+        return None
     try:
         with Image.open(io.BytesIO(data), formats=["JPEG"]) as image:
             image.load()
