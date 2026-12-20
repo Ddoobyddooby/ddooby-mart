@@ -431,3 +431,46 @@ def test_decoded_size_refuses_truncated_mode(monkeypatch: pytest.MonkeyPatch) ->
     assert decoded_size(plain_jpeg()) == (40, 30)
     monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", True)
     assert decoded_size(plain_jpeg()) is None
+
+
+def entropy_bits_and_bound(data: bytes) -> tuple[int, int]:
+    """(실제 엔트로피 비트, 하한 비트). parse_jpeg 내부 규칙을 그대로 써서 센다."""
+    from app.modules.collection import redaction
+
+    sof = next(i for i in range(len(data) - 1) if data[i] == 0xFF and data[i + 1] in (0xC0, 0xC2))
+    length = int.from_bytes(data[sof + 2 : sof + 4], "big")
+    frame = redaction._check_sof(data[sof + 4 : sof + 2 + length], data[sof + 1])  # pyright: ignore[reportPrivateUsage]
+    total, pos = 0, 0
+    while (pos := data.find(b"\xff\xda", pos)) >= 0:
+        header_end = pos + 2 + int.from_bytes(data[pos + 2 : pos + 4], "big")
+        pos, count = redaction._skip_entropy(data, header_end)  # pyright: ignore[reportPrivateUsage]
+        total += count
+    return total * 8, frame.min_bits()
+
+
+def passes_gate(data: bytes) -> bool:
+    from app.modules.collection.redaction import JpegInfo, decoded_size, parse_jpeg, strip_for_ai
+
+    info = parse_jpeg(data)
+    return isinstance(info, JpegInfo) and decoded_size(strip_for_ai(data, info)) == (
+        info.width,
+        info.height,
+    )
+
+
+def test_fully_black_redaction_passes_gate_near_bound() -> None:
+    """전체 검정 가린 본은 하한 바로 위다(첫 블록 DC 크기 비트만큼). 관문을 통과해야 한다."""
+    out = render(display_of(noise(640, 480)), [Box(0.0, 0.0, 1.0, 1.0)]).jpeg
+    bits, bound = entropy_bits_and_bound(out)
+    assert bound <= bits <= bound + 64
+    assert passes_gate(out)
+
+
+def test_image_exactly_at_bound_passes_gate() -> None:
+    """중간 회색(레벨 128 → DC 차이 0) 640x480 q85 4:4:4 optimize는 블록마다 DC·EOB 1비트씩,
+    하한과 정확히 같다(비율 1). 하한 비교가 `<`가 아니라 `<=`로 바뀌면 이 테스트가 실패한다."""
+    flat = Image.new("RGB", (640, 480), (128, 128, 128))
+    data = encoded(flat, quality=85, subsampling=0, optimize=True)
+    bits, bound = entropy_bits_and_bound(data)
+    assert bits == bound == 640 // 8 * (480 // 8) * 3 * 2
+    assert passes_gate(data)
