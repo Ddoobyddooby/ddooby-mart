@@ -275,6 +275,16 @@ def test_put_unknown_image_is_404(env: Env) -> None:
             "box_out_of_bounds",
             ["body", "boxes", 0],
         ),
+        (
+            {"boxes": [{"x": 1e-30, "y": 0, "width": 1.000000001, "height": 1}]},
+            "box_out_of_bounds",
+            ["body", "boxes", 0],
+        ),
+        (
+            {"boxes": [{"x": 0, "y": 1e-300, "width": 1, "height": 1.000000001}]},
+            "box_out_of_bounds",
+            ["body", "boxes", 0],
+        ),
         ({"boxes": [BOX] * 51}, "too_long", ["body", "boxes"]),
         ({"boxes": None}, "list_type", ["body", "boxes"]),
         ({"no_pii_confirmed": None}, "bool_type", ["body", "no_pii_confirmed"]),
@@ -308,6 +318,13 @@ def test_float_sum_slightly_over_one_is_accepted(env: Env) -> None:
     rid = env.image_row(iid)["redaction_id"]
     edge = [{"x": 0.5, "y": 0, "width": 0.500000001, "height": 1}]
     assert redacted(env, cid, iid, base=str(rid), boxes=edge)["redaction"]["boxes"] == edge
+    # 극단 지수: 정확한 합이 경계 안쪽이면 API·DB 모두 받는다(재리뷰 1 S2-3)
+    rid = env.image_row(iid)["redaction_id"]
+    tiny = [
+        {"x": 1e-30, "y": 0, "width": 1, "height": 1},
+        {"x": 0, "y": 1e-300, "width": 1, "height": 0.999999999},
+    ]
+    assert redacted(env, cid, iid, base=str(rid), boxes=tiny)["redaction"]["boxes"] == tiny
 
 
 def test_concurrent_put_one_wins_and_loser_leaves_no_object(env: Env) -> None:
@@ -746,3 +763,39 @@ def test_delete_commit_unknown_keeps_object(env: Env, monkeypatch: pytest.Monkey
     assert r.status_code == 503, r.text
     assert env.image_row(iid)["redaction_id"] is None
     assert redacted_objects(cid) == [path]
+
+
+def scan_only(scan: bytes) -> bytes:
+    data = encode(Image.effect_noise((40, 30), 60).convert("RGB"), "JPEG")
+    sos = data.index(b"\xff\xda")
+    return data[: sos + 2 + int.from_bytes(data[sos + 2 : sos + 4], "big")] + scan + b"\xff\xd9"
+
+
+@pytest.mark.parametrize("scan", [b"\xff", b"\xff\xd0"], ids=["fill", "rst"])
+def test_display_scan_without_image_data_is_blocked(env: Env, scan: bytes) -> None:
+    """재리뷰 1 S2-2 재현 입력(스캔이 채움 FF 하나 / RST 하나)이 관문에서 막힌다."""
+    cid, [iid] = ready(env, kind="FLYER")
+    real_storage().upload(env.image_row(iid)["display_path"], scan_only(scan), "image/jpeg")
+    assert blocked(env, cid).reason == "not_jpeg"
+
+
+def test_display_larger_than_display_limit_is_blocked(env: Env) -> None:
+    """디코드 전 크기 상한: 긴 변이 display 상한(4096)을 넘으면 디코드하지 않고 막는다."""
+    cid, [iid] = ready(env, kind="FLYER")
+    wide = encode(Image.new("RGB", (4097, 8), (10, 20, 30)), "JPEG")
+    real_storage().upload(env.image_row(iid)["display_path"], wide, "image/jpeg")
+    assert blocked(env, cid).reason == "too_large"
+    edge = encode(Image.new("RGB", (4096, 8), (10, 20, 30)), "JPEG")
+    real_storage().upload(env.image_row(iid)["display_path"], edge, "image/jpeg")
+    assert len(load(env, cid)) == 1
+
+
+def test_gate_decoder_busy_is_blocked(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """디코드 차례를 못 얻으면 decoder_busy로 막고 한 장도 돌려주지 않는다(fail-closed)."""
+    from app.modules.collection import images
+
+    cid, _ = ready(env, kind="FLYER")
+    monkeypatch.setattr(images, "DECODE_WAIT_SECONDS", 0.01)
+    with images.decode_turn():
+        assert blocked(env, cid).reason == "decoder_busy"
+    assert len(load(env, cid)) == 1

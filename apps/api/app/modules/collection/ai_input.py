@@ -42,6 +42,7 @@ BlockReason = Literal[
     "undecodable",
     "decoder_busy",
     "changed_during_load",
+    "too_large",
 ]
 
 
@@ -160,6 +161,10 @@ def _fetch(storage: Storage, collection_id: uuid.UUID, item: _Planned) -> AiImag
     parsed = redaction.parse_jpeg(data)
     if not isinstance(parsed, redaction.JpegInfo):
         raise block(parsed)
+    # 디코드 전 크기 상한: 관문 입력은 모두 display(긴 변 4096 이하)에서 나온다. 그보다 크면 서버가
+    # 만든 사본이 아니므로 막는다(디코드 메모리도 묶인다. Pillow 상한은 images 모듈이 끈다)
+    if max(parsed.width, parsed.height) > images.DISPLAY_MAX_SIDE:
+        raise block("too_large")
     stripped = redaction.strip_for_ai(data, parsed)
     try:
         with images.decode_turn():

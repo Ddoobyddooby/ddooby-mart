@@ -745,7 +745,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | `GET /admin/collections/{id}/images/{image_id}/content?variant=redacted` | 5.5.2 `content`에 값 추가 | 200 `image/jpeg` inline, 5.5 "바이트 응답" 헤더 그대로. 가린 본이 없으면 409 `not_redacted` |
 
 **PUT 본문**
-- `boxes`: 0~50개, 각 `{x, y, width, height}` 실수(모르는 키는 422). **display(회전 적용) 기준 0~1 정규화 좌표**(왼쪽 위가 원점, `x`·`width`는 폭 대비, `y`·`height`는 높이 대비). 0 ≤ `x`·`y` < 1, `width`·`height` > 0, `x+width` ≤ 1, `y+height` ≤ 1. 부동소수 오차를 위해 합이 1을 **1e-9 넘는 것까지**(≤ 1.000000001) 받고 이미지 경계로 자른다. 합은 저장되는 JSON의 십진 표현(`repr`)을 정확한 `Decimal`로 더해 비교한다 — DB CHECK(numeric 합)와 같은 값이다. double 합으로 비교하면 `0.5 + 0.5000000010000001`처럼 API는 받고 DB는 거부(500)하는 경계가 생겼다(리뷰 1차 S2-3). NaN·Infinity·문자열·불리언(`"0.5"`·`true`)은 422(strict)
+- `boxes`: 0~50개, 각 `{x, y, width, height}` 실수(모르는 키는 422). **display(회전 적용) 기준 0~1 정규화 좌표**(왼쪽 위가 원점, `x`·`width`는 폭 대비, `y`·`height`는 높이 대비). 0 ≤ `x`·`y` < 1, `width`·`height` > 0, `x+width` ≤ 1, `y+height` ≤ 1. 부동소수 오차를 위해 합이 1을 **1e-9 넘는 것까지**(≤ 1.000000001) 받고 이미지 경계로 자른다. 합은 저장되는 JSON의 십진 표현(`repr`)을 정확한 유리수(`Fraction`)로 더해 비교한다 — DB CHECK(numeric 정확한 합)와 같은 값이다. double 합은 `0.5 + 0.5000000010000001`(리뷰 1차 S2-3), Decimal 합은 기본 28자리 반올림 때문에 `1e-30 + 1.000000001`(재리뷰 1 S2-3)에서 API는 받고 DB는 거부(500)하는 경계가 생겼다. NaN·Infinity·문자열·불리언(`"0.5"`·`true`)은 422(strict)
 - `no_pii_confirmed`: bool, 기본 false(`StrictBool`). 빠뜨려도 기본값으로 아래 규칙을 검사한다(구현 중 발견: pydantic은 기본값에 검사기를 돌리지 않아 `validate_default`를 켬)
   - 상자 0개인데 false → 422 `no_pii_not_confirmed` `["body","no_pii_confirmed"]`(영수증을 실수로 "가림 없이 통과"시키지 못하게)
   - 상자가 있는데 true → 422 `no_pii_with_boxes` `["body","no_pii_confirmed"]`(모순)
@@ -804,7 +804,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ### 5.6.5 외부 전송 전 확인·차단 — T13이 반드시 이 경로로만 이미지를 얻는다
 
-`app/modules/collection/ai_input.py`: `load_ai_inputs(conn, storage, collection_id, allowed_statuses) -> list[AiImage]`, `AiImage(image_id, position, jpeg_bytes)`. `allowed_statuses`는 **필수 인자**(기본값 없음 — 전송용 호출이 실수로 `UPLOADED`를 쓰지 않게, 리뷰 1차 S2-1). 차단은 `AiInputBlocked(reason, collection_id, image_id)` — `reason`: `collection_not_found`·`collection_not_ready`·`image_not_ready`·`redaction_required`·`unexpected_path`·`storage_unavailable`·`object_missing`·`hash_mismatch`·`not_jpeg`·`metadata_present`·`undecodable`·`decoder_busy`·`changed_during_load`. 행 값이 예상 타입이 아니면 단정(`assert`) 대신 `image_not_ready`로 막는다. **AI(T13)와 외부 호출은 이 함수가 돌려준 바이트만 쓴다.** 원본·display를 직접 읽어 보내는 경로를 다른 곳에 만들지 않는다(리뷰가 확인할 항목).
+`app/modules/collection/ai_input.py`: `load_ai_inputs(conn, storage, collection_id, allowed_statuses) -> list[AiImage]`, `AiImage(image_id, position, jpeg_bytes)`. `allowed_statuses`는 **필수 인자**(기본값 없음 — 전송용 호출이 실수로 `UPLOADED`를 쓰지 않게, 리뷰 1차 S2-1). 차단은 `AiInputBlocked(reason, collection_id, image_id)` — `reason`: `collection_not_found`·`collection_not_ready`·`image_not_ready`·`redaction_required`·`unexpected_path`·`storage_unavailable`·`object_missing`·`hash_mismatch`·`not_jpeg`·`metadata_present`·`undecodable`·`decoder_busy`·`changed_during_load`·`too_large`. 행 값이 예상 타입이 아니면 단정(`assert`) 대신 `image_not_ready`로 막는다. **AI(T13)와 외부 호출은 이 함수가 돌려준 바이트만 쓴다.** 원본·display를 직접 읽어 보내는 경로를 다른 곳에 만들지 않는다(리뷰가 확인할 항목).
 
 - **fail-closed**: 어느 한 단계라도 실패·불확실하면 `AiInputBlocked`(사유 열거형 `reason`)를 던지고 **한 장도 돌려주지 않는다**(수집 전체 차단). 다른 변형으로 **대체하지 않는다**(가린 본이 없다고 display·원본을 주지 않는다)
 - 순서
@@ -814,17 +814,19 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
   4. Storage에서 내려받는다(5.5.4와 같은 한도·시간). 실패·객체 없음 → `storage_unavailable`·`object_missing`
   5. **가린 본**은 sha256을 다시 계산해 DB `redaction_sha256`과 같아야 한다(`hash_mismatch` — 객체가 바뀐 경우)
   6. **모든 바이트(가린 본·display)** 의 구조를 서버 인코더(Pillow)가 쓰는 모양으로만 허용한다(`redaction.parse_jpeg`, 리뷰 1차 S2-2·S3-1 — 마커 이름만이 아니라 내용·길이까지):
-     - SOI로 시작, EOI로 끝(뒤 바이트 없음). SOF0~2는 정확히 한 번·SOS 앞·8비트·크기 > 0·성분 1/3·길이 일치. SOS는 SOF 뒤·길이 일치·**엔트로피 데이터가 있음**. 스캔 사이에는 DHT·DQT·DRI·SOS만
+     - SOI로 시작, EOI로 끝(뒤 바이트 없음). SOF0~2는 정확히 한 번·SOS 앞·8비트·크기 > 0·성분 1/3·길이 일치. SOS는 SOF 뒤·길이 일치·성분이 SOF에 있음. 스캔 사이에는 DHT·DQT·DRI·SOS만
+     - **영상 데이터가 있어야 한다**(재리뷰 1 S2-2): 스캔마다 채움 `FF`·RST를 뺀 실제 엔트로피 바이트(`FF 00`은 1바이트)가 1개 이상, 모든 성분이 스캔되어야 하고, 전체 엔트로피 비트 ≥ 블록 수 × (순차 2 / progressive 1). 허프만 부호가 1비트 이상이라 순차는 블록마다 DC·EOB 두 부호, progressive는 DC 첫 스캔 한 부호가 최소다. 단색 영상이 이 하한에 딱 맞는다(테스트로 확인). Pillow는 채움·RST뿐인 스캔도 회색 영상으로 복구해 크기 대조를 통과시키므로 디코드만으로는 못 잡는다
      - DQT·DHT: 표 길이의 합 = 세그먼트 길이. DRI 길이 4
      - APP0: 첫 SOF 앞 한 번, JFIF **정확히 16바이트(썸네일 0×0)**. APP2: ICC 조각 순번 1..n이 한 번씩, 이어 붙인 크기 = 프로필 선언 크기, 서명 `acsp`
      - 그 밖의 APPn(EXIF·XMP·IPTC·APP14 등)·COM → `metadata_present`. 나머지 어긋남 → `not_jpeg`
-  7. 통과한 바이트에서 **ICC(APP2)를 무손실로 뺀다**(영상 데이터는 그대로). T11 display에 남은 원본 유래 ICC가 외부로 나가지 않는다(리뷰 1차 S1-1. 가린 본에는 처음부터 ICC가 없다). 뺀 바이트를 **실제로 끝까지 디코드**해 크기가 SOF와 같아야 한다(`undecodable`, 디코드 차례 대기 초과 `decoder_busy`)
+  7. 통과한 바이트에서 **ICC(APP2)를 무손실로 뺀다**(영상 데이터는 그대로). T11 display에 남은 원본 유래 ICC가 외부로 나가지 않는다(리뷰 1차 S1-1. 가린 본에는 처음부터 ICC가 없다). 디코드 전에 SOF 크기의 긴 변이 display 상한 **4096**(5.5.2 verify 7단계)을 넘으면 `too_large`로 막는다 — 관문 입력은 모두 display에서 나오므로 그보다 크면 서버 사본이 아니고, 디코드 메모리도 묶인다(5.5.1의 50,000,000은 원본 기준이라 더 느슨해 쓰지 않음). 뺀 바이트를 **실제로 끝까지 디코드**해 크기가 SOF와 같아야 한다(`undecodable`, 디코드 차례 대기 초과 `decoder_busy`). Pillow `LOAD_TRUNCATED_IMAGES`가 켜져 있으면 디코드 결과를 믿지 않는다(`undecodable`)
   8. 모두 내려받은 뒤 이미지 행을 다시 읽어 계획(상태·해제·가린 본 id·해시·경로)과 같은지 본다. 다르면 `changed_during_load`
 - 돌려주는 바이트 = 7의 결과(ICC 없음). 가린 본의 해시 대조(5)는 빼기 전 저장 바이트로 한다
 - 로그에는 수집·이미지 id와 `reason`만. 바이트·경로·상자 좌표·토큰은 남기지 않는다
 - T13이 `AiInputBlocked`를 잡아 수집 상태·사유로 남긴다. 사유는 사용자에게 보이는 문장이 아니라 열거 값이다
 - **경합의 보장 범위(리뷰 1차 S2-1 정정)**: `UPLOADED` 상태에서 부르면 교체(PUT)·해제(DELETE)와 경합할 때 **옛 가린 본을 돌려줄 수 있다**. 8의 재확인은 "내려받는 사이 커밋된 변경"만 잡고, 재확인 직후의 변경이나 옛 객체가 아직 남은 경우는 막지 못한다. 막는 것은 호출 순서다: **T13은 가린 본 변경을 DB 트리거가 거부하는 처리 중 상태로 전이를 커밋한 뒤에만** 이 함수를 부른다(5.6.6·5.6.8)
 - **남은 위험(결정 A)**: display 경로(가린 본이 없는 전단지·가격표)는 **해시 대조가 없다**. DB에 display 해시가 없어서다(T11). display는 서버가 만든 사본이고 접근은 서버 비밀 키뿐이라 6단계 구조 확인만 한다. 누군가 비밀 키로 display 객체를 메타데이터 없는 다른 JPEG로 바꾸면 그 바이트가 나간다. 필요해지면 `display_sha256` 열 + verify 기록을 추가한다
+  - 같은 위험의 다른 모양(재리뷰 1 claude-review 참고): 마지막 스캔 데이터와 EOI 사이에 `FF`가 없는 바이트를 덧붙이면 구조 검사·디코드를 모두 통과하고(libjpeg는 경고만 내고 Pillow는 경고를 드러내지 않음) 그 바이트가 display 경로 반환본에 남는다. 가린 본은 해시 대조로 막힌다. 막으려면 허프만 전체 복호로 데이터 끝을 정확히 찾아야 해서(자체 복호기 = 새 결함 면적) T12에서는 두지 않는다. 닫는 방법은 결정 A와 같다(`display_sha256`)
 
 ### 5.6.6 Storage·DB 일관성, 보관
 
