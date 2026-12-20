@@ -6,6 +6,7 @@
  */
 import type { ApiErrorBody } from "@/lib/admin/api";
 import { UUID_PATTERN, isUuid } from "@/lib/admin/catalog";
+import { parseRedaction } from "@/lib/admin/redaction";
 import type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CancelledCollection, CollectionUpload, RejectionType } from "@/lib/admin/collections-types";
 
 export type { CollectionType, CollectionStatus, ImageStatus, ImageFormat, AdminCollection, AdminCollectionImage, CollectionUpload, RejectionType };
@@ -149,6 +150,9 @@ export function parseImage(raw: unknown): AdminCollectionImage | null {
   if (raw.status !== "PENDING" && raw.status !== "VERIFIED") return null;
   if (!isStringOrNull(raw.format) || !isIntOrNull(raw.byte_size) || !isIntOrNull(raw.width) || !isIntOrNull(raw.height)) return null;
   if (!isStringOrNull(raw.sha256) || !isStringOrNull(raw.verified_at) || !isStringOrNull(raw.last_rejection)) return null;
+  // T12 추가 필드(contract 5.6.3): 없을 수 있다(구버전 응답). 있으면 모양을 확인한다
+  if (raw.ai_ready !== undefined && typeof raw.ai_ready !== "boolean") return null;
+  if (raw.redaction != null && parseRedaction(raw.redaction) === null) return null;
   return raw as unknown as AdminCollectionImage;
 }
 
@@ -244,7 +248,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** 원본 내려받기·보기용 이미지 주소(같은 출처 프록시). 형식이 틀린 id면 null. */
-export function contentHref(collectionId: string, imageId: string, variant: "display" | "original"): string | null {
+export function contentHref(collectionId: string, imageId: string, variant: "display" | "original" | "redacted"): string | null {
   if (!isUuid(collectionId) || !isUuid(imageId)) return null;
   return `/api/v1/admin/collections/${collectionId}/images/${imageId}/content?variant=${variant}`;
 }

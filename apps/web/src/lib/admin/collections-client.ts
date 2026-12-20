@@ -7,6 +7,7 @@
 import { parseErrorBody, type ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
 import { parseCancelled, parseCollection, parseCreated, parseImage, parseUpload, type UploadContentType } from "@/lib/admin/collections";
+import type { RedactionPutBody } from "@/lib/admin/redaction";
 import type { AdminCollection, AdminCollectionImage, CancelledCollection, CollectionCreateBody, CollectionUpload, UploadUrlBody, VerifyBody } from "@/lib/admin/collections-types";
 
 export type CallResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number | null; error: ApiErrorBody | null };
@@ -30,7 +31,7 @@ const BAD_ID: CallResult<never> = { ok: false, status: null, error: null };
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-async function call<T>(fetchImpl: FetchLike, method: "GET" | "POST", path: string, parse: (data: unknown) => T | null, body?: unknown, signal?: AbortSignal): Promise<CallResult<T>> {
+async function call<T>(fetchImpl: FetchLike, method: "GET" | "POST" | "PUT" | "DELETE", path: string, parse: (data: unknown) => T | null, body?: unknown, signal?: AbortSignal): Promise<CallResult<T>> {
   let response: Response;
   try {
     response = await fetchImpl(`${BASE}${path}`, {
@@ -76,6 +77,28 @@ export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fet
         : Promise.resolve(BAD_ID),
     finalize: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/finalize`, parseCollection, undefined, signal) : Promise.resolve(BAD_ID)),
     cancel: (id, signal) => (ids(id) ? call(fetchImpl, "POST", `/${id}/cancel`, parseCancelled, undefined, signal) : Promise.resolve(BAD_ID)),
+  };
+}
+
+/** 영수증 가리기(T12, contract 5.6.2). 업로드 컨트롤러와 따로 둔다(편집 화면만 쓴다). */
+export type RedactionApi = {
+  /** 응답은 갱신된 이미지 항목. 409 redaction_mismatch는 자동 재시도하지 않는다. */
+  putRedaction(collectionId: string, imageId: string, body: RedactionPutBody, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
+  /** 가림 해제. base_redaction_id(현재 가린 본 id)는 필수 */
+  deleteRedaction(collectionId: string, imageId: string, baseRedactionId: string, signal?: AbortSignal): Promise<CallResult<AdminCollectionImage>>;
+};
+
+export function createRedactionApi(fetchImpl: FetchLike = (input, init) => fetch(input, init)): RedactionApi {
+  const ids = (...values: string[]) => values.every(isUuid);
+  return {
+    putRedaction: (id, imageId, body, signal) =>
+      ids(id, imageId) && (body.base_redaction_id === null || isUuid(body.base_redaction_id))
+        ? call(fetchImpl, "PUT", `/${id}/images/${imageId}/redaction`, parseImage, body, signal)
+        : Promise.resolve(BAD_ID),
+    deleteRedaction: (id, imageId, baseRedactionId, signal) =>
+      ids(id, imageId, baseRedactionId)
+        ? call(fetchImpl, "DELETE", `/${id}/images/${imageId}/redaction?base_redaction_id=${baseRedactionId}`, parseImage, undefined, signal)
+        : Promise.resolve(BAD_ID),
   };
 }
 

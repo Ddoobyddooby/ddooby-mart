@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft, CircleCheck, Download } from "lucide-react";
+import { ChevronLeft, CircleCheck } from "lucide-react";
 
 import { AdminShell } from "@/components/admin/admin-shell";
 import { ListUnavailable } from "@/components/admin/catalog/catalog-screen";
 import { CancelledNotice } from "@/components/admin/collections/cancel-collection";
 import { CollectionStatusBadge, CollectionTypeTag } from "@/components/admin/collections/collection-display";
+import { RedactionGallery } from "@/components/admin/collections/redaction-gallery";
 import { ResumeUploader } from "@/components/admin/collections/resume-uploader";
 import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin-page";
-import { contentHref, formatBytes, storageOriginOf } from "@/lib/admin/collections";
+import { storageOriginOf } from "@/lib/admin/collections";
 import { getCollection } from "@/lib/admin/collections-server";
-import type { AdminCollection, AdminCollectionImage } from "@/lib/admin/collections-types";
+import type { AdminCollection } from "@/lib/admin/collections-types";
 import { formatKstDateTime } from "@/lib/admin/kst";
 import { getSupabasePublicEnv } from "@/lib/env";
 
@@ -70,7 +71,7 @@ export default async function CollectionDetailPage({ params, searchParams }: Pag
         ) : collection.status === "CANCELLED" ? (
           <CancelledNotice collectionId={collection.id} result={cancelledResult} />
         ) : (
-          <ImageGallery collection={collection} />
+          <RedactionGallery collection={collection} />
         )}
       </section>
     </AdminShell>
@@ -95,44 +96,5 @@ function CollectionFacts({ collection }: { collection: AdminCollection }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-/** 보기용 파생본(메타데이터 제거, JPEG)만 화면에 그린다. 원본은 내려받기 링크로만(위치 정보가 있을 수 있음). */
-function ImageGallery({ collection }: { collection: AdminCollection }) {
-  const images = (collection.images ?? []).filter((image) => image.status === "VERIFIED");
-  return (
-    <ol className="grid gap-4 sm:grid-cols-2" aria-label="사진">
-      {images.map((image) => (
-        <GalleryItem key={image.id} collectionId={collection.id} image={image} />
-      ))}
-    </ol>
-  );
-}
-
-function GalleryItem({ collectionId, image }: { collectionId: string; image: AdminCollectionImage }) {
-  const display = contentHref(collectionId, image.id, "display");
-  const original = contentHref(collectionId, image.id, "original");
-  return (
-    <li className="flex flex-col gap-2 rounded-xl border bg-surface p-3">
-      {display ? (
-        <a href={display} target="_blank" rel="noopener" className="block overflow-hidden rounded-lg border bg-muted">
-          {/* eslint-disable-next-line @next/next/no-img-element -- 관리자 전용 이미지(같은 출처 프록시, no-store)는 next/image 최적화·캐시를 거치지 않는다 */}
-          <img src={display} alt={`${image.position}번 사진`} loading="lazy" className="max-h-[480px] w-full object-contain" />
-        </a>
-      ) : null}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span className="font-bold">{image.position}번</span>
-        <span className="text-muted-foreground">
-          {[image.format, image.width && image.height ? `${image.width}×${image.height}` : null, image.byte_size ? formatBytes(image.byte_size) : null].filter(Boolean).join(" · ")}
-        </span>
-      </div>
-      {original ? (
-        <a href={original} download className="inline-flex items-center gap-1 self-start text-sm font-medium underline underline-offset-4">
-          <Download aria-hidden className="size-4" />
-          원본 내려받기
-        </a>
-      ) : null}
-    </li>
   );
 }

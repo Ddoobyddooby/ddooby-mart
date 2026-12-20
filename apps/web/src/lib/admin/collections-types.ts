@@ -4,9 +4,18 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
-export type AdminCollectionImage = Schema<"CollectionImage">;
+/** 가린 본 정보(contract 5.6.3). boxes는 요청한 값 그대로(display 기준 0~1). 생성 타입이 들어오면 거기에 맞춘다. */
+export type Redaction = {
+  id: string;
+  boxes: { x: number; y: number; width: number; height: number }[];
+  no_pii_confirmed: boolean;
+  redacted_at: string;
+  redacted_by_name: string | null;
+};
+/** redaction: 가린 본 없으면 null. ai_ready: 표시용(외부 전송 허용의 진짜 판정은 서버가 매번 다시 한다, contract 5.6.5) */
+export type AdminCollectionImage = Schema<"CollectionImage"> & { redaction?: Redaction | null; ai_ready?: boolean };
 /** 목록 항목(CollectionSummary)과 상세(Collection = 요약 + images)를 함께 다룬다. images는 상세·변경 응답에만 있다. */
-export type AdminCollection = Schema<"CollectionSummary"> & Partial<Pick<Schema<"Collection">, "images">>;
+export type AdminCollection = Schema<"CollectionSummary"> & { images?: AdminCollectionImage[]; redaction_required?: boolean; ai_ready?: boolean };
 /** 취소 응답: 수집 + objects_deleted(이번 요청에서 Storage 객체 삭제까지 됐는지. false = 취소는 됐고 삭제는 나중에) */
 export type CancelledCollection = Schema<"CancelledCollection">;
 /** 업로드 대상. uploaded=true면 원본이 이미 있어 URL·만료 없이 verify만 한다(이어 올리기) */

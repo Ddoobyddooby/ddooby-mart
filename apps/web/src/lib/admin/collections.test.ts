@@ -1,6 +1,8 @@
 import type { Schema } from "@ddooby-mart/api-client";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
+import type { AdminCollection } from "./collections-types";
+
 import {
   MAX_FILE_BYTES,
   checkFile,
@@ -175,8 +177,8 @@ describe("응답 파싱", () => {
   });
 
   it("파싱 결과는 api-client 생성 타입(별칭)이다", () => {
-    expectTypeOf(parseCollection).returns.toEqualTypeOf<(Schema<"CollectionSummary"> & { images?: Schema<"Collection">["images"] }) | null>();
-    expectTypeOf(parseCreated).returns.toEqualTypeOf<{ collection: Schema<"CollectionSummary"> & { images?: Schema<"Collection">["images"] }; uploads: Schema<"UploadTarget">[] } | null>();
+    expectTypeOf(parseCollection).returns.toEqualTypeOf<AdminCollection | null>();
+    expectTypeOf(parseCreated).returns.toEqualTypeOf<{ collection: AdminCollection; uploads: Schema<"UploadTarget">[] } | null>();
     expectTypeOf(parseUpload).returns.toEqualTypeOf<Schema<"UploadTarget"> | null>();
     expectTypeOf(parseCancelled).returns.toEqualTypeOf<Schema<"CancelledCollection"> | null>();
     // 상세(Collection)는 목록 항목 자리에 그대로 넣을 수 있다

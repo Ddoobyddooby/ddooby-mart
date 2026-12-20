@@ -182,3 +182,77 @@ describe("handleProxyRequest — 기존 규칙 유지", () => {
     expect(response.status).toBe(503);
   });
 });
+
+describe("handleProxyRequest — 영수증 가림(T12)", () => {
+  const REDACTION_PATH = `/api/v1/admin/collections/${ID}/images/${ID}/redaction`;
+  const sameOrigin = { origin: "http://localhost:3001", host: "localhost:3001" };
+
+  it("variant=redacted는 보호 헤더를 그대로 두고 스트림으로 넘긴다", async () => {
+    const upstream = controllableStream();
+    const fetchImpl = vi.fn(async () => new Response(upstream.stream, { status: 200, headers: IMAGE_HEADERS }));
+    const response = await handleProxyRequest(new Request(`http://localhost:3001${CONTENT_PATH}?variant=redacted`), { apiBaseUrl: BASE, getToken: async () => "t", fetchImpl });
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const reader = response.body!.getReader();
+    upstream.push([0xff, 0xd8]);
+    expect(Array.from((await reader.read()).value!)).toEqual([0xff, 0xd8]);
+    const [url] = fetchImpl.mock.calls[0] as unknown as [URL];
+    expect(url.search).toBe("?variant=redacted");
+    upstream.close();
+  });
+
+  it("PUT redaction은 본문과 토큰을 API로 넘긴다", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}", { headers: { "content-type": "application/json" } }));
+    const body = JSON.stringify({ boxes: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.2 }], no_pii_confirmed: false, base_redaction_id: null });
+    await handleProxyRequest(new Request(`http://localhost:3001${REDACTION_PATH}`, { method: "PUT", headers: { ...sameOrigin, "content-type": "application/json" }, body }), {
+      apiBaseUrl: BASE,
+      getToken: async () => "tok",
+      fetchImpl,
+    });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.toString()).toBe(`http://127.0.0.1:8000${REDACTION_PATH}`);
+    expect(init.method).toBe("PUT");
+    expect(new TextDecoder().decode(init.body as Uint8Array)).toBe(body);
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer tok");
+  });
+
+  it("DELETE redaction은 base_redaction_id 쿼리를 그대로 넘긴다", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}", { headers: { "content-type": "application/json" } }));
+    await handleProxyRequest(new Request(`http://localhost:3001${REDACTION_PATH}?base_redaction_id=${ID}`, { method: "DELETE", headers: sameOrigin }), {
+      apiBaseUrl: BASE,
+      getToken: async () => "tok",
+      fetchImpl,
+    });
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [URL, RequestInit];
+    expect(url.toString()).toBe(`http://127.0.0.1:8000${REDACTION_PATH}?base_redaction_id=${ID}`);
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("다른 출처의 PUT·DELETE는 403(API에 가지 않는다)", async () => {
+    const fetchImpl = vi.fn();
+    for (const method of ["PUT", "DELETE"]) {
+      const response = await handleProxyRequest(new Request(`http://localhost:3001${REDACTION_PATH}?base_redaction_id=${ID}`, { method, headers: { origin: "https://evil.example", host: "localhost:3001" }, body: method === "PUT" ? "{}" : undefined }), {
+        apiBaseUrl: BASE,
+        getToken: async () => "t",
+        fetchImpl,
+      });
+      expect(response.status).toBe(403);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("409 redaction_mismatch·503 VERIFY_BUSY와 Retry-After를 그대로 돌려준다", async () => {
+    const conflict = JSON.stringify({ code: "CONFLICT", details: [{ loc: ["body", "base_redaction_id"], message: "m", type: "redaction_mismatch" }] });
+    let call = 0;
+    const fetchImpl = vi.fn(async () => (call++ === 0 ? new Response(conflict, { status: 409, headers: { "content-type": "application/json" } }) : new Response("{}", { status: 503, headers: { "content-type": "application/json", "retry-after": "5" } })));
+    const make = () => new Request(`http://localhost:3001${REDACTION_PATH}`, { method: "PUT", headers: { ...sameOrigin, "content-type": "application/json" }, body: "{}" });
+    const first = await handleProxyRequest(make(), { apiBaseUrl: BASE, getToken: async () => "t", fetchImpl });
+    expect(first.status).toBe(409);
+    expect(await first.text()).toBe(conflict);
+    const second = await handleProxyRequest(make(), { apiBaseUrl: BASE, getToken: async () => "t", fetchImpl });
+    expect(second.status).toBe(503);
+    expect(second.headers.get("retry-after")).toBe("5");
+  });
+});
