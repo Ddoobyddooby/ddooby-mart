@@ -683,6 +683,10 @@ def redact(
 
     outcome: Row | AppError
     old: object = None
+    # 본문이 끝났는지. 본문 안에서 난 예외 = COMMIT을 보내기 전 → 확정 롤백. 본문이 끝난 뒤 예외
+    # (COMMIT 중 연결 끊김 등) = 커밋 여부 불명 → DB가 새 경로를 가리킬 수 있어 지우지 않는다
+    # (T12 리뷰 S1-2. 커밋되지 않았으면 그 객체는 T14 고아 규칙이 지운다)
+    body_done = False
     try:
         with transient_errors(), conn.transaction():
             locked = repository.lock_collection(conn, collection_id, "share")
@@ -705,9 +709,12 @@ def redact(
                     admin_id,
                 )
                 outcome = _image_or_404(conn, collection_id, image_id)
+            body_done = True
     except BaseException:
-        # DB에 반영되지 않았다(503·409 retry 등). 방금 올린 객체는 DB가 가리키지 않는다
-        _delete_quietly(storage, [path], "redact_failed")
+        if body_done:
+            logger.warning("collection_redaction_commit_unknown")
+        else:
+            _delete_quietly(storage, [path], "redact_failed")  # 확정 롤백: DB가 가리키지 않는다
         raise
     if isinstance(outcome, AppError):
         _delete_quietly(storage, [path], "redact_lost")
@@ -738,6 +745,8 @@ def unredact(
         old = current["redaction_path"]
         repository.clear_redaction(conn, image_id)
         row = _image_or_404(conn, collection_id, image_id)
+    # 커밋이 확인된 뒤에만 지운다. COMMIT 중 예외(결과 불명)는 위에서 올라가 아무것도 지우지 않는다
+    # (커밋됐다면 옛 객체는 T14 고아, 아니면 DB가 계속 가리킨다 — T12 리뷰 S1-2)
     assert isinstance(old, str)
     _delete_quietly(storage, [old], "unredact")
     logger.info("collection_image_unredacted")
