@@ -497,7 +497,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `redacted_by` | uuid | FK `admin_users` RESTRICT, 인덱스 `collection_images_redacted_by_idx` |
 
 - **전부 있거나 전부 없음**(`collection_images_redaction_all_or_none`): 7열 모두 null이거나 모두 값이 있다. 일부만 채워 "가렸다고 표시만" 하는 상태를 DB가 거부한다
-- `redaction_boxes` 요소 검사(`collection_images_redaction_boxes_shape`)는 DB에서도 API와 같은 규칙을 본다: 배열 0~50개, 요소는 객체이고 키는 `x`·`y`·`width`·`height`만, 네 값 모두 숫자, 0 ≤ `x`·`y` < 1, `width`·`height` > 0, `x+width`·`y+height` ≤ 1.000000001. `jsonb_path_exists`(lax)로 "규칙을 어기는 요소가 있는가"를 묻는다 — 키가 없거나 타입이 다르면 비교가 거짓이 되어 위반으로 잡힌다
+- `redaction_boxes` 요소 검사(`collection_images_redaction_boxes_shape`)는 DB에서도 API와 같은 규칙을 본다: 배열 0~50개, 요소는 객체이고 키는 `x`·`y`·`width`·`height`만, 네 값 모두 숫자, 0 ≤ `x`·`y` < 1, `width`·`height` > 0, `x+width`·`y+height` ≤ 1.000000001. `jsonb_path_exists`(lax)로 "규칙을 어기는 요소가 있는가"를 묻는다 — 키가 없거나 타입이 다르면 비교가 거짓이 되어 위반으로 잡힌다. lax는 원소가 배열이면 풀어서 보므로(`[[상자]]`·`[[]]`가 통과했다) 원소가 모두 객체인지는 `strict $[*] ? (@.type() != "object")`로 따로 본다(리뷰 1차 S2-3, 미병합 migration을 고쳐 공유 DB에서 이 제약만 다시 만듦 — 사전·사후 공지). 합 비교는 numeric(JSON 십진 표현 그대로)이고 API도 같은 십진 값으로 비교한다
 - **트리거**: 이 7열은 `collection_images_status_rules`가 **이미지 `VERIFIED`·미해제이고 수집이 `UPLOADED`일 때만** 바뀌게 한다(null → 값, 값 → 다른 값, 값 → null 모두). 다른 상태에서는 거부(23000). T13이 `UPLOADED` 뒤 상태(`PROCESSING` 등)를 추가할 때 이 허용 상태를 같이 정한다 — 처리 시작 뒤에는 변경 불가가 기본. 기존 불변 규칙(검증 결과 열 불변, `released_at` 전이)은 그대로
 - 수집 취소(`UPLOADING` → `CANCELLED`)는 가린 본이 없는 상태에서만 일어난다(가림은 `UPLOADED`에서만). `UPLOADED` 이후의 취소는 T14·T16이 정하고 `redacted/` 객체 삭제를 포함한다
 - 행·열은 지우지 않는다. DELETE(해제)는 7열을 null로 되돌리는 UPDATE다

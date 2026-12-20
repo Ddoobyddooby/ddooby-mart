@@ -9,7 +9,8 @@ T11 테스트(`test_collection_api.py`)의 환경(고유 마트, 끝에 수집 �
 import hashlib
 import io
 import uuid
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -19,7 +20,7 @@ from PIL import Image
 from psycopg.rows import DictRow, dict_row
 
 from app.db.connection import Conn
-from app.modules.collection.ai_input import AiInputBlocked, load_ai_inputs
+from app.modules.collection.ai_input import AiImage, AiInputBlocked, load_ai_inputs
 from app.modules.collection.redaction import check_jpeg
 from app.modules.collection.storage import ObjectStream, Storage
 from tests.db.test_collection_api import (  # noqa: F401 — 픽스처(collector·env)를 쓴다
@@ -133,9 +134,20 @@ def api_conn(env: Env) -> Conn:
     )
 
 
-def blocked(env: Env, cid: str, storage: Storage | None = None, **kw: Any) -> AiInputBlocked:
+# T12 시점의 테스트 호출 상태. 전송용(T13)은 처리 중 상태만 넘긴다(기본값 없음, 리뷰 S2-1)
+UPLOADED = frozenset({"UPLOADED"})
+
+
+def load(env: Env, cid: str, storage: Storage | None = None) -> list[AiImage]:
+    with api_conn(env) as conn:
+        return load_ai_inputs(conn, storage or real_storage(), uuid.UUID(cid), UPLOADED)
+
+
+def blocked(
+    env: Env, cid: str, storage: Storage | None = None, allowed: frozenset[str] = UPLOADED
+) -> AiInputBlocked:
     with api_conn(env) as conn, pytest.raises(AiInputBlocked) as caught:
-        load_ai_inputs(conn, storage or real_storage(), uuid.UUID(cid), **kw)
+        load_ai_inputs(conn, storage or real_storage(), uuid.UUID(cid), allowed)
     return caught.value
 
 
@@ -258,7 +270,14 @@ def test_put_unknown_image_is_404(env: Env) -> None:
             "box_out_of_bounds",
             ["body", "boxes", 0],
         ),
+        (
+            {"boxes": [{"x": 0.5, "y": 0, "width": 0.5000000010000001, "height": 1}]},
+            "box_out_of_bounds",
+            ["body", "boxes", 0],
+        ),
         ({"boxes": [BOX] * 51}, "too_long", ["body", "boxes"]),
+        ({"boxes": None}, "list_type", ["body", "boxes"]),
+        ({"no_pii_confirmed": None}, "bool_type", ["body", "no_pii_confirmed"]),
         ({"boxes": [{**BOX, "x": "0.1"}]}, "float_type", ["body", "boxes", 0, "x"]),
         ({"boxes": [{**BOX, "x": True}]}, "float_type", ["body", "boxes", 0, "x"]),
         ({"boxes": [{**BOX, "z": 1}]}, "extra_forbidden", ["body", "boxes", 0, "z"]),
@@ -283,8 +302,12 @@ def test_put_requires_base_field(env: Env) -> None:
 
 
 def test_float_sum_slightly_over_one_is_accepted(env: Env) -> None:
+    """경계 안쪽: 십진 합이 정확히 1.000000001까지는 API·DB 모두 받는다(리뷰 S2-3)."""
     cid, [iid] = ready(env)
     redacted(env, cid, iid, boxes=[{"x": 0.7, "y": 0, "width": 0.3000000001, "height": 1}])
+    rid = env.image_row(iid)["redaction_id"]
+    edge = [{"x": 0.5, "y": 0, "width": 0.500000001, "height": 1}]
+    assert redacted(env, cid, iid, base=str(rid), boxes=edge)["redaction"]["boxes"] == edge
 
 
 def test_concurrent_put_one_wins_and_loser_leaves_no_object(env: Env) -> None:
@@ -446,6 +469,20 @@ def test_db_rejects_redaction_outside_uploaded(env: Env) -> None:
             "redaction_no_pii = false, redaction_boxes = '[]'",
             "collection_images_redaction_no_pii_consistent",
         ),
+        (
+            "redaction_boxes = '[[]]', redaction_no_pii = false",
+            "collection_images_redaction_boxes_shape",
+        ),
+        (
+            'redaction_boxes = \'[[{"x":0,"y":0,"width":1,"height":1}]]\','
+            " redaction_no_pii = false",
+            "collection_images_redaction_boxes_shape",
+        ),
+        (
+            'redaction_boxes = \'[{"x":0.5,"y":0,"width":0.5000000010000001,"height":1}]\','
+            " redaction_no_pii = false",
+            "collection_images_redaction_boxes_shape",
+        ),
         ("redaction_path = 'display/x.jpg'", "collection_images_redaction_path_format"),
         ("redaction_sha256 = 'XYZ'", "collection_images_redaction_sha256_format"),
     ],
@@ -475,8 +512,7 @@ def test_redacted_receipt_returns_redacted_bytes_only(env: Env) -> None:
     redacted(env, cid, first)
     redacted(env, cid, second, boxes=[], no_pii_confirmed=True)
     recording = Recording(real_storage())
-    with api_conn(env) as conn:
-        result = load_ai_inputs(conn, recording, uuid.UUID(cid))
+    result = load(env, cid, recording)
     assert [(str(a.image_id), a.position) for a in result] == [(first, 1), (second, 2)]
     for item in result:
         row = env.image_row(str(item.image_id))
@@ -500,8 +536,7 @@ def test_flyer_uses_display_or_redacted_never_original(env: Env, kind: str) -> N
     summary = env.client.get(f"{C}/{cid}").json()
     assert summary["redaction_required"] is False and summary["ai_ready"] is True
     recording = Recording(real_storage())
-    with api_conn(env) as conn:
-        result = load_ai_inputs(conn, recording, uuid.UUID(cid))
+    result = load(env, cid, recording)
     assert recording.reads == [
         env.image_row(plain)["display_path"],
         env.image_row(masked)["redaction_path"],
@@ -553,7 +588,7 @@ def test_collection_status_gate(env: Env) -> None:
     assert blocked(env, cid).reason == "collection_not_ready"  # UPLOADING
     assert blocked(env, str(uuid.uuid4())).reason == "collection_not_found"
     cid2, _ = ready(env, kind="FLYER")
-    assert blocked(env, cid2, allowed_statuses={"PROCESSING"}).reason == "collection_not_ready"
+    assert blocked(env, cid2, allowed=frozenset({"PROCESSING"})).reason == "collection_not_ready"
 
 
 def test_blocked_reason_is_logged_without_bytes(env: Env, caplog: pytest.LogCaptureFixture) -> None:
@@ -564,3 +599,150 @@ def test_blocked_reason_is_logged_without_bytes(env: Env, caplog: pytest.LogCapt
     assert messages == [
         f"ai_input_blocked collection_id={cid} image_id={iid} reason=redaction_required"
     ]
+
+
+# ═════════════════════════════ 리뷰 1차 회귀 ═════════════════════════════
+
+
+MARKER = b"GPS_TEST_ONLY_7f3a"
+
+
+def fake_rgb_icc() -> bytes:
+    body = bytearray(132)
+    body[16:20] = b"RGB "
+    body[36:40] = b"acsp"
+    body += MARKER
+    body[0:4] = len(body).to_bytes(4, "big")
+    return bytes(body)
+
+
+def with_icc(icc: bytes) -> bytes:
+    image = Image.effect_noise((120, 80), 60).convert("RGB")
+    return encode(image, "JPEG", icc_profile=icc)
+
+
+@pytest.mark.parametrize("kind", ["RECEIPT", "FLYER"])
+def test_source_icc_never_reaches_ai_input(env: Env, kind: str) -> None:
+    """원본 유래 ICC(시험 문자열 포함)는 display에는 남지만(T11, 관리자 보기용) 관문을 통과한
+    바이트(가린 본·display 모두)에는 없다(S1-1)."""
+    cid, [iid] = ready(env, kind=kind, data=[with_icc(fake_rgb_icc())])
+    assert MARKER in content(env, cid, iid, "display")
+    if kind == "RECEIPT":
+        redacted(env, cid, iid, boxes=[{"x": 0, "y": 0, "width": 1, "height": 1}])
+        assert MARKER not in content(env, cid, iid, "redacted")
+    [item] = load(env, cid)
+    assert MARKER not in item.jpeg_bytes and b"ICC_PROFILE" not in item.jpeg_bytes
+    assert check_jpeg(item.jpeg_bytes) is None
+    assert picture_of(item.jpeg_bytes).size == (120, 80)
+
+
+def test_existing_display_with_bytes_after_icc_is_blocked(env: Env) -> None:
+    """정상 프로필 뒤에 바이트가 붙은 기존 display 객체는 막는다(S1-1)."""
+    from PIL import ImageCms
+
+    srgb = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+    cid, [iid] = ready(env, kind="FLYER")
+    real_storage().upload(env.image_row(iid)["display_path"], with_icc(srgb + MARKER), "image/jpeg")
+    assert blocked(env, cid).reason == "metadata_present"
+    real_storage().upload(env.image_row(iid)["display_path"], with_icc(srgb), "image/jpeg")
+    [item] = load(env, cid)
+    assert b"ICC_PROFILE" not in item.jpeg_bytes
+
+
+def test_display_without_image_data_is_blocked(env: Env) -> None:
+    cid, [iid] = ready(env, kind="FLYER")
+    real_storage().upload(
+        env.image_row(iid)["display_path"], b"\xff\xd8\xff\xda\x00\x02\xff\xd9", "image/jpeg"
+    )
+    assert blocked(env, cid).reason == "not_jpeg"
+
+
+@dataclass
+class AfterDownload(Recording):
+    hook: Any = None
+
+    def download(self, path: str, max_bytes: int) -> bytes | None:
+        data = super().download(path, max_bytes)
+        if self.hook:
+            hook, self.hook = self.hook, None
+            hook()
+        return data
+
+
+def test_replace_during_load_is_blocked(env: Env) -> None:
+    """내려받은 뒤 가린 본이 바뀌면 옛 바이트를 돌려주지 않는다(S2-1, 재확인으로 잡히는 범위)."""
+    cid, [iid] = ready(env)
+    rid = redacted(env, cid, iid)["redaction"]["id"]
+    storage = AfterDownload(real_storage(), hook=lambda: redacted(env, cid, iid, base=rid))
+    assert blocked(env, cid, storage).reason == "changed_during_load"
+
+
+def test_unredact_during_load_is_blocked(env: Env) -> None:
+    cid, [iid] = ready(env)
+    rid = redacted(env, cid, iid)["redaction"]["id"]
+
+    def unredact() -> None:
+        r = env.client.delete(
+            f"{C}/{cid}/images/{iid}/redaction", params={"base_redaction_id": rid}
+        )
+        assert r.status_code == 200
+
+    assert blocked(env, cid, AfterDownload(real_storage(), hook=unredact)).reason in {
+        "changed_during_load",
+        "redaction_required",
+    }
+
+
+@contextmanager
+def commit_then_lose_connection(monkeypatch: pytest.MonkeyPatch, step: str) -> Generator[None]:
+    """`step`(repository 함수)을 부른 트랜잭션이 **커밋된 뒤** 연결이 끊긴 것처럼 예외를 낸다
+    (서버는 커밋, 클라이언트는 결과를 모름 — 리뷰 S1-2)."""
+    from app.modules.collection import repository
+
+    armed: list[bool] = []
+    real_step = getattr(repository, step)
+    real_tx = psycopg.Connection.transaction
+
+    def arm(*args: Any, **kwargs: Any) -> Any:
+        armed.append(True)
+        return real_step(*args, **kwargs)
+
+    @contextmanager
+    def transaction(self: Any, *args: Any, **kwargs: Any) -> Generator[Any]:
+        with real_tx(self, *args, **kwargs) as tx:
+            yield tx
+        if armed:
+            armed.clear()
+            raise psycopg.OperationalError("connection lost after commit")
+
+    monkeypatch.setattr(repository, step, arm)
+    monkeypatch.setattr(psycopg.Connection, "transaction", transaction)
+    yield
+    monkeypatch.undo()
+
+
+def test_put_commit_unknown_keeps_current_object(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """커밋 결과 불명이면 새 객체를 지우지 않는다 — DB가 가리키므로 그대로 유효하다."""
+    cid, [iid] = ready(env)
+    with commit_then_lose_connection(monkeypatch, "set_redaction"):
+        r = put(env, cid, iid)
+    assert r.status_code == 503, r.text
+    row = env.image_row(iid)
+    assert row["redaction_path"] is not None  # 서버는 커밋했다
+    assert redacted_objects(cid) == [row["redaction_path"]]
+    assert hashlib.sha256(content(env, cid, iid, "redacted")).hexdigest() == row["redaction_sha256"]
+    assert len(load(env, cid)) == 1
+
+
+def test_delete_commit_unknown_keeps_object(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """해제도 커밋이 확인된 뒤에만 지운다. 불명이면 남겨 둔다(커밋됐다면 T14 고아)."""
+    cid, [iid] = ready(env)
+    rid = redacted(env, cid, iid)["redaction"]["id"]
+    path = env.image_row(iid)["redaction_path"]
+    with commit_then_lose_connection(monkeypatch, "clear_redaction"):
+        r = env.client.delete(
+            f"{C}/{cid}/images/{iid}/redaction", params={"base_redaction_id": rid}
+        )
+    assert r.status_code == 503, r.text
+    assert env.image_row(iid)["redaction_id"] is None
+    assert redacted_objects(cid) == [path]
