@@ -4,23 +4,21 @@
 
 진행 중인 태스크별로 아래 구역을 한 개씩 유지한다. 비어 있는 값은 `확인 필요`, 해당 사항이 없으면 `없음`으로 구분한다. 이 문서만으로 다른 PC의 작업 중단이나 Git 전송을 판단하지 않는다.
 
-## T14 · AI 추출 안정화와 이미지 보관 정책
+## T14 · 구현과 재검증 종료, 사용자 병합 승인 대기
 
 | 확인 항목 | 최신 상태 |
 |---|---|
-| 마지막 갱신 | 2026-12-21 21:07 KST · codex-main 인수 |
-| 상태 | T14a 병합 완료. T14b 구현 착수 회신 및 worktree 분기 확인 |
-| 작업 환경 | macOS · ddooby-mart (PM 3005/8005), ddooby-mart-claude-2 (3002/8002). Docker 사용 가능, DB는 격리, AI_PROVIDER=mock |
-| 담당 | claude-main → codex-main (현재 PM 대행). 구현 claude-2, 듀얼 리뷰 codex-review·claude-review |
-| 작업 기준 | main `cbea4ef` (PR #32~35 병합). T14b 로컬 브랜치 `feat/T14b-storage-cleanup`, 구현 커밋 없음 |
-| 로컬 전용 변경 | 사용자 확인으로 이전 PC 대기 작업 없음. 뒤늦게 발견해도 현재 작업 우선. 인수 시 세 worktree 변경 없음, 구현 탭은 `a4dcc8e` detached. 로컬 .env는 Git 제외 |
-| 검증 | [main CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50765777705) 및 [인계 초안 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50765542181) 각각 4잡 성공. T14b 검증 전 |
-| QA | T14a [독립 리뷰](../.codex-out/T14a-review.md)·[듀얼 리뷰](../.claude-out/T14a-review.md) 통과 기록. T14b 듀얼 검증 전 |
-| 회고·ADR | PR #35에서 T14a 회고·ADR-0006 반영. T14b 완료 전 회고와 ADR 필요 여부 확인 |
+| 마지막 갱신 | 2026-12-21 23:00 KST · codex-main |
+| 인수 | 21:07 KST claude-main → codex-main. 사용자 확인으로 이전 PC 미전송 작업 없음. 추후 발견해도 현재 작업 우선 |
+| 작업 환경 | macOS · ddooby-mart / ddooby-mart-claude-2 · AI_PROVIDER=mock. T14b 전용 격리 스택은 볼륨을 유지하고 정지. 공유 DB 변경 없음 |
+| 작업 기준 | main `cbea4ef` · T14a #32 병합. T14b [PR #37](https://github.com/Ddoobyddooby/ddooby-mart/pull/37) · `feat/T14b-storage-cleanup` 구현 `f3c3cde`, 수정 `87671f5`, 문서 `51e2b95` |
+| 담당 | PM codex-main · 구현 claude-2 · codex-review와 claude-review 재리뷰 1 모두 통과. 구현 재배정 불필요 |
+| 검증 | [수정 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50815451428) 4잡 성공, API 2,288건 통과. PM pnpm check 웹 523건 통과. [문서 추가 후 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50816853005)는 PR 최신 결과 참조 |
+| 로컬 전용 변경 | 제품 코드·리뷰 미전송분 없음. .env는 Git 제외 |
+| 회고·ADR | #35 T14a 회고·ADR-0006, #37 [T14b 회고](https://github.com/Ddoobyddooby/ddooby-mart/blob/51e2b95/docs/learning/T14b-storage-cleanup.md)·[ADR-0007](https://github.com/Ddoobyddooby/ddooby-mart/blob/51e2b95/docs/adr/0007-image-retention.md) |
 
-### 이어서 할 일
+### 다음 행동
 
-- 인수 당시 원격 T14b 브랜치·PR 없음. #36은 인계 문서 전용. 구현은 최신 main에서 분기했다.
-- [TASKS](TASKS.md) T14b와 [사전 테스트 전략](../.codex-out/T14-test-plan.md)의 만료 경계·고아 객체·반복 실행을 검증한다. PROCESSING 만료는 `expire_stale(conn, None)`을 사용한다.
-- 관리자 수동 실행만 구현한다. 자동 실행과 프록시 제한은 배포 단계에서 확인한다. T16 재시도·되돌리기에는 `current_attempt_id`가 필요하다.
-- 병합·배포 승인 없음. 기존 기록의 codex-main은 2026-12-21 역할 변경 전 QA 담당이다.
+- #36은 인계 절차, #37은 구현과 결과 기록이다. 두 PR의 실제 병합 상태와 최신 CI를 확인한다. 병합·배포 승인은 별도다.
+- T16·T17은 검수 완료 시각과 기한 설정, 잠금 경합, 기한 후 가림 변경 차단을 확인한다. T16 재시도·되돌리기는 `current_attempt_id`를 보낸다.
+- R01에서 전용 버킷, 호스팅 Storage 응답, 대량 목록과 요청 제한, 자동 실행 여부를 확인한다. 현재는 관리자 수동 실행만 지원한다.
