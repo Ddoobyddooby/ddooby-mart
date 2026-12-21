@@ -106,10 +106,46 @@ def _timestamp(value: object) -> datetime | None:
 
 
 def _changed_at(entry: dict[str, object]) -> datetime | None:
-    stamps = [_timestamp(entry.get("created_at")), _timestamp(entry.get("updated_at"))]
-    if stamps[0] is None:  # 만든 시각을 모르면 나이를 모른다(보류)
+    """만든·바꾼 시각 중 늦은 것. 나이를 확정할 수 없으면 None(보류 — 지우지 않는다).
+
+    - `created_at`이 없거나 해석할 수 없으면(시간대 없음 포함) None
+    - `updated_at`이 없거나 null이면 `created_at`만 쓴다(한 번도 바뀌지 않은 객체)
+    - `updated_at`이 **주어졌는데** 해석할 수 없으면 None — 최근에 바뀌었을 수 있다(리뷰 S2-1)
+    """
+    created = _timestamp(entry.get("created_at"))
+    if created is None:
         return None
-    return max(t for t in stamps if t is not None)
+    raw_updated = entry.get("updated_at")
+    if raw_updated is None:
+        return created
+    updated = _timestamp(raw_updated)
+    if updated is None:
+        return None
+    return max(created, updated)
+
+
+def _removed_names(body: list[object], batch: Sequence[str]) -> list[str]:
+    """일괄 삭제 응답 = 지운 객체 목록. 정상 응답에서는 이미 없던 경로가 빠질 뿐이다(빈 배열도
+    정상). 항목 하나라도 요청하지 않은 이름·중복·오류 항목·다른 버킷이면 응답 전체를 믿지 않는다
+    (`ValueError` → 그 배치 실패: 기록·집계하지 않고 다음 실행이 다시 지운다. 리뷰 S2-2)."""
+    wanted = set(batch)
+    seen: set[str] = set()
+    for entry in body:
+        if not isinstance(entry, dict):
+            raise ValueError("delete entry")
+        item = cast(dict[str, object], entry)
+        name = item.get("name")
+        if (
+            not isinstance(name, str)
+            or name not in wanted
+            or name in seen
+            or "error" in item
+            or "statusCode" in item
+            or item.get("bucket_id", BUCKET) != BUCKET
+        ):
+            raise ValueError("delete entry")
+        seen.add(name)
+    return [name for name in batch if name in seen]
 
 
 def _failure(response: httpx2.Response) -> str | None:
@@ -289,12 +325,26 @@ class SupabaseStorage:
                         if not isinstance(name, str) or not name.startswith(prefix):
                             self._fail("list", status=r.status_code)
                         found.append(StoredObject(name, _changed_at(item)))
-                    yield found
+                    # 끝 판정은 모양이 확실할 때만(리뷰 S3-1): `hasNext`는 bool, 마지막 페이지는
+                    # 커서 없음(로컬 storage-api는 키 자체가 없다), 다음이 있으면 새 커서와
+                    # 비지 않은 객체(진행). 모순이면 목록 실패 → 부르는 쪽이 has_more로 알린다
+                    has_next = data.get("hasNext")
                     next_cursor = data.get("nextCursor")
-                    if data.get("hasNext") is not True:
-                        return
-                    if not isinstance(next_cursor, str) or next_cursor == cursor:
+                    if not isinstance(has_next, bool):
                         self._fail("list", status=r.status_code)
+                    if has_next and (
+                        not isinstance(next_cursor, str)
+                        or not next_cursor
+                        or next_cursor == cursor
+                        or not found
+                    ):
+                        self._fail("list", status=r.status_code)
+                    if not has_next and next_cursor is not None:
+                        self._fail("list", status=r.status_code)
+                    yield found
+                    if not has_next:
+                        return
+                    assert isinstance(next_cursor, str)
                     cursor = next_cursor
         except (httpx2.HTTPError, ValueError) as exc:
             self._fail("list", exc)
@@ -316,15 +366,7 @@ class SupabaseStorage:
                     body: object = r.json()
                     if not isinstance(body, list):
                         self._fail("delete", status=r.status_code)
-                    wanted = set(batch)
-                    for entry in cast(list[object], body):
-                        name = (
-                            cast(dict[str, object], entry).get("name")
-                            if isinstance(entry, dict)
-                            else None
-                        )
-                        if isinstance(name, str) and name in wanted:
-                            removed.append(name)
+                    removed += _removed_names(cast(list[object], body), batch)
         except (httpx2.HTTPError, ValueError) as exc:
             self._fail("delete", exc)
             raise

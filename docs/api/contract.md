@@ -1074,7 +1074,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 ## 5.9 저장소 정리 (T14b, 2026-12-21 사용자 결정 + claude-main 확정)
 
-> 상태: 구현(2026-12-21, claude-2, 조율 codex-main). 사용자 결정(2026-12-21): 관리자 API "정리 실행"(수동, 여러 번 실행해도 같은 결과), 자동 실행은 배포 단계에서 검토. claude-main 확정(TASKS T14): `UPLOADING` 24시간 **초과** → `CANCELLED`(취소자 없음·사유 `expired`, 해시 해제는 취소와 같게), 취소된 수집은 나이와 무관하게 세 prefix 전부, 미참조 객체는 24시간 **초과**만, 보관 기한 뒤 영수증은 현재 가린 본만, 삭제 뒤 `content` 410(객체 누락 404와 구분), 응답은 만료 수집 수·삭제 객체 수·실패 수·`has_more`, 실행당 객체 500·이어서 실행, 정리 실행이 `expire_stale(conn, None)`도 부른다. 테스트 전략 [T14 테스트 계획](../../.codex-out/T14-test-plan.md) T14b. 구현 `app/modules/collection/cleanup.py`·`storage.py`(`list_objects`·`remove`), migration `20261223090000_t14b_storage_cleanup.sql`(schema 5.5), 테스트 `tests/db/test_storage_cleanup_api.py`
+> 상태: 구현(2026-12-21, claude-2, 조율 codex-main). 사용자 결정(2026-12-21): 관리자 API "정리 실행"(수동, 여러 번 실행해도 같은 결과), 자동 실행은 배포 단계에서 검토. claude-main 확정(TASKS T14): `UPLOADING` 24시간 **초과** → `CANCELLED`(취소자 없음·사유 `expired`, 해시 해제는 취소와 같게), 취소된 수집은 나이와 무관하게 세 prefix 전부, 미참조 객체는 24시간 **초과**만, 보관 기한 뒤 영수증은 현재 가린 본만, 삭제 뒤 `content` 410(객체 누락 404와 구분), 응답은 만료 수집 수·삭제 객체 수·실패 수·`has_more`, 실행당 객체 500·이어서 실행, 정리 실행이 `expire_stale(conn, None)`도 부른다. 테스트 전략 [T14 테스트 계획](../../.codex-out/T14-test-plan.md) T14b. 구현 `app/modules/collection/cleanup.py`·`storage.py`(`list_objects`·`remove`), migration `20261223090000_t14b_storage_cleanup.sql`(schema 5.5), 테스트 `tests/db/test_storage_cleanup_api.py`·`tests/test_storage_cleanup_shapes.py`(Storage 응답 모양, 듀얼 리뷰 수정)
 
 ### 5.9.1 엔드포인트
 
@@ -1084,11 +1084,12 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 - `expired_collections`: 이번 실행에서 만료한 수집 수 = `UPLOADING` 24시간 초과 → 취소 + `PROCESSING` 10분 초과 → `FAILED expired`(5.8.3)의 합
 - `deleted_objects`: 이번 실행이 **실제로 지운** 객체 수. Storage 일괄 삭제 응답의 지운 목록으로 센다 — 이미 없던 객체(다시 실행, 동시 실행의 다른 쪽이 먼저 지움)는 세지 않는다
-- `failed_objects`: 삭제 요청이 실패해 삭제를 확인하지 못한 객체 수(Storage 장애). 그 객체는 기록하지 않고 다음 실행이 다시 시도한다
-- `has_more`: 실행당 한도(객체 500개, 삭제 시도 기준)에 걸렸거나 Storage 목록을 끝까지 보지 못했다. 다시 부르면 이어서 한다(상태를 따로 저장하지 않는다 — 처리한 것은 이미 지워졌거나 기록됐다)
+- `failed_objects`: 삭제 요청이 실패해 삭제를 확인하지 못한 객체 수(Storage 장애). 그 객체는 기록하지 않고 다음 실행이 다시 시도한다. **삭제 응답이 비정상이면 그 배치(최대 100개) 전체를 실패로 본다**: 배열이 아님, 항목이 객체가 아님, 요청하지 않은 이름, 같은 이름의 중복, `error`·`statusCode` 항목, 다른 버킷. 이 경우 일부가 실제로 지워졌더라도 기록·집계하지 않는다(그사이 그 변형은 404, 다음 실행이 다시 지워 0개로 기록한다). 정상 응답에서 이미 없던 경로가 빠지는 것(빈 배열 포함)은 정상이다(T14b 듀얼 리뷰 S2-2)
+- `has_more`: 실행당 한도(객체 500개, 삭제 시도 기준)에 걸렸거나 Storage 목록을 끝까지 보지 못했다. 목록 페이지 모양이 모순이면 끝까지 본 것으로 치지 않는다: `hasNext`가 bool이 아님, `hasNext: true`인데 커서가 없거나 빈 문자열·직전과 같음·객체 0개(진행 없음), `hasNext: false`인데 커서가 있음(로컬 storage-api의 마지막 페이지는 `nextCursor` 키가 없다, S3-1). 다시 부르면 이어서 한다(상태를 따로 저장하지 않는다 — 처리한 것은 이미 지워졌거나 기록됐다)
 - Storage 목록·삭제 실패는 503이 아니라 200(위 개수·`has_more`). 응답·로그에는 개수만 싣는다(경로·id·서명 없음)
 - 자동 실행·응답 뒤 작업 지속은 없다(요청 안에서 끝난다). 자동 실행은 배포 단계(R01)에서 검토
-- 동시 실행 두 건: 서로 잠그지 않는다. 만료는 조건부 UPDATE, 보관 기록은 이미지 행 잠금·한 번만 기록, 삭제 수는 실제로 지운 목록이라 같은 최종 상태로 수렴하고 이중 집계가 없다(테스트 `test_concurrent_runs_converge_without_double_count`)
+- 동시 실행 두 건: 전용 실행 잠금(advisory lock 등)은 없다. 만료는 조건부 UPDATE, 보관 기록은 이미지 행 잠금·한 번만 기록, 삭제 수는 실제로 지운 목록이라 같은 최종 상태로 수렴하고 이중 집계가 없다(테스트 `test_concurrent_runs_converge_without_double_count`)
+- **보관 단계는 행 잠금을 쥔 채 Storage를 부른다**(수집 `FOR SHARE`·이미지 `FOR UPDATE` → 삭제 → 기록 → 커밋). 기한 연장·변경과 삭제가 엇갈리지 않게 하려는 의도된 설계다(삭제 뒤 기한이 미래가 되는 상태를 막는다). 대가: Storage 삭제가 오래 걸리면(읽기 제한 20초) 같은 이미지를 잠그려는 다른 정리 실행이나 그 수집 행을 쓰는 요청이 DB `statement_timeout`(5초)을 넘겨 503 `DATABASE_UNAVAILABLE`이 될 수 있다. 데이터는 바뀌지 않고 다시 부르면 수렴한다. 지금은 보관 기한을 쓰는 경로가 없어(T16·T17) 실제로 겹치는 요청은 정리 실행끼리뿐이다(claude 듀얼 리뷰 S3-1, 제안 b 선택 — `skip locked` 등은 5.9.4 인계)
 
 ### 5.9.2 처리 순서(한 실행)
 
@@ -1096,7 +1097,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 2. **보관 기한**(DB 기준, 5.9.3): 대상 이미지를 고른 뒤 수집 `FOR SHARE`·이미지 `FOR UPDATE` 잠금 안에서 다시 판정 → Storage 일괄 삭제 → 성공하면 그 변형의 `*_deleted_at` 기록 → 커밋. 삭제 실패면 기록하지 않는다(실패 수). 삭제 뒤 기록이 실패하면(연결 끊김 등) 그사이 그 변형은 404(예기치 않은 누락)이고, 다음 실행이 다시 지워(이미 없음 = 0개) 기록한다. 기한 연장(T16·T17)은 수집 행 잠금으로 이 판정과 줄을 선다
 3. **목록 청소**(Storage 기준): `originals/`·`display/`·`redacted/`를 list-v2(구분자 없음, 키 커서)로 끝까지 또는 남은 한도까지 본다. 접두사는 `/`까지 붙인다(문자열 접두사라 `originals`만이면 다른 접두사도 섞인다). **목록과 삭제를 나눈다**: 목록을 다 본 뒤 지우기 직전에 DB를 다시 읽어 판정하고(그사이 커밋된 replace·verify 등으로 보호 대상이 된 것을 뺀다) 지운다. 지울 것:
    - 취소된 수집(`CANCELLED`)의 모든 객체 — 나이 무관(옛 서명 URL로 취소 뒤 올라온 객체 포함)
-   - 그 밖에 **보호 경로가 아닌** 객체 중 바뀐 지(Storage `created_at`·`updated_at` 중 늦은 것) 24시간 **초과**. 시각이 없으면 보류. 모르는 모양·없는 수집·없는 이미지의 경로도 같은 나이 규칙
+   - 그 밖에 **보호 경로가 아닌** 객체 중 바뀐 지(Storage `created_at`·`updated_at` 중 늦은 것) 24시간 **초과**. 나이를 확정할 수 없으면 보류: `created_at`이 없거나 해석 불가(시간대 없음 포함), 또는 `updated_at`이 **주어졌는데** 해석 불가. `updated_at`이 없거나 null이면 `created_at`만 쓴다(S2-1). 취소된 수집은 나이를 몰라도 지운다. 모르는 모양·없는 수집·없는 이미지의 경로도 같은 나이 규칙
    - 보호 경로: 이미지의 현재 원본(`original_path`), `VERIFIED`의 현재 보기용, `PENDING`의 현재 시도 보기용(`display/{c}/{i}/{upload_id}.jpg` — verify가 파생본을 쓰고 DB를 바꾸기 전), 현재 가린 본. 보관 기한 삭제가 **기록된** 변형은 보호하지 않는다. 기한이 지났지만 아직 기록되지 않은 변형은 2단계만 지운다(삭제와 기록을 함께)
 4. 기준 시각: 실행 시작 때 DB `now()` 한 번(테스트만 `cleanup.clock`으로 바꾼다). 객체 나이는 Storage 시각과 이 값을 비교한다(서버 간 시계 차는 24시간에 비해 무시)
 
@@ -1119,6 +1120,8 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `review_completed_at`·`originals_delete_after` 기록, 기한 연장 | T16·T17 |
 | 호스팅 Storage의 list-v2·일괄 삭제 응답 모양 재확인(로컬 storage-api v1.106.5로만 확인) | R01 |
 | 대량(수천 객체) 목록 시간·메모리 측정(P1) | R01 |
+| 보관 단계의 Storage 호출 중 행 잠금(5.9.1): 배포 Storage 지연 측정, 정리 실행이 겹칠 때 503 빈도 확인. 필요하면 잠금 조회에 `skip locked`(건너뛴 행은 `has_more`)를 더하거나 실행 단위 advisory lock으로 정리 실행끼리 직렬화 | R01 |
+| 기한 연장·검수 완료처럼 수집 행을 쓰는 새 경로가 보관 단계 잠금과 겹칠 때 503 대신 재시도할지, 기한 기록 뒤 가린 본 변경을 막을지(삭제 기록이 있으면 가린 본 변경 거부 등) 정하기 | T16·T17 |
 
 ## 6. 상태 확인
 

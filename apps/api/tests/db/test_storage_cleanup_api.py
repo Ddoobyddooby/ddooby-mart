@@ -731,3 +731,84 @@ def test_db_deletion_records_rules(env: Env) -> None:
         conn.execute(  # 한 번만(되돌리기·바꾸기 금지)
             "update app.collection_images set original_deleted_at = null where id = %s", (r_iid,)
         )
+
+
+# ═════════════════════════════ 리뷰 수정 회귀 (T14b 듀얼) ═════════════════════════════
+
+
+@pytest.mark.parametrize("change", ["future", "null"])
+def test_retention_rechecks_deadline_under_lock(
+    env: Env, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """대상 선정(잠금 없음) 뒤 잠그기 전에 기한이 늦춰지거나 지워지면 지우지 않는다
+    (claude 리뷰 S3-2 — 잠금 안 `_DUE` 재판정)."""
+    cid, [iid] = ready(env, kind="FLYER")
+    set_retention(env, cid, db_now(env) - timedelta(hours=1))
+    original = cleanup._retain_chunk  # pyright: ignore[reportPrivateUsage]
+
+    def move_deadline_first(*args: Any, **kwargs: Any) -> None:
+        if change == "future":
+            set_retention(env, cid, db_now(env) + timedelta(days=1))
+        else:
+            sql(
+                env,
+                "update app.collections set review_completed_at = null,"
+                " originals_delete_after = null where id = %s",
+                cid,
+            )
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(cleanup, "_retain_chunk", move_deadline_first)
+    body = ran(env)
+    assert body["deleted_objects"] == 0 and body["failed_objects"] == 0
+    assert deleted_at(env, iid) == (None, None, None)
+    for variant in ("original", "display"):
+        assert content_status(env, cid, iid, variant) == 200
+
+
+def test_abnormal_delete_response_records_nothing_then_converges(env: Env) -> None:
+    """삭제 응답에 오류 항목이 섞이면 그 배치를 실패로 보고 기록하지 않는다 → 410 아님.
+    정상 Storage로 다시 실행하면 수렴한다(codex 리뷰 S2-2)."""
+    import httpx2
+
+    from tests.db.test_collection_api import SECRET_KEY, SUPABASE_URL
+
+    cid, [iid] = ready(env, kind="FLYER")
+    set_retention(env, cid, db_now(env) - timedelta(hours=1))
+    assert SUPABASE_URL and SECRET_KEY
+    broken = storage_module.SupabaseStorage(SUPABASE_URL, SECRET_KEY)
+    original_path = env.image_row(iid)["original_path"]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "DELETE":
+            return httpx2.Response(200, json=[{"name": original_path}, {"error": "failure"}])
+        return httpx2.Response(200, json={"hasNext": False, "folders": [], "objects": []})
+
+    broken._client = lambda: httpx2.Client(  # pyright: ignore[reportPrivateUsage]
+        transport=httpx2.MockTransport(handler)
+    )
+    body = ran(env, storage=broken)
+    assert body["deleted_objects"] == 0 and body["failed_objects"] == 2
+    assert deleted_at(env, iid) == (None, None, None)
+    assert content_status(env, cid, iid, "display") == 200
+    again = ran(env)
+    assert again["deleted_objects"] == 2 and again["failed_objects"] == 0
+    assert content_status(env, cid, iid, "display") == 410
+
+
+def test_real_listing_ends_normally_and_empty_is_compatible(env: Env) -> None:
+    """실제 로컬 list-v2: 빈 접두사는 빈 페이지 하나로 정상 종료, 여러 페이지도 실패 없이 끝난다
+    (codex 리뷰 S3-1 수정이 정상 응답을 실패로 보지 않는지)."""
+    storage = real_storage()
+    assert list(storage.list_objects(f"originals/{uuid.uuid4()}/")) == [[]]
+    cid, [iid] = ready(env, kind="FLYER")
+    extra = [f"originals/{cid}/{iid}/{uuid.uuid4()}" for _ in range(3)]
+    for path in extra:
+        put_object(path)
+    for size in (1, 2, 4, 5):  # 원본 1 + 추가 3 = 4개: 페이지-1·정확히·+1·넘침
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(storage_module, "LIST_PAGE", size)
+            pages = list(storage.list_objects(f"originals/{cid}/"))
+        names = [o.path for page in pages for o in page]
+        assert sorted(names) == sorted([env.image_row(iid)["original_path"], *extra]), size
+        assert all(o.changed_at is not None for page in pages for o in page)
