@@ -1,9 +1,16 @@
-import { Ban, CircleCheck, Upload } from "lucide-react";
+import { Ban, CircleAlert, CircleCheck, ClipboardList, LoaderCircle, Upload } from "lucide-react";
 
 import { COLLECTION_STATUS_LABELS, COLLECTION_TYPE_LABELS, type CollectionStatus, type CollectionType } from "@/lib/admin/collections";
 import { cn } from "@/lib/utils";
 
-const STATUS_ICON = { UPLOADING: Upload, UPLOADED: CircleCheck, CANCELLED: Ban } as const;
+const STATUS_ICON = {
+  UPLOADING: Upload,
+  UPLOADED: CircleCheck,
+  PROCESSING: LoaderCircle,
+  PENDING_REVIEW: ClipboardList,
+  FAILED: CircleAlert,
+  CANCELLED: Ban,
+} as const satisfies Record<CollectionStatus, unknown>;
 
 /** 수집 상태 배지. 색만이 아니라 글자·아이콘·테두리 모양으로도 구분한다(SPEC 5절). */
 export function CollectionStatusBadge({ status }: { status: CollectionStatus }) {
