@@ -130,7 +130,28 @@ def start(
     if not started:
         raise _conflict("not_extractable", "추출을 시작할 수 있는 상태(UPLOADED)가 아닙니다.")
 
-    # 여기부터 수집은 PROCESSING으로 커밋됐다. 관문이 돌려준 바이트만 보낸다(contract 5.6.5)
+    # 여기부터 수집은 PROCESSING으로 커밋됐다. 예상하지 못한 예외는 기록하지 않고 다시 던진다
+    # (500/503, PROCESSING으로 남음 → T14 만료). 찾을 수 있게 수집 id·예외 종류만 남긴다
+    # (contract 5.7.1)
+    try:
+        return _process(conn, storage, extractor, models, collection_id)
+    except Exception as exc:
+        logger.error(
+            "ai_extraction_aborted collection_id=%s error_type=%s",
+            collection_id,
+            type(exc).__name__,
+        )
+        raise
+
+
+def _process(
+    conn: Conn,
+    storage: Storage,
+    extractor: DocumentExtractor,
+    models: Models,
+    collection_id: uuid.UUID,
+) -> dict[str, object]:
+    # 관문이 돌려준 바이트만 보낸다(contract 5.6.5)
     try:
         images = load_ai_inputs(conn, storage, collection_id, allowed_statuses={PROCESSING})
     except AiInputBlocked as blocked:

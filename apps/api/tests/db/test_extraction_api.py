@@ -42,7 +42,7 @@ PROCESSING = frozenset({"PROCESSING"})
 
 def item(**changes: Any) -> dict[str, Any]:
     base: dict[str, Any] = json.loads(mock_response(1))["items"][0]
-    base.update(product_name="신라면", sale_price=4500, **changes)
+    base.update({"product_name": "신라면", "sale_price": 4500, **changes})
     return base
 
 
@@ -146,6 +146,9 @@ def test_get_before_extraction(env: Env) -> None:
     body = env.client.get(f"{C}/{cid}/extraction").json()
     assert body["status"] == "UPLOADED" and body["items"] == [] and body["document"] is None
     assert env.client.get(f"{C}/{uuid.uuid4()}/extraction").status_code == 404
+    with extractor(env) as mock:
+        missing = start(env, str(uuid.uuid4()))
+    assert missing.status_code == 404 and mock.calls == []
 
 
 # ═════════════════════════════ 외부 전송 관문 ═════════════════════════════
@@ -213,7 +216,7 @@ def test_every_block_reason_fails_with_raw_reason_without_call(
         row = conn.execute(
             "select status from app.collections where id = %s", (collection_id,)
         ).fetchone()
-        seen.append((str(row[0]), frozenset(allowed_statuses)))
+        seen.append((str(row["status"]), frozenset(allowed_statuses)))  # 앱 연결은 dict_row
         raise AiInputBlocked(cast(BlockReason, reason), collection_id)
 
     monkeypatch.setattr(service, "load_ai_inputs", blocked)
@@ -227,6 +230,25 @@ def test_every_block_reason_fails_with_raw_reason_without_call(
     assert seen == [("PROCESSING", PROCESSING)]
     assert mock.calls == [] and item_count(env, cid) == 0
     assert status_of(env, cid) == ("FAILED", reason)
+
+
+def test_unexpected_gateway_error_is_500_and_stays_processing(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """차단 밖 예외: 기록 없이 500, PROCESSING 유지(T14 만료), 외부 0회, 로그에 수집 id."""
+    from app.modules.extraction import service
+
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(service, "load_ai_inputs", broken)
+    cid, _ = ready_flyer(env)
+    with extractor(env) as mock:
+        r = start(env, cid)
+    assert r.status_code == 500 and r.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert mock.calls == [] and item_count(env, cid) == 0
+    assert status_of(env, cid) == ("PROCESSING", None)
+    assert f"ai_extraction_aborted collection_id={cid} error_type=RuntimeError" in caplog.text
 
 
 def test_gateway_only_accepts_processing_for_transmission(env: Env) -> None:
