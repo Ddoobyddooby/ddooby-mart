@@ -37,6 +37,9 @@ CHAIN = [
     MIGRATIONS / "20261214090000_t11_collections.sql",
     # T12는 collection_images에 가린 본 열·제약·권한을 더하고 상태 규칙 함수를 바꾼다
     MIGRATIONS / "20261220090000_t12_redaction.sql",
+    # T13은 collections에 처리 열·상태를, collection_items 표와 price_records.collection_item_id를
+    # 더하고 상태 규칙 함수를 바꾼다(T04 가격 행은 새 열이 null로 남는다)
+    MIGRATIONS / "20261221090000_t13_extraction.sql",
 ]
 TABLES = (
     "admin_users",

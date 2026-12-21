@@ -1,0 +1,491 @@
+# ruff: noqa: F811 — T11 픽스처(collector·env)를 가져와 같은 이름의 인자로 쓴다
+"""AI 추출을 실제 DB·로컬 Storage로 확인 (T13, docs/api/contract.md 5.7절, T13 테스트 전략 P0).
+
+외부 AI는 부르지 않는다: `get_setup`을 Mock provider로 바꾼다(호출 횟수·받은 바이트를 기록).
+T11·T12 테스트의 환경(고유 마트, 끝에 수집·후보 행과 객체 전부 삭제)을 그대로 쓴다.
+"""
+
+import json
+import threading
+import uuid
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
+from typing import Any, cast
+
+import psycopg
+import pytest
+
+from app.core.config import get_settings
+from app.modules.collection.ai_input import load_ai_inputs
+from app.modules.extraction import repository as extraction_repository
+from app.modules.extraction.provider import MockExtractor, MockFailure, MockStep, mock_response
+from app.modules.extraction.router import Setup, get_setup
+from app.modules.extraction.service import Models
+from tests.db.helpers import INTEGRITY, PRIVILEGE, violates
+from tests.db.test_collection_api import (  # noqa: F401 — 픽스처(collector·env)를 쓴다
+    C,
+    Env,
+    collector,  # pyright: ignore[reportUnusedImport]
+    env,  # pyright: ignore[reportUnusedImport]
+    err,
+    real_storage,
+    settings_for,
+)
+from tests.db.test_collection_api import pytestmark as collection_pytestmark
+from tests.db.test_redaction_api import Recording, api_conn, put, ready, redacted
+
+pytestmark = collection_pytestmark  # Storage 변수 없으면 건너뜀(CI api-db는 CI_FORBID_SKIPS)
+
+PROCESSING = frozenset({"PROCESSING"})
+
+
+def item(**changes: Any) -> dict[str, Any]:
+    base: dict[str, Any] = json.loads(mock_response(1))["items"][0]
+    base.update(product_name="신라면", sale_price=4500, **changes)
+    return base
+
+
+def response(*items: dict[str, Any]) -> str:
+    document = {
+        "store_name": "다산마트",
+        "observed_at": "2026-12-21T10:30",
+        "promotion_start": None,
+        "promotion_end": None,
+    }
+    return json.dumps({"document": document, "items": list(items)}, ensure_ascii=False)
+
+
+@contextmanager
+def extractor(env: Env, *script: MockStep, fallback: str | None = "fb") -> Generator[MockExtractor]:
+    mock = MockExtractor(list(script) if script else None)
+    app = cast(Any, env.client.app)
+    app.dependency_overrides[get_setup] = lambda: Setup(mock, Models("main", fallback))
+    try:
+        yield mock
+    finally:
+        del app.dependency_overrides[get_setup]
+
+
+def start(env: Env, cid: str):
+    return env.client.post(f"{C}/{cid}/extraction")
+
+
+def status_of(env: Env, cid: str) -> tuple[str, str | None]:
+    with env.migration_connect() as conn:
+        row = conn.execute(
+            "select status, failure_reason from app.collections where id = %s", (cid,)
+        ).fetchone()
+    assert row is not None
+    return str(row[0]), cast(str | None, row[1])
+
+
+def item_count(env: Env, cid: str) -> int:
+    with env.migration_connect() as conn:
+        row = conn.execute(
+            "select count(*) from app.collection_items where collection_id = %s", (cid,)
+        ).fetchone()
+    assert row is not None
+    return int(cast(int, row[0]))
+
+
+def to_processing(env: Env, cid: str) -> None:
+    with env.migration_connect() as conn:
+        conn.execute(
+            "update app.collections set status = 'PROCESSING', processing_started_at = now()"
+            " where id = %s",
+            (cid,),
+        )
+
+
+def ready_flyer(env: Env, count: int = 1) -> tuple[str, list[str]]:
+    return ready(env, "FLYER", count)
+
+
+# ═════════════════════════════ 성공·결과 ═════════════════════════════
+
+
+def test_extraction_creates_pending_review_candidates(env: Env) -> None:
+    cid, _ = ready_flyer(env, 2)
+    with extractor(env, response(item(), item(sale_price=0, evidence_images=[2]))) as mock:
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "PENDING_REVIEW" and body["failure_reason"] is None
+    assert body["extraction_model"] == "main" and len(mock.calls) == 1
+    assert body["document"]["store_name"] == "다산마트"
+    assert [i["item_no"] for i in body["items"]] == [1, 2]
+    first, second = body["items"]
+    assert first["status"] == "PENDING_REVIEW" and first["sale_price"] == "4500"
+    assert first["review_errors"] == []
+    # 범위 밖 값은 버리지 않고 그대로(문자열 "0") + 검수 오류
+    assert second["sale_price"] == "0" and second["evidence_images"] == [2]
+    assert second["review_errors"] == [{"field": "sale_price", "type": "out_of_range"}]
+    assert env.client.get(f"{C}/{cid}/extraction").json() == body
+    # 공개 가격은 생기지 않는다
+    with env.migration_connect() as conn:
+        row = conn.execute(
+            "select count(*) from app.price_records pr join app.collection_items ci"
+            " on ci.id = pr.collection_item_id where ci.collection_id = %s",
+            (cid,),
+        ).fetchone()
+    assert row is not None and row[0] == 0
+
+
+def test_collection_list_and_detail_show_new_status(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    with extractor(env):
+        start(env, cid)
+    assert env.client.get(f"{C}/{cid}").json()["status"] == "PENDING_REVIEW"
+    listed = env.client.get(C, params={"status": "PENDING_REVIEW"}).json()["items"]
+    assert cid in [c["id"] for c in listed]
+
+
+def test_get_before_extraction(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    body = env.client.get(f"{C}/{cid}/extraction").json()
+    assert body["status"] == "UPLOADED" and body["items"] == [] and body["document"] is None
+    assert env.client.get(f"{C}/{uuid.uuid4()}/extraction").status_code == 404
+
+
+# ═════════════════════════════ 외부 전송 관문 ═════════════════════════════
+
+
+def test_sends_only_gateway_bytes_and_never_originals(env: Env) -> None:
+    cid, ids = ready(env, "RECEIPT", 2)
+    for iid in ids:
+        redacted(env, cid, iid)
+    recording = Recording(real_storage())
+    with env.storage_override(recording), extractor(env) as mock:
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    assert all(path.startswith(f"redacted/{cid}/") for path in recording.reads)
+    assert not any(path.startswith("originals/") for path in recording.reads)
+    _, sent = mock.calls[0]
+    assert [i.position for i in sent] == [1, 2]
+    assert [str(i.image_id) for i in sent] == ids
+    # 관문이 돌려주는 바이트(가린 본, ICC 없음) 그대로다. 처리 뒤 가린 본은 바뀌지 않으므로
+    # 비교용으로만 지금 상태를 허용해 다시 읽는다
+    with api_conn(env) as conn:
+        again = load_ai_inputs(conn, real_storage(), uuid.UUID(cid), {"PENDING_REVIEW"})
+    assert [i.jpeg_bytes for i in sent] == [i.jpeg_bytes for i in again]
+
+
+def test_unredacted_receipt_is_refused_before_state_change(env: Env) -> None:
+    cid, _ = ready(env, "RECEIPT", 1)
+    with extractor(env) as mock:
+        r = start(env, cid)
+    assert err(r) == (409, "CONFLICT", "not_ai_ready")
+    assert mock.calls == [] and status_of(env, cid) == ("UPLOADED", None)
+
+
+def test_gateway_block_after_transition_fails_without_call(env: Env) -> None:
+    cid, ids = ready(env, "RECEIPT", 1)
+    redacted(env, cid, ids[0])
+    with env.migration_connect() as conn:
+        row = conn.execute(
+            "select redaction_path from app.collection_images where id = %s", (ids[0],)
+        ).fetchone()
+    assert row is not None
+    real_storage().delete([str(row[0])])  # 관문 4단계에서 object_missing
+    with extractor(env) as mock:
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "FAILED" and r.json()["failure_reason"] == "object_missing"
+    assert r.json()["extraction_model"] is None
+    assert mock.calls == [] and item_count(env, cid) == 0
+
+
+def test_gateway_only_accepts_processing_for_transmission(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    to_processing(env, cid)
+    with api_conn(env) as conn:
+        assert load_ai_inputs(conn, real_storage(), uuid.UUID(cid), PROCESSING)
+
+
+# ═════════════════════════════ 처리 중 가린 본 변경 거부 ═════════════════════════════
+
+
+def test_redaction_changes_rejected_after_processing(env: Env) -> None:
+    cid, ids = ready(env, "RECEIPT", 2)
+    first = redacted(env, cid, ids[0])["redaction"]["id"]
+    # 대조군: UPLOADED에서는 바뀐다
+    with api_conn(env) as conn, conn.transaction(force_rollback=True):
+        conn.execute(
+            "update app.collection_images set redaction_boxes = '[]', redaction_no_pii = true"
+            " where id = %s",
+            (ids[0],),
+        )
+    to_processing(env, cid)
+    with api_conn(env) as conn:
+        for statement in (
+            # 교체(정상 값)
+            "update app.collection_images set redaction_boxes = '[]', redaction_no_pii = true"
+            " where id = %s",
+            # 해제(7열 null)
+            "update app.collection_images set redaction_id = null, redaction_path = null,"
+            " redaction_boxes = null, redaction_no_pii = null, redaction_sha256 = null,"
+            " redacted_at = null, redacted_by = null where id = %s",
+        ):
+            with violates(cast(Any, conn), INTEGRITY, "collection_images_status_rules"):
+                conn.execute(statement, (ids[0],))
+    assert env.image_row(ids[0])["redaction_id"] == uuid.UUID(first)
+    # 미가림 이미지에 새 가림도 거부(API는 409 not_redactable)
+    assert err(put(env, cid, ids[1])) == (409, "CONFLICT", "not_redactable")
+    r = env.client.delete(
+        f"{C}/{cid}/images/{ids[0]}/redaction", params={"base_redaction_id": first}
+    )
+    assert err(r) == (409, "CONFLICT", "not_redactable")
+
+
+def test_redaction_waits_for_uncommitted_transition_then_fails(env: Env) -> None:
+    """전이가 커밋되기 전 시작한 가린 본 변경도 전이 행 잠금을 기다린 뒤 거부된다(FOR SHARE)."""
+    cid, ids = ready(env, "RECEIPT", 1)
+    redacted(env, cid, ids[0])
+    with api_conn(env) as mover, api_conn(env) as editor:
+        mover.execute("begin")
+        mover.execute(
+            "update app.collections set status = 'PROCESSING', processing_started_at = now()"
+            " where id = %s",
+            (cid,),
+        )
+        editor.execute("set lock_timeout = '300ms'")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            editor.execute(
+                "update app.collection_images set redaction_boxes = '[]',"
+                " redaction_no_pii = true where id = %s",
+                (ids[0],),
+            )
+        mover.execute("commit")
+        with violates(cast(Any, editor), INTEGRITY, "collection_images_status_rules"):
+            editor.execute(
+                "update app.collection_images set redaction_boxes = '[]',"
+                " redaction_no_pii = true where id = %s",
+                (ids[0],),
+            )
+
+
+def test_transition_waits_for_uncommitted_redaction(env: Env) -> None:
+    """가린 본 변경이 먼저 잠그면 전이가 그 커밋을 기다린다(관문은 커밋된 새 값을 읽는다)."""
+    cid, ids = ready(env, "RECEIPT", 1)
+    redacted(env, cid, ids[0])
+    with api_conn(env) as editor, api_conn(env) as mover:
+        editor.execute("begin")
+        editor.execute(
+            "update app.collection_images set redaction_boxes = '[]', redaction_no_pii = true"
+            " where id = %s",
+            (ids[0],),
+        )
+        mover.execute("set lock_timeout = '300ms'")
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            extraction_repository.begin_processing(cast(Any, mover), uuid.UUID(cid))
+        editor.execute("commit")
+        assert extraction_repository.begin_processing(cast(Any, mover), uuid.UUID(cid))
+
+
+# ═════════════════════════════ 중복·동시 시작 ═════════════════════════════
+
+
+def test_second_start_is_refused_and_does_not_call(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    with extractor(env) as mock:
+        assert start(env, cid).status_code == 200
+        r = start(env, cid)
+    assert err(r) == (409, "CONFLICT", "not_extractable")
+    assert len(mock.calls) == 1 and item_count(env, cid) == 1
+
+
+def test_concurrent_transition_has_one_winner(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    results: list[bool] = []
+    with api_conn(env) as first, api_conn(env) as second:
+        first.execute("begin")
+        assert extraction_repository.begin_processing(cast(Any, first), uuid.UUID(cid))
+
+        def loser() -> None:
+            results.append(
+                extraction_repository.begin_processing(cast(Any, second), uuid.UUID(cid))
+            )
+
+        thread = threading.Thread(target=loser)
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive()  # 승자의 행 잠금을 기다린다
+        first.execute("commit")
+        thread.join(5)
+    assert results == [False]
+    assert status_of(env, cid) == ("PROCESSING", None)
+
+
+def test_start_refused_while_processing(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    to_processing(env, cid)
+    with extractor(env) as mock:
+        assert err(start(env, cid)) == (409, "CONFLICT", "not_extractable")
+    assert mock.calls == []
+
+
+@pytest.mark.parametrize("kind", ["UPLOADING", "CANCELLED"])
+def test_start_refused_before_upload_done(env: Env, kind: str) -> None:
+    body = env.created(1, "FLYER")
+    cid = body["collection"]["id"]
+    if kind == "CANCELLED":
+        assert env.client.post(f"{C}/{cid}/cancel").status_code == 200
+    with extractor(env) as mock:
+        assert err(start(env, cid)) == (409, "CONFLICT", "not_extractable")
+    assert mock.calls == []
+
+
+# ═════════════════════════════ 실패 기록 ═════════════════════════════
+
+
+@pytest.mark.parametrize(
+    ("script", "reason", "calls"),
+    [
+        ([MockFailure("timeout")], "timeout", 1),
+        ([MockFailure("rate_limit")], "rate_limit", 1),
+        ([MockFailure("upstream_error")], "upstream_error", 1),
+        ([MockFailure("auth_error")], "auth_error", 1),
+        ([MockFailure("network_error")], "network_error", 1),
+        ([MockFailure("refusal")], "refusal", 1),
+        ([MockFailure("incomplete")], "incomplete", 1),
+        ([MockFailure("empty_response")], "empty_response", 1),
+        (["{", "{"], "invalid_structure", 2),
+        ([response()], "no_items", 1),
+    ],
+)
+def test_failures_recorded_without_candidates(
+    env: Env, script: Sequence[MockStep], reason: str, calls: int
+) -> None:
+    cid, _ = ready_flyer(env)
+    with extractor(env, *script) as mock:
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "FAILED" and r.json()["failure_reason"] == reason
+    assert len(mock.calls) == calls
+    assert status_of(env, cid) == ("FAILED", reason) and item_count(env, cid) == 0
+
+
+def test_fallback_result_is_adopted(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    with extractor(env, '{"items": 1}', response(item())) as mock:
+        body = start(env, cid).json()
+    assert body["status"] == "PENDING_REVIEW" and body["extraction_model"] == "fb"
+    assert [model for model, _ in mock.calls] == ["main", "fb"]
+
+
+def test_save_failure_rolls_back_candidates(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    cid, _ = ready_flyer(env)
+
+    def broken(*_: object) -> None:
+        raise psycopg.errors.CheckViolation("injected")
+
+    monkeypatch.setattr(extraction_repository, "mark_pending_review", broken)
+    with extractor(env, response(item())):
+        body = start(env, cid).json()
+    assert body["status"] == "FAILED" and body["failure_reason"] == "save_failed"
+    assert item_count(env, cid) == 0
+
+
+def test_ai_unavailable_does_not_change_state(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    app = cast(Any, env.client.app)
+    original = app.dependency_overrides[get_settings]
+    openai = settings_for(env.api_login).model_copy(update={"ai_provider": "openai"})
+    app.dependency_overrides[get_settings] = lambda: openai  # 키·모델 없음
+    try:
+        r = start(env, cid)
+    finally:
+        app.dependency_overrides[get_settings] = original
+    assert err(r)[:2] == (503, "AI_UNAVAILABLE")
+    assert status_of(env, cid) == ("UPLOADED", None)
+
+
+# ═════════════════════════════ DB 규칙 ═════════════════════════════
+
+
+ITEM_INSERT = (
+    "insert into app.collection_items (collection_id, item_no, evidence_images,"
+    " uncertain_fields) values (%s, 1, %s::smallint[], '{}')"
+)
+
+
+def test_items_only_while_processing_and_within_image_count(env: Env) -> None:
+    cid, _ = ready_flyer(env, 2)
+    with (
+        api_conn(env) as conn,
+        violates(cast(Any, conn), INTEGRITY, "collection_items_insert_rules"),
+    ):
+        conn.execute(ITEM_INSERT, (cid, "{1}"))  # UPLOADED
+    to_processing(env, cid)
+    with api_conn(env) as conn:
+        with violates(cast(Any, conn), INTEGRITY, "collection_items_insert_rules"):
+            conn.execute(ITEM_INSERT, (cid, "{3}"))  # 2장인데 3번
+        with conn.transaction(force_rollback=True):
+            conn.execute(ITEM_INSERT, (cid, "{1,2}"))
+
+
+def test_status_transition_rules(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    with api_conn(env) as conn:
+        # PENDING_REVIEW는 후보 1개 이상
+        to_processing(env, cid)
+        with violates(cast(Any, conn), INTEGRITY, "collections_status_transition"):
+            conn.execute(
+                "update app.collections set status = 'PENDING_REVIEW', processed_at = now(),"
+                " extraction_model = 'm' where id = %s",
+                (cid,),
+            )
+        conn.execute(
+            "update app.collections set status = 'FAILED', processed_at = now(),"
+            " failure_reason = 'timeout' where id = %s",
+            (cid,),
+        )
+        # FAILED는 끝(재시도는 T14)
+        with violates(cast(Any, conn), INTEGRITY, "collections_status_transition"):
+            conn.execute(
+                "update app.collections set status = 'PROCESSING', processed_at = null,"
+                " failure_reason = null where id = %s",
+                (cid,),
+            )
+        # 처리 열은 전이와 함께만
+        with violates(cast(Any, conn), INTEGRITY, "collections_extraction_columns"):
+            conn.execute(
+                "update app.collections set failure_reason = 'rate_limit' where id = %s", (cid,)
+            )
+    other, _ = ready_flyer(env)
+    to_processing(env, other)
+    with (
+        api_conn(env) as conn,
+        violates(cast(Any, conn), "23514", "collections_failure_reason_known"),
+    ):
+        conn.execute(
+            "update app.collections set status = 'FAILED', processed_at = now(),"
+            " failure_reason = 'oops' where id = %s",
+            (other,),
+        )
+
+
+def test_uploading_cannot_jump_to_processing(env: Env) -> None:
+    cid = env.created(1, "FLYER")["collection"]["id"]
+    with (
+        api_conn(env) as conn,
+        violates(cast(Any, conn), INTEGRITY, "collections_status_transition"),
+    ):
+        conn.execute(
+            "update app.collections set status = 'PROCESSING',"
+            " processing_started_at = now() where id = %s",
+            (cid,),
+        )
+
+
+def test_api_role_cannot_edit_or_delete_candidates(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    with extractor(env):
+        start(env, cid)
+    with api_conn(env) as conn:
+        with violates(cast(Any, conn), PRIVILEGE):
+            conn.execute(
+                "update app.collection_items set sale_price = 1 where collection_id = %s", (cid,)
+            )
+        with violates(cast(Any, conn), PRIVILEGE):
+            conn.execute("delete from app.collection_items where collection_id = %s", (cid,))

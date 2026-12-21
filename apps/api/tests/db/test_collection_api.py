@@ -350,6 +350,8 @@ def _cleanup(conn: psycopg.Connection[tuple[object, ...]], store_id: str, region
     for cid in ids:
         paths += collection_objects(cid)
     real_storage().delete(paths)
+    # T13 추출 후보(FK restrict)부터 지운다
+    conn.execute("delete from app.collection_items where collection_id = any(%s::uuid[])", (ids,))
     conn.execute("delete from app.collection_images where collection_id = any(%s::uuid[])", (ids,))
     conn.execute("delete from app.collections where id = any(%s::uuid[])", (ids,))
     conn.execute("delete from app.stores where id = %s", (store_id,))
