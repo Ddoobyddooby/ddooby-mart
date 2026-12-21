@@ -1054,6 +1054,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `POST /admin/collections/{id}/extraction/revert` | 200 추출 상태(`UPLOADED`, 처리 열 null) | 404 · 409 `not_revertible`·`retry` · 503 `DATABASE_UNAVAILABLE` |
 | `GET /admin/ai-usage` | 200 `{month: "YYYY-MM", budget_micro: int \| null, reserved_micro, used_micro}`(이번 KST 달) | — |
 
+- 시작·재시도는 AI 설정 확인(503 `AI_UNAVAILABLE`)이 수집 존재·상태 확인(404·409)보다 먼저다(5.7.1과 같은 순서, 설정은 요청 의존성). 되돌리기는 AI 설정을 보지 않는다
 - 추출 상태(5.7.5)에 더한 필드: `attempts_used`(외부 호출까지 간 시도 수), `attempts_limit`(3), `attempts: [{id, started_at, finished_at, called, outcome, failure_reason, extraction_model}]`(오래된 순, 처리 중·결과 불명은 끝 필드 null). `failure_reason` 열거에 `expired` 추가
 - `budget_micro`는 OpenAI 경로의 유효한 설정이 있을 때만 값, 아니면 null(그때 실호출은 503). F-10 대시보드는 나중
 - 조회 일관성(5.7.5)은 그대로: `PENDING_REVIEW`에서 나가는 전이가 없으므로 첫 조회가 `PENDING_REVIEW`일 때만 후보를 읽는다. `attempts`는 별도 SELECT라 동시에 끝난 시도의 끝 필드가 수집 상태보다 앞설 수 있다

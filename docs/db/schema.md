@@ -568,6 +568,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `id` | uuid PK | 시도 식별자(앱이 만든다). `unique (id, collection_id)` — 아래 복합 FK용 |
 | `collection_id` | uuid | FK `collections` RESTRICT, 인덱스 `(collection_id, started_at)` |
 | `started_at` | timestamptz | 기본 now() |
+| `created_at` | timestamptz | 기본 now()(모든 표 공통 규칙, `test_contract`) |
 | `budget_month` | date | 시도 시작의 KST 달력 월 1일(`extraction_attempts_month_first_day`). 예약·정산 귀속 월(대체 호출 포함) |
 | `called` | boolean | 관문을 통과해 외부 호출까지 감. **수집당 `called` 3회가 한도** |
 | `key_fingerprint` | text | 호출에 쓴 키의 sha256 앞 12자(16진, `extraction_attempts_fingerprint_shape`). 키는 저장하지 않는다. Mock은 null |
@@ -585,7 +586,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 **처리 열 고정**(`collections_extraction_columns` 교체): 같은 상태 UPDATE에서 바뀔 수 없는 열에 `current_attempt_id`를 더했다. `current_attempt_id`는 새 상태가 `PROCESSING`(새 시도)·`UPLOADED`(되돌리기, 비움)일 때만 바뀐다 — 처리 중·끝난 뒤 다른 시도로 바꿔 끼우지 못한다.
 
-**비용 원장 `ai_budget_months`**(새 표): `month` date PK(1일), `reserved_micro`·`used_micro` bigint ≥ 0(micro-USD). 예약·정산은 이 행을 `FOR UPDATE`로 잠가 줄을 선다.
+**비용 원장 `ai_budget_months`**(새 표): `month` date PK(1일), `reserved_micro`·`used_micro` bigint ≥ 0(micro-USD), `created_at` 기본 now(). 예약·정산은 이 행을 `FOR UPDATE`로 잠가 줄을 선다.
 
 **호출별 기록 `ai_usage_logs`**(새 표, PLAN의 `ai_usage_logs`):
 

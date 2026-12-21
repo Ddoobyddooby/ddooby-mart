@@ -172,8 +172,9 @@ def test_retry_refused_unless_failed(env: Env) -> None:
         assert err(retry(env, cid)) == (409, "CONFLICT", "not_retryable")  # UPLOADED
         assert start(env, cid).json()["status"] == "PENDING_REVIEW"
         assert err(retry(env, cid)) == (409, "CONFLICT", "not_retryable")  # PENDING_REVIEW
+        # 설정(get_setup) 확인이 존재 확인보다 앞선다(시작과 같다, 5.7.1): AI가 켜진 상태에서 404
+        assert retry(env, str(uuid.uuid4())).status_code == 404
     assert len(mock.calls) == 1
-    assert retry(env, str(uuid.uuid4())).status_code == 404
 
 
 def test_auth_error_retry_only_after_key_change(env: Env) -> None:

@@ -14,6 +14,7 @@ create table app.extraction_attempts (
   id uuid not null,
   collection_id uuid not null,
   started_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
   -- 예약·정산이 귀속되는 KST 달력 월(1일). 시도 시작 시각 기준(대체 호출 포함)
   budget_month date not null,
   called boolean not null default false,
@@ -78,6 +79,7 @@ create table app.ai_budget_months (
   -- 아직 정산하지 않은 예약 합계. 결과 불명·만료 시도의 예약은 해제하지 않는다(사용으로 본다)
   reserved_micro bigint not null default 0,
   used_micro bigint not null default 0,
+  created_at timestamptz not null default now(),
   constraint ai_budget_months_pkey primary key (month),
   constraint ai_budget_months_first_day check (extract(day from month) = 1),
   constraint ai_budget_months_amounts check (reserved_micro >= 0 and used_micro >= 0)
