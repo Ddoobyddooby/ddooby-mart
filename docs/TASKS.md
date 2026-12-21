@@ -133,6 +133,7 @@
   - 선행: T12; 담당 경로 후보: `integrations/openai`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략: AI 품질.
+  - 결정(2026-12-21 사용자): (1) 모델은 claude-main 기준으로 고르고 본 평가는 T20 — `AI_EXTRACTION_MODEL`=이미지 입력·Structured Outputs 지원 최저가 계열, `AI_FALLBACK_MODEL`=한 단계 위(구조 검증 실패 때만). 구체 모델명은 공식 Models 페이지·실제 호출로 확인 후 `.env.example`에 적는다(2026-12-21 웹 검색은 출처마다 달라 미확정). (2) 추출 항목: 문서(마트 이름·관측 일시·행사 기간 시작/종료), 품목(이미지 상품명 원문·브랜드·규격 용량/단위/입수·보이는 바코드), 가격(`PriceType` 7종·판매가·정상가·N+M 개수·조건 설명), 근거(이미지 번호·불확실 필드 표시). 상품 매칭(T15)·원산지/등급·결제 정보는 뽑지 않는다. 못 읽은 값은 null(0원·추정 금지, BR-006), 금액 범위·정상가≥판매가 위반은 버리지 않고 검수 오류로 표시, 모든 결과는 검수 전 후보(BR-005). (3) 가린 영수증·전단지·가격표 이미지의 OpenAI API 전송 위험 수용. 근거(2026-12-21 [OpenAI 데이터 통제 문서](https://developers.openai.com/api/docs/guides/your-data) 확인): API 데이터는 옵트인 없이는 학습에 쓰지 않음, 남용 모니터링 로그 기본 최대 30일 보관, 이미지 입력은 안전 보관·사람 검토 예외가 있고 무보관(ZDR)은 OpenAI 사전 승인 필요(미신청). claude-main: 호출 시 응답 저장을 끈다(Responses API는 기본 저장이므로 `store=false` 명시), 전송 바이트는 `load_ai_inputs` 결과만.
   - T12 넘김(병합 조건, [계약](api/contract.md) 5.6.5·5.6.8): AI로 보낼 이미지는 `load_ai_inputs`로만 얻는다(Storage 직접 읽기 금지). 수집을 **처리 중 상태로 전이·커밋한 뒤** 그 상태만 `allowed_statuses`로 넘겨 호출(`UPLOADED` 금지 — 교체·해제 경합 시 옛 가린 본 위험). 같은 migration에서 collections 상태 CHECK와 가린 본 트리거(`collection_images_status_rules`)의 허용 상태를 함께 정해 처리 시작 뒤 가린 본 변경을 DB가 거부하게 한다. `AiInputBlocked.reason`을 수집 상태·사유로 기록.
 
 - [ ] **T14** claude-2 — 상태/잠금/재시도/만료·중복·비용 한도 검증
