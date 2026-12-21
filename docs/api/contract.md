@@ -618,7 +618,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 
 **finalize** — 모든 이미지가 `VERIFIED`면 `UPLOADED`, `uploaded_at` 기록. 아니면 409 `images_not_verified` + `image_ids`(아직 `PENDING`인 이미지). 다른 작업은 하지 않는다
 
-**cancel** — `UPLOADING`만. DB를 먼저 `CANCELLED`로 커밋한 뒤 그 수집의 객체를 **모두** 지운다: DB의 현재 경로 + Storage 목록으로 찾은 `originals/{id}/`·`display/{id}/` 아래 전부(replace·거부 때 지우지 못한 과거 시도의 원본, 남은 파생본, 옛 토큰 고아 포함). 지운 뒤 다시 목록을 봐서 비어 있을 때만 `objects_deleted: true`. 목록·삭제가 실패하거나 남은 것이 있으면 200 + `false`(웹은 "취소됨"과 "사진까지 삭제됨"을 구분해 보여 준다, 재리뷰 1 S2-5). 남은 객체는 다시 cancel하거나 T14가 지운다. 취소된 수집의 이미지는 중복 판정에서 빠진다 — `released_at`은 DB 트리거 `collections_release_images`가 취소 전이와 같은 트랜잭션에서 채운다. Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`)이 없으면 핸들러 전에 503 `STORAGE_UNAVAILABLE`(취소 안 됨). `UPLOADED` 이후의 취소·반려는 T14·T16이 정한다
+**cancel** — 허용 목록: `UPLOADING`(취소)과 이미 `CANCELLED`(남은 객체 삭제 재시도)만. 그 밖의 모든 상태(`UPLOADED`·`PROCESSING`·`PENDING_REVIEW`·`FAILED`, 앞으로 생길 상태 포함)는 409 `not_uploading`이고 상태·객체를 건드리지 않으며 Storage를 부르지 않는다(2026-12-21 핫픽스: 처리 이후 수집의 객체를 지우던 결함). `UPLOADING`이면 DB를 먼저 `CANCELLED`로 커밋한 뒤 그 수집의 객체를 **모두** 지운다: DB의 현재 경로 + Storage 목록으로 찾은 `originals/{id}/`·`display/{id}/` 아래 전부(replace·거부 때 지우지 못한 과거 시도의 원본, 남은 파생본, 옛 토큰 고아 포함). 지운 뒤 다시 목록을 봐서 비어 있을 때만 `objects_deleted: true`. 목록·삭제가 실패하거나 남은 것이 있으면 200 + `false`(웹은 "취소됨"과 "사진까지 삭제됨"을 구분해 보여 준다, 재리뷰 1 S2-5). 남은 객체는 다시 cancel하거나 T14가 지운다. 취소된 수집의 이미지는 중복 판정에서 빠진다 — `released_at`은 DB 트리거 `collections_release_images`가 취소 전이와 같은 트랜잭션에서 채운다. Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`)이 없으면 핸들러 전에 503 `STORAGE_UNAVAILABLE`(취소 안 됨). `UPLOADED` 이후의 취소·반려는 T14·T16이 정한다
 
 **바이트 응답**(`.../content`) — API가 Storage에서 읽어 그대로 흘려보낸다. 서명 다운로드 URL은 쓰지 않는다(링크가 새면 로그인 없이 열린다, claude-main 결정 2e)
 
@@ -639,7 +639,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 |---|---|---|---|---|---|
 | 409 | `CONFLICT` | `idempotency_mismatch` | `["body","idempotency_key"]` | | 생성 |
 | 409 | `CONFLICT` | `retry` | `["body"]` | | 모든 POST |
-| 409 | `CONFLICT` | `not_uploading` | `["path","id"]` | | upload-url·verify·finalize·cancel(수집이 `UPLOADING`이 아님) |
+| 409 | `CONFLICT` | `not_uploading` | `["path","id"]` | | upload-url·verify·finalize(수집이 `UPLOADING`이 아님)·cancel(`UPLOADING`·`CANCELLED`가 아님) |
 | 409 | `CONFLICT` | `already_verified` | `["path","image_id"]` | | upload-url |
 | 409 | `CONFLICT` | `not_uploaded` | `["path","image_id"]` | | verify(객체 없음) |
 | 409 | `CONFLICT` | `duplicate_image` | `["path","image_id"]` | `existing_collection_id`·`existing_image_id` | verify |

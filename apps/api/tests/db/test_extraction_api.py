@@ -11,6 +11,7 @@ import typing
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 import psycopg
@@ -18,6 +19,7 @@ import pytest
 
 from app.core.config import get_settings
 from app.modules.collection.ai_input import AiInputBlocked, BlockReason, load_ai_inputs
+from app.modules.collection.schemas import CollectionStatus
 from app.modules.extraction import repository as extraction_repository
 from app.modules.extraction.provider import MockExtractor, MockFailure, MockStep, mock_response
 from app.modules.extraction.router import Setup, get_setup
@@ -26,9 +28,12 @@ from tests.db.helpers import INTEGRITY, PRIVILEGE, violates
 from tests.db.test_collection_api import (  # noqa: F401 — 픽스처(collector·env)를 쓴다
     C,
     Env,
+    Faulty,
+    collection_objects,
     collector,  # pyright: ignore[reportUnusedImport]
     env,  # pyright: ignore[reportUnusedImport]
     err,
+    jpeg,
     real_storage,
     settings_for,
 )
@@ -641,3 +646,54 @@ def test_api_role_cannot_edit_or_delete_candidates(env: Env) -> None:
             )
         with violates(cast(Any, conn), PRIVILEGE):
             conn.execute("delete from app.collection_items where collection_id = %s", (cid,))
+
+
+# ═════════════════════════════ 취소 가드(핫픽스) ═════════════════════════════
+
+
+@dataclass
+class StorageCalls(Faulty):
+    """Storage 동작을 기록만 한다(실패는 넣지 않는다)."""
+
+    calls: list[str] = field(default_factory=list[str])
+
+    def _check(self, action: str) -> None:
+        self.calls.append(action)
+
+
+def collection_in(env: Env, status: str) -> str:
+    """객체가 남아 있는 그 상태의 수집. CANCELLED는 한 번 취소해 객체를 지운 뒤다."""
+    if status in ("UPLOADING", "CANCELLED"):
+        body = env.created(1, "FLYER")
+        cid = body["collection"]["id"]
+        env.upload(body["uploads"][0], jpeg())
+        if status == "CANCELLED":
+            assert env.client.post(f"{C}/{cid}/cancel").status_code == 200
+        return cid
+    cid, _ = ready_flyer(env)
+    if status == "PROCESSING":
+        to_processing(env, cid)
+    elif status in ("PENDING_REVIEW", "FAILED"):
+        with extractor(env, response(item()) if status == "PENDING_REVIEW" else response()):
+            assert start(env, cid).json()["status"] == status
+    return cid
+
+
+@pytest.mark.parametrize("status", typing.get_args(CollectionStatus))
+def test_cancel_only_from_uploading_or_cancelled(env: Env, status: str) -> None:
+    cid = collection_in(env, status)
+    assert env.client.get(f"{C}/{cid}").json()["status"] == status
+    before = collection_objects(cid)
+    spy = StorageCalls(real_storage())
+    with env.storage_override(spy):
+        r = env.client.post(f"{C}/{cid}/cancel")
+    if status in ("UPLOADING", "CANCELLED"):
+        assert r.status_code == 200 and r.json()["status"] == "CANCELLED", r.text
+        assert r.json()["objects_deleted"] is True
+        assert "list" in spy.calls and collection_objects(cid) == []
+        return
+    assert before, "거부 상태의 수집에는 지우면 안 되는 객체가 있어야 한다"
+    assert err(r) == (409, "CONFLICT", "not_uploading")
+    assert spy.calls == []
+    assert env.client.get(f"{C}/{cid}").json()["status"] == status
+    assert collection_objects(cid) == before

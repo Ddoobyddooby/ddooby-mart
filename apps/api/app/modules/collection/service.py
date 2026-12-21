@@ -532,7 +532,8 @@ def cancel(
         locked = repository.lock_collection(conn, collection_id, "update")
         if locked is None:
             raise not_found()
-        if locked["status"] == "UPLOADED":
+        # 허용 목록: 확정 이후(UPLOADED·PROCESSING·PENDING_REVIEW·FAILED·새 상태)는 지우지 않는다
+        if locked["status"] not in ("UPLOADING", "CANCELLED"):
             raise not_uploading()
         if locked["status"] == "UPLOADING":
             repository.cancel(conn, collection_id, admin_id)
