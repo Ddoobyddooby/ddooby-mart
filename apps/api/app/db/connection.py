@@ -12,7 +12,8 @@
 """
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from typing import Annotated
 
 import psycopg
@@ -94,3 +95,48 @@ def get_db_autocommit(settings: Annotated[Settings, Depends(get_settings)]) -> I
 
 
 AutocommitDB = Annotated[Conn, Depends(get_db_autocommit, scope="function")]
+
+
+class Connector:
+    """필요할 때마다 autocommit 연결을 여는 팩토리(T14a 추출).
+
+    외부 AI 호출 중에는 DB 연결을 쥐지 않는다: 전이를 커밋하고 연결을 닫은 뒤 호출하고, 결과는 새
+    연결로 저장한다(contract 5.8.5). 실패 처리는 `get_db_autocommit`과 같다(연결·실행 중 끊김 503).
+    """
+
+    def __init__(self, url: str) -> None:
+        self._url = url
+
+    def __repr__(self) -> str:  # 연결 문자열이 repr로 새지 않게
+        return "Connector()"
+
+    @contextmanager
+    def __call__(self) -> Generator[Conn]:
+        try:
+            conn = psycopg.Connection[DictRow].connect(
+                self._url,
+                connect_timeout=CONNECT_TIMEOUT_SECONDS,
+                application_name="ddooby-mart-api",
+                options=f"-c statement_timeout={STATEMENT_TIMEOUT_MS}",
+                row_factory=dict_row,
+                autocommit=True,
+            )
+        except psycopg.OperationalError as exc:
+            logger.warning("db_connect_failed error_type=%s", type(exc).__name__)
+            raise _unavailable() from None
+        try:
+            yield conn
+        except psycopg.OperationalError as exc:
+            logger.warning("db_query_failed error_type=%s", type(exc).__name__)
+            raise _unavailable() from None
+        finally:
+            conn.close()
+
+
+def get_connector(settings: Annotated[Settings, Depends(get_settings)]) -> Connector:
+    if settings.database_url is None:
+        raise _unavailable()
+    return Connector(settings.database_url.get_secret_value())
+
+
+ConnectorDep = Annotated[Connector, Depends(get_connector)]

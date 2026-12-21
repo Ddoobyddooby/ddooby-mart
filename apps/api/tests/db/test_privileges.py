@@ -35,6 +35,9 @@ DOMAIN_TABLES = (
     "collections",  # T11
     "collection_images",  # T11
     "collection_items",  # T13
+    "extraction_attempts",  # T14a
+    "ai_budget_months",  # T14a
+    "ai_usage_logs",  # T14a
 )
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")

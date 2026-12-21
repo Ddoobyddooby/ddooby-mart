@@ -46,8 +46,9 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     ai_extraction_model: str | None = None
     ai_fallback_model: str | None = None
-    # 아래는 이름만 고정해 둔다. 아직 읽지 않으며 외부 호출도 하지 않는다(비용 예약은 T14).
+    # KST 달력 월 비용 한도(USD, T14a). openai 경로는 유효한 양수가 있어야 켜진다(없으면 503)
     ai_monthly_budget_usd: Decimal | None = None
+    # 아래는 이름만 고정해 둔다. 아직 읽지 않으며 외부 호출도 하지 않는다.
     kca_api_key: SecretStr | None = None
     kamis_api_key: SecretStr | None = None
     kamis_api_id: SecretStr | None = None

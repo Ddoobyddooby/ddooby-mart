@@ -36,6 +36,7 @@ from app.modules.collection.storage import (
     StorageUnavailable,
     storage_unavailable,
 )
+from app.modules.extraction import service as extraction_service
 
 public_router = APIRouter()
 admin_router = APIRouter(prefix="/collections", tags=["admin-collections"])
@@ -106,6 +107,8 @@ def admin_list_collections(
     responses=error_responses({404: NOT_FOUND}),
 )
 def admin_get_collection(db: AutocommitDB, collection_id: uuid.UUID) -> Collection:
+    # 처리 중 10분 초과면 이 조회에서 만료를 반영한다(T14a, contract 5.8.3)
+    extraction_service.expire_stale(db, collection_id)
     return Collection.model_validate(service.detail(db, collection_id))
 
 

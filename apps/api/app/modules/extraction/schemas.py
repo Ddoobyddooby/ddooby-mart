@@ -1,4 +1,4 @@
-"""AI 추출 API 응답 (T13, docs/api/contract.md 5.7.5절).
+"""AI 추출 API 응답 (T13·T14a, docs/api/contract.md 5.7.5·5.8절).
 
 금액은 숫자 문자열(Won), 범위 밖 값도 그대로.
 """
@@ -17,7 +17,7 @@ from app.modules.extraction.provider import FailureReason
 from app.modules.price.schemas import PriceType
 
 ExtractionFailure = (
-    FailureReason | Literal["invalid_structure", "no_items", "save_failed"] | BlockReason
+    FailureReason | Literal["invalid_structure", "no_items", "save_failed", "expired"] | BlockReason
 )
 
 
@@ -61,6 +61,16 @@ class ExtractedItem(BaseModel):
     review_errors: list[ReviewError]
 
 
+class ExtractionAttempt(BaseModel):
+    id: uuid.UUID
+    started_at: UtcTimestamp
+    finished_at: UtcTimestamp | None = Field(description="끝나지 않았으면(처리 중·결과 불명) null")
+    called: bool = Field(description="외부 호출까지 감(시도 한도 3회에 센다)")
+    outcome: Literal["PENDING_REVIEW", "FAILED"] | None
+    failure_reason: ExtractionFailure | None
+    extraction_model: str | None
+
+
 class Extraction(BaseModel):
     collection_id: uuid.UUID
     status: CollectionStatus
@@ -72,5 +82,31 @@ class Extraction(BaseModel):
     )
     processing_started_at: UtcTimestamp | None
     processed_at: UtcTimestamp | None
+    current_attempt_id: uuid.UUID | None = Field(
+        description="현재(또는 마지막) 시도. 재시도·되돌리기 요청의 attempt_id로 그대로 보낸다"
+    )
+    attempts_used: int = Field(
+        description="외부 호출까지 간 시도 수(관문 차단·되돌리기는 세지 않음)"
+    )
+    attempts_limit: int = Field(description="수집당 시도 한도(3)")
+    attempts: list[ExtractionAttempt] = Field(description="시도 기록(오래된 순). 이전 사유·모델")
     document: ExtractedDocument | None = Field(description="PENDING_REVIEW일 때만")
     items: list[ExtractedItem]
+
+
+class AttemptRef(BaseModel):
+    attempt_id: uuid.UUID | None = Field(
+        description=(
+            "요청이 본 현재 시도(추출 상태의 current_attempt_id, 없으면 null). 잠금 안의 현재 "
+            "시도와 다르면 409 attempt_mismatch"
+        )
+    )
+
+
+class AiUsage(BaseModel):
+    month: str = Field(description="KST 달력 월 YYYY-MM")
+    budget_micro: int | None = Field(
+        description="월 한도(micro-USD). OpenAI 경로의 유효한 설정이 없으면 null(그때 실호출 503)"
+    )
+    reserved_micro: int = Field(description="정산 전 예약 합계(결과 불명·만료 시도 포함)")
+    used_micro: int = Field(description="정산한 사용액")

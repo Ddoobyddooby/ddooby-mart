@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·review_logs(T16~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16~T17), processing_jobs·job_attempts·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
 
 ## 3. 표
 
@@ -511,7 +511,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 ## 5.3 AI 추출: 수집 처리 상태·추출 후보 (T13, 2026-12-21)
 
-> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰 1차 수정 중. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
+> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰·재리뷰 반영 후 main 병합. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
 
 **수집(`collections`) 상태 확장**: `UPLOADING`·`UPLOADED`·`CANCELLED` + `PROCESSING`·`PENDING_REVIEW`·`FAILED`(`collections_status_known`).
 
@@ -523,7 +523,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `extraction_model` | text | `PENDING_REVIEW`면 필수, `FAILED`면 선택(부르기 전에 막혔으면 null), 그 밖 null(`collections_extraction_model_consistent`) |
 | `extracted_store_name`·`extracted_observed_at`·`extracted_promotion_start`·`extracted_promotion_end` | text | 문서에서 읽은 원문(형식 오류도 그대로). `PENDING_REVIEW` 밖에서는 null(`collections_extracted_consistent`) |
 
-**상태 전이**(`collections_status_transition` 교체): `UPLOADING → UPLOADED | CANCELLED`(기존), `UPLOADED → PROCESSING`, `PROCESSING → PENDING_REVIEW | FAILED`. 그 밖은 23000. `PENDING_REVIEW`로 바꾸려면 후보가 1개 이상이어야 한다(빈 결과는 `FAILED no_items`). `PENDING_REVIEW`·`FAILED`·`CANCELLED`는 T13에서 끝(재시도·되돌리기는 T14, 승인·반려는 T16).
+**상태 전이**(`collections_status_transition` 교체): `UPLOADING → UPLOADED | CANCELLED`(기존), `UPLOADED → PROCESSING`, `PROCESSING → PENDING_REVIEW | FAILED`. 그 밖은 23000. `PENDING_REVIEW`로 바꾸려면 후보가 1개 이상이어야 한다(빈 결과는 `FAILED no_items`). `PENDING_REVIEW`·`FAILED`·`CANCELLED`는 T13에서 끝(재시도·되돌리기는 T14a가 넓혔다 — 5.4절, 승인·반려는 T16).
 
 **처리 열 고정**(`collections_extraction_columns`, 새 트리거): 위 8열은 상태가 바뀌는 UPDATE에서만 바뀐다(결과·사유·시각을 나중에 고쳐 쓰지 못함). `PROCESSING`에서 나갈 때 `processing_started_at`은 그대로여야 한다.
 
@@ -556,6 +556,57 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 **`price_records.collection_item_id`**(1절 약속): uuid null, FK `collection_items` RESTRICT, 인덱스 `price_records_collection_item_id_idx`. 기존 행은 null. `app_api` INSERT 권한은 주지 않는다(공개 T17이 준다). `price_records_guard_update`가 `to_jsonb` 비교라 새 열도 불변이다.
 
 **권한**: `collections` UPDATE 열 8개 추가. 새 함수 `collection_items_insert_rules`·`collections_extraction_columns`는 `revoke all … from public`.
+
+## 5.4 AI 추출 안정화: 시도·재시도·만료·비용 원장 (T14a, 2026-12-22)
+
+> 상태: 구현(2026-12-22, claude-2). CI api-db 통과(run 50738132022), 듀얼 리뷰 1차 수정 중. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.8절](../api/contract.md). migration [`20261222090000_t14a_extraction_recovery.sql`](../../supabase/migrations/20261222090000_t14a_extraction_recovery.sql). 테스트 `tests/db/test_extraction_recovery_api.py`·`test_extraction_api.py`, 단위 `tests/test_extraction_budget.py`·`test_extraction_provider.py`
+
+**시도 `extraction_attempts`**(새 표): `PROCESSING` 전이 1회 = 1행.
+
+| 열 | 타입 | 규칙 |
+|---|---|---|
+| `id` | uuid PK | 시도 식별자(앱이 만든다). `unique (id, collection_id)` — 아래 복합 FK용 |
+| `collection_id` | uuid | FK `collections` RESTRICT, 인덱스 `(collection_id, started_at)` |
+| `started_at` | timestamptz | 기본 now() |
+| `created_at` | timestamptz | 기본 now()(모든 표 공통 규칙, `test_contract`) |
+| `budget_month` | date | 시도 시작의 KST 달력 월 1일(`extraction_attempts_month_first_day`). 예약·정산 귀속 월(대체 호출 포함) |
+| `called` | boolean | 관문을 통과해 외부 호출까지 감. **수집당 `called` 3회가 한도** |
+| `key_fingerprint` | text | 호출에 쓴 키의 sha256 앞 12자(16진, `extraction_attempts_fingerprint_shape`). 키는 저장하지 않는다. Mock은 null |
+| `finished_at`·`outcome`·`failure_reason`·`extraction_model` | | 끝나면 함께 채운다(`extraction_attempts_finished_consistent`: 끝남 ⇔ outcome, 사유 ⇔ `FAILED`, 끝 ≥ 시작). 사유 열거는 수집과 같다. 처리 중·결과 불명은 모두 null |
+
+**수집 열 추가** `current_attempt_id`: 지금(또는 마지막) 시도. 복합 FK `(current_attempt_id, id)` → `extraction_attempts (id, collection_id)` — 다른 수집의 시도를 가리킬 수 없다. 시도 → 수집 FK와 서로 물려 있어 **NO ACTION·`deferrable initially deferred`**(테스트 정리가 한 트랜잭션에서 둘 다 지울 수 있게. 실행 역할은 DELETE 권한이 없다, `test_contract`는 NO ACTION을 허용). `collections_current_attempt_consistent`: `UPLOADING`·`UPLOADED`·`CANCELLED`에서는 null. `PROCESSING`에서 null을 막지는 않는다(T13 테스트가 실행 역할로 직접 전이하는 경로, 앱은 항상 채운다 — 결과 저장 조건에서 null은 어떤 시도와도 맞지 않는다). 인덱스 `(current_attempt_id, id)`.
+
+**`failure_reason` 열거 확장**: + `expired`(수집·시도 모두).
+
+**상태 전이 확장**(`collections_status_transition` 교체):
+- `FAILED → PROCESSING`(재시도): 직전 사유가 `timeout`·`rate_limit`·`upstream_error`·`network_error`·`auth_error`·`save_failed`·`expired`·`invalid_structure`·`no_items`일 때만. `auth_error`의 키 교체 확인은 API가 한다(키 지문은 서버 설정)
+- `FAILED → UPLOADED`(되돌리기): 직전 사유가 관문 차단 사유 14종일 때만
+- `→ PROCESSING`은 그 수집의 `called` 시도가 3회 미만일 때만(API 판정을 DB가 한 번 더 막는다)
+- `PENDING_REVIEW`·`CANCELLED`는 여전히 끝(승인·반려 T16). `refusal`·`incomplete`·`empty_response`의 `FAILED`도 끝
+
+**처리 열 고정**(`collections_extraction_columns` 교체): 같은 상태 UPDATE에서 바뀔 수 없는 열에 `current_attempt_id`를 더했다. `current_attempt_id`는 새 상태가 `PROCESSING`(새 시도)·`UPLOADED`(되돌리기, 비움)일 때만 바뀐다 — 처리 중·끝난 뒤 다른 시도로 바꿔 끼우지 못한다.
+
+**비용 원장 `ai_budget_months`**(새 표): `month` date PK(1일), `reserved_micro`·`used_micro` bigint ≥ 0(micro-USD), `created_at` 기본 now(). 예약·정산은 이 행을 `FOR UPDATE`로 잠가 줄을 선다.
+
+**호출별 기록 `ai_usage_logs`**(새 표, PLAN의 `ai_usage_logs`):
+
+| 열 | 규칙 |
+|---|---|
+| `attempt_id`·`call_no` | FK 시도 RESTRICT, `unique (attempt_id, call_no)`, `call_no` 1(기본)·2(대체) |
+| `budget_month` | FK `ai_budget_months` RESTRICT, 인덱스 |
+| `model`·`reserved_micro` | 예약한 모델·최대 예상액 |
+| `status` | `RESERVED` → (`APPROVED`: 대체 호출 송신 승인, 수집 행 잠금 안에서) → `SETTLED`(비용 확정) 또는 `RELEASED`(호출 안 함·보내지 않음). 조건부 갱신이라 같은 정산이 두 번 반영되지 않는다 |
+| `input_tokens`·`output_tokens`·`cost_micro`·`settled_at` | `cost_micro` ⇔ `SETTLED`, `settled_at` null ⇔ `RESERVED`·`APPROVED`(`ai_usage_logs_status_consistent`). 키·이미지·응답은 저장하지 않는다 |
+
+- 원장 불변식(앱이 지킨다, 같은 트랜잭션): `reserved_micro` = 그 달 `RESERVED`·`APPROVED` 행 예약액 합, `used_micro` = `SETTLED` 행 비용 합. DB 트리거로 강제하지는 않았다
+- 시도 행의 끝 4열을 한 번만 채우는 것, `PROCESSING`에서 `current_attempt_id`를 채우는 것도 트리거가 아니라 **앱 트랜잭션이 지킨다**(실행 역할의 열 권한으로 범위만 좁힘)
+- `budget_month`는 앱이 넘긴 시각(운영은 DB `now()`)을 `at time zone 'Asia/Seoul'`로 바꿔 계산한다. 세션 시간대와 무관
+- 만료(수집 행 잠금 안)는 보내지 않은 것이 확실한 예약을 같은 트랜잭션에서 해제한다: `called = false` 시도는 전부, 호출한 시도는 `RESERVED` 대체 예약. 보냈을 수 있는 기본 예약·`APPROVED` 대체 예약은 남는다(사용으로 본다). 늦게 온 응답의 정산은 만료 뒤에도 허용
+- 잠금 순서: 수집 → 호출 기록 → 월 원장(만료·승인), 호출 기록 → 월 원장(정산·해제). 순환 없음
+
+**권한**: `collections` UPDATE `current_attempt_id`. 시도: SELECT, INSERT(`id`·`collection_id`·`budget_month`), UPDATE(`called`·`key_fingerprint`·끝 4열). 원장: SELECT, INSERT(`month`), UPDATE(두 금액). 호출 기록: SELECT, INSERT(시도·호출·월·모델·예약액), UPDATE(상태·토큰·비용·정산 시각). DELETE 없음. 세 표 RLS·정책 `app_api_all`.
+
+**기존 행 이관**: T13 migration은 공유 DB에 적용된 적이 없어(5.3절) 시도 기록 백필은 하지 않았다. 혹시 남은 `PROCESSING`·`FAILED` 행은 `current_attempt_id` null·시도 0회로 보인다(만료·재시도는 동작, 시도 한도는 그 뒤부터 셈).
 
 ## 6. 역할과 권한
 
