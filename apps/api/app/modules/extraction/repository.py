@@ -11,6 +11,7 @@ EXTRACTION_SELECT = (
     "select c.id as collection_id, c.status, c.failure_reason, c.extraction_model,"
     " c.processing_started_at, c.processed_at, c.extracted_store_name, c.extracted_observed_at,"
     " c.extracted_promotion_start, c.extracted_promotion_end,"
+    " c.current_attempt_id,"
     " (select count(*) from app.extraction_attempts a where a.collection_id = c.id and a.called)"
     " as attempts_used from app.collections c"
 )
@@ -160,7 +161,35 @@ def expire(conn: Conn, collection_id: uuid.UUID | None, now: datetime | None) ->
             finish_attempt(
                 conn, row["current_attempt_id"], "FAILED", "expired", None, row["processed_at"]
             )
+            release_on_expiry(conn, row["current_attempt_id"])
     return len(rows)
+
+
+def release_on_expiry(conn: Conn, attempt_id: uuid.UUID) -> None:
+    """만료(수집 행 잠금 안)에서 보내지 않은 것이 확실한 예약을 해제한다.
+
+    외부 호출 전(called = false)이면 전부, 호출했으면 승인 전(RESERVED) 대체 예약만. 진행 중일 수
+    있는 기본 호출·승인한 대체 호출(APPROVED)은 결과 불명이라 남긴다(사용으로 본다)."""
+    rows = conn.execute(
+        "select u.call_no, u.budget_month, u.reserved_micro from app.ai_usage_logs u"
+        " join app.extraction_attempts a on a.id = u.attempt_id"
+        " where u.attempt_id = %s and u.status = 'RESERVED' and (not a.called or u.call_no > 1)"
+        " order by u.call_no for update of u",
+        (attempt_id,),
+    ).fetchall()
+    for row in rows:
+        lock_month(conn, row["budget_month"])
+        settle_reservation(conn, attempt_id, row["call_no"], "RELEASED", None, None, None)
+        add_to_month(conn, row["budget_month"], -int(row["reserved_micro"]), 0)
+
+
+def approve_fallback(conn: Conn, attempt_id: uuid.UUID) -> None:
+    """대체 호출 송신 승인을 기록한다(수집 행 잠금 안). 예약이 없으면(예산 없음) 아무것도 없다."""
+    conn.execute(
+        "update app.ai_usage_logs set status = 'APPROVED'"
+        " where attempt_id = %s and call_no = 2 and status = 'RESERVED'",
+        (attempt_id,),
+    )
 
 
 # ───────────────────────────── 비용 원장 ─────────────────────────────
@@ -199,10 +228,12 @@ def insert_reservation(
 
 
 def lock_reservation(conn: Conn, attempt_id: uuid.UUID, call_no: int) -> Row | None:
-    """아직 정산 전(RESERVED)인 예약. 이미 정산·해제됐으면 None(같은 정산을 두 번 하지 않는다)."""
+    """아직 정산 전(RESERVED·APPROVED)인 예약. 이미 정산·해제됐으면 None(같은 정산을 두 번 하지
+    않는다)."""
     return conn.execute(
         "select budget_month, model, reserved_micro from app.ai_usage_logs"
-        " where attempt_id = %s and call_no = %s and status = 'RESERVED' for update",
+        " where attempt_id = %s and call_no = %s and status in ('RESERVED', 'APPROVED')"
+        " for update",
         (attempt_id, call_no),
     ).fetchone()
 
@@ -219,7 +250,7 @@ def settle_reservation(
     conn.execute(
         "update app.ai_usage_logs set status = %s, cost_micro = %s, input_tokens = %s,"
         " output_tokens = %s, settled_at = now()"
-        " where attempt_id = %s and call_no = %s and status = 'RESERVED'",
+        " where attempt_id = %s and call_no = %s and status in ('RESERVED', 'APPROVED')",
         (status, cost, input_tokens, output_tokens, attempt_id, call_no),
     )
 
@@ -243,15 +274,6 @@ def current_usage(conn: Conn, now: datetime | None) -> Row:
     ).fetchone()
     assert row is not None
     return row
-
-
-def is_current(conn: Conn, collection_id: uuid.UUID, attempt_id: uuid.UUID) -> bool:
-    row = conn.execute(
-        "select 1 from app.collections where id = %s and status = 'PROCESSING'"
-        " and current_attempt_id = %s",
-        (collection_id, attempt_id),
-    ).fetchone()
-    return row is not None
 
 
 def insert_items(conn: Conn, collection_id: uuid.UUID, output: ExtractionOutput) -> None:

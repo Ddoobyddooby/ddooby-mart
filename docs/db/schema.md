@@ -511,7 +511,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 ## 5.3 AI 추출: 수집 처리 상태·추출 후보 (T13, 2026-12-21)
 
-> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰 1차 수정 중. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
+> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰·재리뷰 반영 후 main 병합. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
 
 **수집(`collections`) 상태 확장**: `UPLOADING`·`UPLOADED`·`CANCELLED` + `PROCESSING`·`PENDING_REVIEW`·`FAILED`(`collections_status_known`).
 
@@ -559,7 +559,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 ## 5.4 AI 추출 안정화: 시도·재시도·만료·비용 원장 (T14a, 2026-12-22)
 
-> 상태: 구현(2026-12-22, claude-2), 리뷰 전. DB 테스트는 CI api-db에서 확인 필요(이 PC에 DB 없음). 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.8절](../api/contract.md). migration [`20261222090000_t14a_extraction_recovery.sql`](../../supabase/migrations/20261222090000_t14a_extraction_recovery.sql). 테스트 `tests/db/test_extraction_recovery_api.py`·`test_extraction_api.py`, 단위 `tests/test_extraction_budget.py`·`test_extraction_provider.py`
+> 상태: 구현(2026-12-22, claude-2). CI api-db 통과(run 50738132022), 듀얼 리뷰 1차 수정 중. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.8절](../api/contract.md). migration [`20261222090000_t14a_extraction_recovery.sql`](../../supabase/migrations/20261222090000_t14a_extraction_recovery.sql). 테스트 `tests/db/test_extraction_recovery_api.py`·`test_extraction_api.py`, 단위 `tests/test_extraction_budget.py`·`test_extraction_provider.py`
 
 **시도 `extraction_attempts`**(새 표): `PROCESSING` 전이 1회 = 1행.
 
@@ -595,13 +595,14 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `attempt_id`·`call_no` | FK 시도 RESTRICT, `unique (attempt_id, call_no)`, `call_no` 1(기본)·2(대체) |
 | `budget_month` | FK `ai_budget_months` RESTRICT, 인덱스 |
 | `model`·`reserved_micro` | 예약한 모델·최대 예상액 |
-| `status` | `RESERVED` → `SETTLED`(비용 확정) 또는 `RELEASED`(호출 안 함·보내지 않음). 조건부 갱신이라 같은 정산이 두 번 반영되지 않는다 |
-| `input_tokens`·`output_tokens`·`cost_micro`·`settled_at` | `cost_micro` ⇔ `SETTLED`, `settled_at` null ⇔ `RESERVED`(`ai_usage_logs_status_consistent`). 키·이미지·응답은 저장하지 않는다 |
+| `status` | `RESERVED` → (`APPROVED`: 대체 호출 송신 승인, 수집 행 잠금 안에서) → `SETTLED`(비용 확정) 또는 `RELEASED`(호출 안 함·보내지 않음). 조건부 갱신이라 같은 정산이 두 번 반영되지 않는다 |
+| `input_tokens`·`output_tokens`·`cost_micro`·`settled_at` | `cost_micro` ⇔ `SETTLED`, `settled_at` null ⇔ `RESERVED`·`APPROVED`(`ai_usage_logs_status_consistent`). 키·이미지·응답은 저장하지 않는다 |
 
-- 원장 불변식(앱이 지킨다, 같은 트랜잭션): `reserved_micro` = 그 달 `RESERVED` 행 예약액 합, `used_micro` = `SETTLED` 행 비용 합. DB 트리거로 강제하지는 않았다
+- 원장 불변식(앱이 지킨다, 같은 트랜잭션): `reserved_micro` = 그 달 `RESERVED`·`APPROVED` 행 예약액 합, `used_micro` = `SETTLED` 행 비용 합. DB 트리거로 강제하지는 않았다
 - 시도 행의 끝 4열을 한 번만 채우는 것, `PROCESSING`에서 `current_attempt_id`를 채우는 것도 트리거가 아니라 **앱 트랜잭션이 지킨다**(실행 역할의 열 권한으로 범위만 좁힘)
 - `budget_month`는 앱이 넘긴 시각(운영은 DB `now()`)을 `at time zone 'Asia/Seoul'`로 바꿔 계산한다. 세션 시간대와 무관
-- 결과 불명·만료 시도의 예약은 `RESERVED`로 남는다(사용으로 본다). 늦게 온 응답의 정산은 만료 뒤에도 허용
+- 만료(수집 행 잠금 안)는 보내지 않은 것이 확실한 예약을 같은 트랜잭션에서 해제한다: `called = false` 시도는 전부, 호출한 시도는 `RESERVED` 대체 예약. 보냈을 수 있는 기본 예약·`APPROVED` 대체 예약은 남는다(사용으로 본다). 늦게 온 응답의 정산은 만료 뒤에도 허용
+- 잠금 순서: 수집 → 호출 기록 → 월 원장(만료·승인), 호출 기록 → 월 원장(정산·해제). 순환 없음
 
 **권한**: `collections` UPDATE `current_attempt_id`. 시도: SELECT, INSERT(`id`·`collection_id`·`budget_month`), UPDATE(`called`·`key_fingerprint`·끝 4열). 원장: SELECT, INSERT(`month`), UPDATE(두 금액). 호출 기록: SELECT, INSERT(시도·호출·월·모델·예약액), UPDATE(상태·토큰·비용·정산 시각). DELETE 없음. 세 표 RLS·정책 `app_api_all`.
 

@@ -82,6 +82,9 @@ class Extraction(BaseModel):
     )
     processing_started_at: UtcTimestamp | None
     processed_at: UtcTimestamp | None
+    current_attempt_id: uuid.UUID | None = Field(
+        description="현재(또는 마지막) 시도. 재시도·되돌리기 요청의 attempt_id로 그대로 보낸다"
+    )
     attempts_used: int = Field(
         description="외부 호출까지 간 시도 수(관문 차단·되돌리기는 세지 않음)"
     )
@@ -89,6 +92,15 @@ class Extraction(BaseModel):
     attempts: list[ExtractionAttempt] = Field(description="시도 기록(오래된 순). 이전 사유·모델")
     document: ExtractedDocument | None = Field(description="PENDING_REVIEW일 때만")
     items: list[ExtractedItem]
+
+
+class AttemptRef(BaseModel):
+    attempt_id: uuid.UUID | None = Field(
+        description=(
+            "요청이 본 현재 시도(추출 상태의 current_attempt_id, 없으면 null). 잠금 안의 현재 "
+            "시도와 다르면 409 attempt_mismatch"
+        )
+    )
 
 
 class AiUsage(BaseModel):

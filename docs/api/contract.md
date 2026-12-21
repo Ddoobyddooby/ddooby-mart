@@ -982,7 +982,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 ## 5.8 AI 추출 안정화: 재시도·되돌리기·만료·비용 한도 (T14a, 2026-12-21 사용자 결정 + claude-main 확정)
 
-> 상태: 구현(2026-12-22, claude-2), 리뷰 전. DB 테스트는 CI api-db에서 확인 필요(이 PC에 DB 없음). 사용자 결정(2026-12-21): 재시도는 관리자 수동만·수집당 시도 총 3회, `PROCESSING` 10분 초과 → `FAILED expired`, KST 달력 월 `AI_MONTHLY_BUDGET_USD` 예약 → 실제 토큰 정산·초과면 새 추출 거부·관리자 우회 없음. claude-main 확정(TASKS T14, 중간 보고 설계안 승인): 외부 호출까지 간 시도만 셈, 관문 차단은 되돌리기, `auth_error`는 키 지문이 바뀐 때만, 워커 없이 요청에서 조건부 만료, 시도 식별자로 늦은 응답 거부, micro-USD 올림·단가 코드 상수·예산 없으면 503, 귀속 월 = 시도 시작 KST 월, 결과 불명·만료 예약은 사용으로 봄, 4xx·5xx 응답(사용량 없음)도 예약액을 사용으로 봄, 외부 호출 중 DB 연결 없음, 만료는 수집 상세 GET에도. 테스트 전략 [codex-main](../../.codex-out/T14-test-plan.md) T14a. 구현 `app/modules/extraction/`(`budget.py` 새로)·`app/db/connection.py`(`Connector`), migration `20261222090000_t14a_extraction_recovery.sql`(schema 5.4), 테스트 `tests/test_extraction_budget.py`·`tests/db/test_extraction_recovery_api.py`
+> 상태: 구현(2026-12-22, claude-2). CI api-db 통과(run 50738132022), 듀얼 리뷰 1차 수정 중(재시도 대상 시도 ID, 조회 스냅샷, 대체 송신 승인·만료 직렬화, 미송신 시도 예약 해제 — claude-main 결정). 사용자 결정(2026-12-21): 재시도는 관리자 수동만·수집당 시도 총 3회, `PROCESSING` 10분 초과 → `FAILED expired`, KST 달력 월 `AI_MONTHLY_BUDGET_USD` 예약 → 실제 토큰 정산·초과면 새 추출 거부·관리자 우회 없음. claude-main 확정(TASKS T14, 중간 보고 설계안 승인): 외부 호출까지 간 시도만 셈, 관문 차단은 되돌리기, `auth_error`는 키 지문이 바뀐 때만, 워커 없이 요청에서 조건부 만료, 시도 식별자로 늦은 응답 거부, micro-USD 올림·단가 코드 상수·예산 없으면 503, 귀속 월 = 시도 시작 KST 월, 결과 불명 예약은 사용으로 봄(외부 호출 전 시도는 만료 때 해제, 리뷰 1차), 4xx·5xx 응답(사용량 없음)도 예약액을 사용으로 봄, 외부 호출 중 DB 연결 없음, 만료는 수집 상세 GET에도. 테스트 전략 [codex-main](../../.codex-out/T14-test-plan.md) T14a. 구현 `app/modules/extraction/`(`budget.py` 새로)·`app/db/connection.py`(`Connector`), migration `20261222090000_t14a_extraction_recovery.sql`(schema 5.4), 테스트 `tests/test_extraction_budget.py`·`tests/db/test_extraction_recovery_api.py`
 
 ### 5.8.1 상태 전이
 
@@ -1004,7 +1004,8 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 - **시도 한도**: 관문을 통과해 외부 호출까지 간 시도(`called`)만 센다. 수집당 3회. 구조 오류 → 대체 모델은 같은 시도의 두 번째 호출이라 1회다. 4번째는 409 `attempts_exhausted`(되돌린 뒤 시작도 같다). DB 전이 트리거도 같은 조건으로 막는다
 - **이전 시도 기록**: 시도마다 `extraction_attempts` 한 행(시작·끝·`called`·결과·사유·모델). 수집 행의 `failure_reason`·`extraction_model`·`processed_at`은 **현재 시도만** 보여 준다 — 재시도로 `PROCESSING`이 되면 비운다. 이전 사유·모델은 응답의 `attempts`(오래된 순)로 본다
-- 동시 재시도·시작: 수집 행 `FOR UPDATE` 안에서 판정·전이하므로 한 요청만 이긴다. 진 요청은 409(`not_retryable`·`not_extractable`), 관문·외부 호출 0회
+- 동시 재시도·시작: 수집 행 `FOR UPDATE` 안에서 판정·전이하므로 한 요청만 이긴다. 진 요청은 409(`not_retryable`·`not_extractable`·`attempt_mismatch`), 관문·외부 호출 0회
+- **재시도 대상 시도**(리뷰 1차 S1): 재시도·되돌리기 요청 본문 `{"attempt_id": uuid | null}`(필수, null은 명시)에 화면이 본 `current_attempt_id`를 그대로 보낸다. 잠금 안에서 현재 시도와 다르면 **판정·예약 전에** 409 `attempt_mismatch`. 같은 실패에 대한 두 번째 요청은 그 사이 첫 요청이 새 시도 B로 전이하고 곧바로 다시 실패했어도 B의 실패를 재시도하지 않는다. 다시 하려면 최신 상태(B)를 읽고 B로 요청한다. 현재 시도가 없는 행(시도 기록 전 T13 행, 되돌린 뒤)은 `null`로 맞춘다 — 첫 전이 뒤에는 현재 시도가 생기므로 같은 `null` 요청을 다시 쓸 수 없다. 대조는 다른 판정보다 먼저다(없는 수집은 404)
 
 ### 5.8.2 시작·재시도 처리 순서(5.7.1 대체)
 
@@ -1013,11 +1014,11 @@ PROCESSING ──10분 초과──▶ FAILED expired
 3. 커밋 뒤 관문(`allowed_statuses={"PROCESSING"}`). 차단이면 예약 전부 해제, `FAILED` + 차단 사유(외부 호출 0회, 시도 차감 없음)
 4. (트랜잭션) 수집이 **아직 이 시도로** `PROCESSING`인지 잠금 안에서 확인하고 `called = true`·키 지문 기록. 아니면(만료·다른 시도) 예약 해제, 호출 없음
 5. **DB 연결을 닫고** 기본 모델 호출. 호출이 끝날 때마다 새 연결로 그 호출을 정산(5.8.4)
-6. 구조 오류면 대체 호출 **전에** 새 연결로 만료를 판정하고 이 시도가 아직 현재인지 본다. 아니면 대체 호출하지 않고 결과를 버린다
+6. 구조 오류면 대체 호출 **전에** 새 연결의 한 트랜잭션에서 만료를 판정하고, 수집 행을 잠가 이 시도가 아직 현재인지 본 뒤 대체 예약을 **`APPROVED`(송신 승인)** 로 바꾼다. 만료도 같은 수집 행 잠금을 잡으므로 둘은 줄을 선다: 만료가 먼저면 승인 0건이고 대체 예약은 만료가 해제한다(대체 호출하지 않고 결과를 버린다). 승인이 먼저면 대체 호출은 진행 중으로 보고 그 뒤 만료돼도 예약을 해제하지 않으며 호출 결과로 정산한다(결과 저장은 시도 대조로 거부). **승인 뒤 실제 송신까지의 간격은 DB 확인으로 없앨 수 없다**(그 사이 만료돼도 승인한 호출은 나간다)
 7. 새 연결로 쓰지 않은 예약(대체 불필요 등)을 해제하고, 수집이 이 시도로 `PROCESSING`일 때만(`current_attempt_id` 대조, 행 잠금) 후보 저장 + `PENDING_REVIEW` 또는 `FAILED`. 아니면 덮어쓰지 않고 로그(`ai_result_discarded`·`ai_failure_not_recorded`)
 
 - 예상 밖 예외(5.7.1)는 그대로 500/503이고 `PROCESSING`에 남는다 → 10분 뒤 만료. 정산하지 못한 예약은 해제하지 않는다(사용으로 본다)
-- 전이·예약 트랜잭션의 COMMIT 결과를 모르면(연결 끊김) 503 `DATABASE_UNAVAILABLE`, 관문·외부 호출 없음. 실제로 커밋됐으면 `PROCESSING` + 예약이 남아 10분 뒤 만료되고 예약은 사용으로 본다. 커밋되지 않았으면 아무것도 남지 않는다
+- 전이·예약 트랜잭션의 COMMIT 결과를 모르면(연결 끊김) 503 `DATABASE_UNAVAILABLE`, 관문·외부 호출 없음. 실제로 커밋됐으면 `PROCESSING` + 예약이 남고, 10분 뒤 만료 때 외부 호출 전(`called = false`)이므로 예약을 해제한다. 커밋되지 않았으면 아무것도 남지 않는다
 - 시도 행 불변·`current_attempt_id` 채움·원장 합계는 DB 트리거가 아니라 **앱 트랜잭션이 지킨다**(schema 5.4)
 - 외부 호출 중 DB 연결을 쥐지 않으므로 느린 응답이 연결·잠금을 붙잡지 않는다. 배포 프록시의 요청 시간 제한(최대 약 2×125초 대기)은 배포 단계에서 확인 필요
 
@@ -1040,7 +1041,8 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 보내지 않음(연결 실패·연결 시간 초과·풀 대기 초과) | 예약 해제(0원) |
 | 보냈는데 사용량 없음(HTTP 4xx·5xx, 본문이 JSON 아님, 송신 뒤 끊김·읽기 시간 초과) | **예약액을 쓴 것으로 본다**. 오류 응답이 실제로 과금되는지는 확인 필요(과금되지 않으면 보수적으로 더 막는 쪽) |
 | 대체 호출을 하지 않음 | 대체 예약 해제 |
-| 결과 불명(정산 전에 예외·연결 끊김)·만료 | 예약을 **해제하지 않는다**(사용으로 본다) |
+| 결과 불명(정산 전에 예외·연결 끊김)·만료 | 보냈을 수 있는 호출(기본 호출 표시 뒤의 기본 예약, `APPROVED` 대체 예약)은 **해제하지 않는다**(사용으로 본다) |
+| 만료 때 보내지 않은 것이 확실한 예약 | 해제(만료와 같은 트랜잭션): 외부 호출 전 시도(`called = false`, 관문 단계 예외·커밋 불명 등)는 전부, 호출한 시도는 승인 전(`RESERVED`) 대체 예약. claude-main 결정(리뷰 1차 S3-1) |
 
 - 귀속 월은 시도 시작 시각의 KST 월이다(`timestamptz`를 Asia/Seoul로 바꿔 계산하므로 DB 세션 시간대와 무관. 기준 시각은 앱의 `service.clock`, 운영에서는 DB `now()`). 월을 넘겨 끝난 호출·대체 호출도 시작 달에서 정산한다(새 달에서 차감·해제하지 않는다). 말일 23:59:59 / 1일 00:00:00 KST 경계는 DB 테스트로 확인
 - 설정: `AI_PROVIDER=openai`는 `AI_MONTHLY_BUDGET_USD`가 유한한 양수(1 micro 이상)이고 기본·대체 모델 모두 단가가 있을 때만 켜진다. 미설정·0 이하·NaN·무한대·단가 없는 모델이면 **상태를 바꾸기 전에** 503 `AI_UNAVAILABLE`(무제한으로 처리하지 않는다). 숫자가 아닌 문자열은 설정 읽기에서 실패한다(기동 거부). Mock은 비용 회계를 하지 않는다
@@ -1050,14 +1052,15 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 요청 | 성공 | 오류 |
 |---|---|---|
 | `POST /admin/collections/{id}/extraction` | 200 추출 상태 | 5.7.5 + 409 `attempts_exhausted`·`budget_exceeded` |
-| `POST /admin/collections/{id}/extraction/retry` | 200 추출 상태(`PENDING_REVIEW`·`FAILED`, 만료·교체된 경우 `PROCESSING`) | 404 · 409 `not_retryable`·`revert_required`·`key_unchanged`·`attempts_exhausted`·`budget_exceeded`·`retry` · 503 `AI_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
-| `POST /admin/collections/{id}/extraction/revert` | 200 추출 상태(`UPLOADED`, 처리 열 null) | 404 · 409 `not_revertible`·`retry` · 503 `DATABASE_UNAVAILABLE` |
+| `POST /admin/collections/{id}/extraction/retry` | 200 추출 상태(`PENDING_REVIEW`·`FAILED`, 만료·교체된 경우 `PROCESSING`) | 404 · 409 `attempt_mismatch`·`not_retryable`·`revert_required`·`key_unchanged`·`attempts_exhausted`·`budget_exceeded`·`retry` · 422(본문) · 503 `AI_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
+| `POST /admin/collections/{id}/extraction/revert` | 200 추출 상태(`UPLOADED`, 처리 열 null) | 404 · 409 `attempt_mismatch`·`not_revertible`·`retry` · 422(본문) · 503 `DATABASE_UNAVAILABLE` |
 | `GET /admin/ai-usage` | 200 `{month: "YYYY-MM", budget_micro: int \| null, reserved_micro, used_micro}`(이번 KST 달) | — |
 
 - 시작·재시도는 AI 설정 확인(503 `AI_UNAVAILABLE`)이 수집 존재·상태 확인(404·409)보다 먼저다(5.7.1과 같은 순서, 설정은 요청 의존성). 되돌리기는 AI 설정을 보지 않는다
 - 추출 상태(5.7.5)에 더한 필드: `attempts_used`(외부 호출까지 간 시도 수), `attempts_limit`(3), `attempts: [{id, started_at, finished_at, called, outcome, failure_reason, extraction_model}]`(오래된 순, 처리 중·결과 불명은 끝 필드 null). `failure_reason` 열거에 `expired` 추가
 - `budget_micro`는 OpenAI 경로의 유효한 설정이 있을 때만 값, 아니면 null(그때 실호출은 503). F-10 대시보드는 나중
-- 조회 일관성(5.7.5)은 그대로: `PENDING_REVIEW`에서 나가는 전이가 없으므로 첫 조회가 `PENDING_REVIEW`일 때만 후보를 읽는다. `attempts`는 별도 SELECT라 동시에 끝난 시도의 끝 필드가 수집 상태보다 앞설 수 있다
+- 요청 본문(재시도·되돌리기): `{"attempt_id": uuid | null}` 필수(빠지면 422). 응답에 `current_attempt_id`(현재 또는 마지막 시도, 없으면 null)를 더했다
+- 조회는 **한 스냅샷**(REPEATABLE READ 읽기 트랜잭션)으로 수집·`attempts_used`·`attempts`·후보를 읽는다. 그 사이 다른 요청이 호출 표시·완료·재시도를 커밋해도 한 응답 안에서 섞이지 않는다(리뷰 1차 S2)
 
 ### 5.8.6 이 절이 남긴 것
 

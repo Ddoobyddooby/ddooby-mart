@@ -22,7 +22,7 @@ from app.modules.collection.storage import StorageDep
 from app.modules.extraction import service
 from app.modules.extraction.budget import budget_for, key_fingerprint
 from app.modules.extraction.provider import MockExtractor, OpenAIExtractor
-from app.modules.extraction.schemas import AiUsage, Extraction
+from app.modules.extraction.schemas import AiUsage, AttemptRef, Extraction
 from app.modules.extraction.service import Setup
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,7 @@ START_409 = (
 )
 RETRY_409 = (
     "FAILED가 아님·재시도 불가 사유 (not_retryable), 관문 차단 사유 (revert_required), "
+    "요청이 본 시도와 현재 시도가 다름 (attempt_mismatch), "
     "auth_error인데 키가 그대로 (key_unchanged), 시도 3회 소진 (attempts_exhausted), "
     "이번 달 비용 한도 (budget_exceeded), 동시 요청 충돌 (retry)"
 )
@@ -104,9 +105,15 @@ def admin_start_extraction(
     responses=error_responses({404: NOT_FOUND, 409: RETRY_409, 503: AI_503}),
 )
 def admin_retry_extraction(
-    connect: ConnectorDep, storage: StorageDep, setup: SetupDep, collection_id: uuid.UUID
+    connect: ConnectorDep,
+    storage: StorageDep,
+    setup: SetupDep,
+    collection_id: uuid.UUID,
+    body: AttemptRef,
 ) -> Extraction:
-    return Extraction.model_validate(service.retry(connect, storage, setup, collection_id))
+    return Extraction.model_validate(
+        service.retry(connect, storage, setup, collection_id, body.attempt_id)
+    )
 
 
 @admin_router.post(
@@ -116,12 +123,17 @@ def admin_retry_extraction(
     responses=error_responses(
         {
             404: NOT_FOUND,
-            409: "관문 차단 사유의 FAILED가 아님 (not_revertible), 동시 요청 충돌 (retry)",
+            409: (
+                "관문 차단 사유의 FAILED가 아님 (not_revertible), "
+                "요청이 본 시도와 현재 시도가 다름 (attempt_mismatch), 동시 요청 충돌 (retry)"
+            ),
         }
     ),
 )
-def admin_revert_extraction(connect: ConnectorDep, collection_id: uuid.UUID) -> Extraction:
-    return Extraction.model_validate(service.revert(connect, collection_id))
+def admin_revert_extraction(
+    connect: ConnectorDep, collection_id: uuid.UUID, body: AttemptRef
+) -> Extraction:
+    return Extraction.model_validate(service.revert(connect, collection_id, body.attempt_id))
 
 
 @admin_router.get(

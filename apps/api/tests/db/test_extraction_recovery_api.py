@@ -73,12 +73,30 @@ def budget(limit: int) -> Budget:
     return Budget(limit, {"main": PRICE, "fb": PRICE})
 
 
-def retry(env: Env, cid: str):
-    return env.client.post(f"{C}/{cid}/extraction/retry")
+def current_attempt(env: Env, cid: str) -> uuid.UUID | None:
+    """수집의 현재 시도(관리자 화면이 응답에서 읽는 값). 부작용 없이 DB에서 직접 읽는다."""
+    with env.migration_connect() as conn:
+        row = conn.execute(
+            "select current_attempt_id from app.collections where id = %s", (cid,)
+        ).fetchone()
+    return None if row is None else cast(uuid.UUID | None, row[0])
 
 
-def revert(env: Env, cid: str):
-    return env.client.post(f"{C}/{cid}/extraction/revert")
+LATEST = object()  # 요청 직전의 현재 시도를 보낸다
+
+
+def _ref(env: Env, cid: str, attempt: object) -> dict[str, str | None]:
+    if attempt is LATEST:
+        attempt = current_attempt(env, cid)
+    return {"attempt_id": None if attempt is None else str(attempt)}
+
+
+def retry(env: Env, cid: str, attempt: object = LATEST):
+    return env.client.post(f"{C}/{cid}/extraction/retry", json=_ref(env, cid, attempt))
+
+
+def revert(env: Env, cid: str, attempt: object = LATEST):
+    return env.client.post(f"{C}/{cid}/extraction/revert", json=_ref(env, cid, attempt))
 
 
 def failed_with(env: Env, reason: str) -> str:
@@ -268,6 +286,7 @@ def test_concurrent_retry_has_one_winner(env: Env) -> None:
                 real_storage(),
                 Setup(mock, Models("main", None)),
                 uuid.UUID(cid),
+                None,
             )
         except Exception as exc:
             errors.append(exc)
@@ -433,11 +452,12 @@ class Superseding:
         self.calls.append(model)
         if len(self.calls) == 1:
             cid = uuid.UUID(self.cid)
+            a = current_attempt(self.env, self.cid)
             with api_conn(self.env) as conn:
                 with conn.transaction():
                     later = datetime.now(UTC) + timedelta(hours=1)
                     assert extraction_repository.expire(cast(Any, conn), cid, later) == 1
-                b = service.begin_attempt(cast(Any, conn), self.setup_b, cid, True)
+                b = service.begin_attempt(cast(Any, conn), self.setup_b, cid, True, a)
                 self.b_attempt.append(b.id)
         return self.replies[len(self.calls) - 1]
 
@@ -562,7 +582,8 @@ def test_settlement_per_call(
 def test_unknown_result_keeps_reservation_as_used(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """호출 뒤 예상 밖 예외(500)·만료: 예약은 해제하지 않고 남긴다(사용으로 본다)."""
+    """호출 뒤 예상 밖 예외(500)·만료: 보냈을 수 있는 기본 호출 예약은 남기고(사용으로 본다),
+    승인 전 대체 예약만 만료가 해제한다."""
     cid, _ = ready_flyer(env)
     reserved, used = ledger(env)
 
@@ -577,7 +598,8 @@ def test_unknown_result_keeps_reservation_as_used(
     assert ledger(env) == (reserved + 2 * ONE_CALL, used)
     at(monkeypatch, started_at(env, cid) + timedelta(minutes=11))
     assert env.client.get(f"{C}/{cid}/extraction").json()["failure_reason"] == "expired"
-    assert ledger(env) == (reserved + 2 * ONE_CALL, used)  # 만료도 예약을 풀지 않는다
+    assert [(u[1], u[2]) for u in usage_rows(env, cid)] == [(1, "RESERVED"), (2, "RELEASED")]
+    assert ledger(env) == (reserved + ONE_CALL, used)
 
 
 def test_reservations_for_the_last_balance_are_serialized(env: Env) -> None:
@@ -808,7 +830,7 @@ def test_reservation_commit_unknown_never_sends(
 ) -> None:
     """전이·예약 트랜잭션의 COMMIT 응답을 잃으면 503, 관문·외부 호출 0회.
 
-    실제로 커밋됐으면 PROCESSING + 예약이 남고(만료 뒤에도 사용으로 본다),
+    실제로 커밋됐으면 PROCESSING + 예약이 남고 만료 때 해제된다(외부 호출 전, called = false),
     커밋되지 않았으면 아무것도 남지 않는다."""
     real = service.begin_attempt
     gate_calls: list[uuid.UUID] = []
@@ -842,4 +864,283 @@ def test_reservation_commit_unknown_never_sends(
     assert ledger(env) == (before[0] + 2 * ONE_CALL, before[1])
     at(monkeypatch, started_at(env, cid) + timedelta(minutes=11))
     assert env.client.get(f"{C}/{cid}/extraction").json()["failure_reason"] == "expired"
-    assert ledger(env) == (before[0] + 2 * ONE_CALL, before[1])  # 만료도 예약을 풀지 않는다
+    assert [(u[1], u[2]) for u in usage_rows(env, cid)] == [(1, "RELEASED"), (2, "RELEASED")]
+    assert ledger(env) == before
+
+
+# ═════════════════════════════ 리뷰 1차: 같은 실패에 대한 중복 재시도 ═════════════════════════════
+
+
+@pytest.mark.parametrize("fast_failure", ["rate_limit", "timeout"])
+def test_duplicate_retry_of_same_failure_is_refused(
+    env: Env, monkeypatch: pytest.MonkeyPatch, fast_failure: FailureReason
+) -> None:
+    """같은 화면의 재시도 두 건: 요청 2가 만료 판정 직후 멈춘 사이 요청 1이 B로 전이하고
+    바로 실패해도 요청 2는 B의 실패를 재시도하지 않는다(409 attempt_mismatch,
+    예약·관문·호출 0). B를 새로 읽은 뒤 명시적인 3번째 시도는 된다."""
+    cid, _ = ready_flyer(env)
+    plan = budget(10**12)
+    mock = MockExtractor([MockFailure("timeout"), MockFailure(fast_failure), response(item())])
+    real_gate = service.load_ai_inputs
+    gate_calls: list[uuid.UUID] = []
+
+    def gate(conn: Any, storage: Any, collection_id: uuid.UUID, **kw: Any) -> Any:
+        gate_calls.append(collection_id)
+        return real_gate(conn, storage, collection_id, **kw)
+
+    monkeypatch.setattr(service, "load_ai_inputs", gate)
+    app = cast(Any, env.client.app)
+    from app.modules.extraction.router import get_setup
+
+    app.dependency_overrides[get_setup] = lambda: Setup(mock, Models("main", None), plan)
+    try:
+        assert start(env, cid).json()["failure_reason"] == "timeout"  # 시도 A, 1회
+        a = current_attempt(env, cid)
+        assert a is not None
+
+        paused, resume = threading.Event(), threading.Event()
+        real_expire = service.expire_stale
+        errors: list[Exception] = []
+        second: list[threading.Thread] = []
+
+        def expire_then_pause(conn: Any, collection_id: Any) -> int:
+            count = real_expire(conn, collection_id)
+            if second and threading.current_thread() is second[0]:
+                paused.set()
+                assert resume.wait(10)
+            return count
+
+        def request_two() -> None:
+            try:
+                service.retry(
+                    Connector(env.api_login.url),
+                    real_storage(),
+                    Setup(mock, Models("main", None), plan),
+                    uuid.UUID(cid),
+                    a,
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        monkeypatch.setattr(service, "expire_stale", expire_then_pause)
+        second.append(threading.Thread(target=request_two))
+        second[0].start()
+        assert paused.wait(10)
+        first = retry(env, cid, a).json()  # 요청 1: B로 전이 → 바로 실패
+        assert first["failure_reason"] == fast_failure and first["attempts_used"] == 2
+        resume.set()
+        second[0].join(10)
+        assert len(errors) == 1 and getattr(errors[0], "status_code", None) == 409
+        detail = cast(Any, errors[0]).details[0]
+        assert detail.type == "attempt_mismatch"
+        assert len(mock.calls) == 2 and len(gate_calls) == 2
+        assert len(attempt_rows(env, cid)) == 2 and len(usage_rows(env, cid)) == 4
+        assert status_of(env, cid) == ("FAILED", fast_failure)
+
+        b = current_attempt(env, cid)
+        assert b is not None and b != a
+        assert err(retry(env, cid, a)) == (409, "CONFLICT", "attempt_mismatch")  # 옛 화면
+        third = retry(env, cid, b).json()  # B를 새로 읽은 뒤 명시적 3번째
+    finally:
+        del app.dependency_overrides[get_setup]
+    assert third["status"] == "PENDING_REVIEW" and third["attempts_used"] == 3
+    assert third["current_attempt_id"] == str(current_attempt(env, cid))
+    assert len(mock.calls) == 3
+
+
+def test_attempt_ref_for_rows_without_attempt_and_revert(env: Env) -> None:
+    """현재 시도가 없는 행(옛 T13 행·되돌린 뒤)은 null로 맞춘다. 되돌리기도 같은 대조를 한다."""
+    cid = failed_with(env, "timeout")  # current_attempt_id null
+    other = uuid.uuid4()
+    with extractor(env, response(item())) as mock:
+        assert err(retry(env, cid, other)) == (409, "CONFLICT", "attempt_mismatch")
+        assert mock.calls == []
+        assert retry(env, cid, None).json()["status"] == "PENDING_REVIEW"
+    gate = failed_with(env, "redaction_required")
+    assert err(revert(env, gate, other)) == (409, "CONFLICT", "attempt_mismatch")
+    assert revert(env, gate, None).json()["status"] == "UPLOADED"
+    body = env.client.post(f"{C}/{gate}/extraction/revert", json={})
+    assert body.status_code == 422  # attempt_id는 필수(null은 명시)
+
+
+# ═════════════════════════════ 리뷰 1차: 조회 스냅샷 ═════════════════════════════
+
+
+def _processing_attempt(env: Env, cid: str, called: bool) -> uuid.UUID:
+    with api_conn(env) as conn:
+        a = service.begin_attempt(
+            cast(Any, conn), Setup(MockExtractor(), Models("main", None)), uuid.UUID(cid), False
+        )
+        if called:
+            extraction_repository.mark_called(cast(Any, conn), a.id, None)
+    return a.id
+
+
+@pytest.mark.parametrize("event", ["called", "finished", "retried"])
+def test_read_is_one_snapshot(env: Env, monkeypatch: pytest.MonkeyPatch, event: str) -> None:
+    """수집을 읽은 뒤 시도 이력을 읽기 전에 다른 연결이 호출 표시·완료·재시도를 커밋해도
+    응답은 섞이지 않는다."""
+    cid, _ = ready_flyer(env)
+    collection = uuid.UUID(cid)
+    a = _processing_attempt(env, cid, called=event != "called")
+    if event == "retried":
+        with api_conn(env) as conn:
+            assert extraction_repository.mark_failed(cast(Any, conn), collection, a, "timeout", "m")
+
+    def commit_event() -> None:
+        with api_conn(env) as conn:
+            c = cast(Any, conn)
+            if event == "called":
+                extraction_repository.mark_called(c, a, None)
+            elif event == "finished":
+                assert extraction_repository.mark_failed(c, collection, a, "timeout", "m")
+            else:
+                setup = Setup(MockExtractor(), Models("main", None))
+                service.begin_attempt(c, setup, collection, True, a)
+
+    real = extraction_repository.attempts
+    fired: list[bool] = []
+
+    def attempts_after_event(conn: Any, collection_id: uuid.UUID) -> Any:
+        if not fired:
+            fired.append(True)
+            commit_event()
+        return real(conn, collection_id)
+
+    monkeypatch.setattr(extraction_repository, "attempts", attempts_after_event)
+    body = env.client.get(f"{C}/{cid}/extraction").json()
+    assert fired == [True]
+    attempts = body["attempts"]
+    assert body["attempts_used"] == sum(1 for x in attempts if x["called"])
+    assert body["current_attempt_id"] == str(a) and [x["id"] for x in attempts] == [str(a)]
+    if event == "called":
+        assert body["status"] == "PROCESSING" and body["attempts_used"] == 0
+    elif event == "finished":
+        assert body["status"] == "PROCESSING" and attempts[0]["outcome"] is None
+    else:
+        assert body["status"] == "FAILED" and attempts[0]["failure_reason"] == "timeout"
+    after = env.client.get(f"{C}/{cid}/extraction").json()  # 다음 조회는 커밋을 본다
+    assert after != body
+
+
+# ═════════════════════════════ 리뷰 1차: 대체 호출 승인 vs 만료 ═════════════════════════════
+
+
+def _later() -> datetime:
+    return datetime.now(UTC) + timedelta(hours=1)
+
+
+def _call_status(env: Env, cid: str, call_no: int) -> str:
+    return next(u[2] for u in usage_rows(env, cid) if u[1] == call_no)
+
+
+@pytest.mark.parametrize("expiry_first", [True, False])
+def test_fallback_approval_and_expiry_are_serialized(env: Env, expiry_first: bool) -> None:
+    """만료가 먼저면 대체 승인 0건(대체 예약은 만료가 해제), 승인이 먼저면 APPROVED로
+    진행 중 호출이라 만료가 해제하지 않고 그 호출의 실제 비용으로 정산한다.
+    어느 쪽이든 결과는 저장하지 않는다."""
+    cid, _ = ready_flyer(env)
+    collection = uuid.UUID(cid)
+    seen: list[str] = []
+
+    @dataclass
+    class Racing:
+        calls: list[str] = field(default_factory=list[str])
+
+        def request(self, images: typing.Sequence[AiImage], model: str) -> Reply:
+            self.calls.append(model)
+            expire_now = (len(self.calls) == 1) == expiry_first
+            if len(self.calls) == 2:
+                seen.append(_call_status(env, cid, 2))  # 승인 기록
+            if expire_now:
+                with api_conn(env) as conn, conn.transaction():
+                    assert extraction_repository.expire(cast(Any, conn), collection, _later()) == 1
+                seen.append(_call_status(env, cid, 2))  # 만료 직후 대체 예약
+            if len(self.calls) == 1:
+                return Reply(BROKEN, Usage(5, 0))
+            return Reply(response(item()), Usage(7, 0))
+
+    reserved, used = ledger(env)
+    racing = Racing()
+    app = cast(Any, env.client.app)
+    from app.modules.extraction.router import get_setup
+
+    app.dependency_overrides[get_setup] = lambda: Setup(
+        racing, Models("main", "fb"), budget(10**12)
+    )
+    try:
+        body = start(env, cid).json()
+    finally:
+        del app.dependency_overrides[get_setup]
+    assert body["status"] == "FAILED" and body["failure_reason"] == "expired"
+    assert body["items"] == []
+    settled = [(u[1], u[2], u[4]) for u in usage_rows(env, cid)]
+    if expiry_first:
+        assert racing.calls == ["main"] and seen == ["RELEASED"]
+        assert settled == [(1, "SETTLED", 5), (2, "RELEASED", None)]
+        assert ledger(env) == (reserved, used + 5)
+    else:
+        assert racing.calls == ["main", "fb"] and seen == ["APPROVED", "APPROVED"]
+        assert settled == [(1, "SETTLED", 5), (2, "SETTLED", 7)]
+        assert ledger(env) == (reserved, used + 12)
+
+
+def test_fallback_approval_waits_for_collection_lock(env: Env) -> None:
+    """승인은 수집 행 잠금을 잡는다: 다른 연결이 행을 쥐고 있으면 기다린다(만료와 같은 잠금)."""
+    cid, _ = ready_flyer(env)
+    collection = uuid.UUID(cid)
+    locked_at: list[float] = []
+
+    @dataclass
+    class Blocked:
+        calls: list[str] = field(default_factory=list[str])
+
+        def request(self, images: typing.Sequence[AiImage], model: str) -> Reply:
+            self.calls.append(model)
+            if len(self.calls) == 1:
+                holder = api_conn(env)
+                holder.execute("begin")
+                holder.execute("select 1 from app.collections where id = %s for update", (cid,))
+                locked_at.append(time.monotonic())
+                threading.Timer(0.5, lambda: (holder.execute("rollback"), holder.close())).start()
+                return Reply(BROKEN, Usage(5, 0))
+            # 승인(대체 호출 직전)은 잠금이 풀린 뒤에야 났다
+            assert time.monotonic() - locked_at[0] >= 0.45
+            return Reply(response(item()), Usage(7, 0))
+
+    blocked = Blocked()
+    app = cast(Any, env.client.app)
+    from app.modules.extraction.router import get_setup
+
+    app.dependency_overrides[get_setup] = lambda: Setup(
+        blocked, Models("main", "fb"), budget(10**12)
+    )
+    try:
+        assert start(env, cid).json()["status"] == "PENDING_REVIEW"
+    finally:
+        del app.dependency_overrides[get_setup]
+    assert blocked.calls == ["main", "fb"] and str(collection) == cid
+
+
+# ═════════════════════════════ 리뷰 1차: 보내지 않은 시도의 만료 ═════════════════════════════
+
+
+def test_expiry_releases_reservations_of_attempt_never_sent(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """관문 단계의 예상 밖 예외(called = false)로 끝난 시도는 만료 때 예약을 모두 해제한다."""
+
+    def crash(conn: Any, storage: Any, collection_id: uuid.UUID, **_: Any) -> Any:
+        raise RuntimeError("storage client crashed")
+
+    monkeypatch.setattr(service, "load_ai_inputs", crash)
+    cid, _ = ready_flyer(env)
+    reserved, used = ledger(env)
+    with extractor(env, budget=budget(10**12)) as mock:
+        assert start(env, cid).status_code == 500
+    assert mock.calls == [] and [r[1] for r in attempt_rows(env, cid)] == [False]
+    assert ledger(env) == (reserved + 2 * ONE_CALL, used)
+    at(monkeypatch, started_at(env, cid) + timedelta(minutes=11))
+    assert env.client.get(f"{C}/{cid}/extraction").json()["failure_reason"] == "expired"
+    assert [(u[1], u[2]) for u in usage_rows(env, cid)] == [(1, "RELEASED"), (2, "RELEASED")]
+    assert ledger(env) == (reserved, used)

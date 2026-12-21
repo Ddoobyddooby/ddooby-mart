@@ -10,7 +10,7 @@
    `called`를 기록한다
    (여기서부터 수집당 3회 한도에 센다)
 4. **DB 연결을 닫고** 기본 모델 1회. 호출마다 새 연결로 정산한다. 구조 오류일 때만 대체 모델 1회 —
-   그 전에 만료를 판정하고 이 시도가 아직 현재인지 본다(아니면 대체 호출하지 않는다)
+   그 전에 수집 행 잠금 안에서 만료를 판정하고 이 시도가 아직 현재일 때만 송신을 승인(APPROVED)한다
 5. 새 연결로 결과를 저장한다. 수집이 아직 **이 시도로** `PROCESSING`일 때만(만료 뒤 늦은 응답 거부)
 
 `FAILED`·`PENDING_REVIEW`로 바꿀 때 수집이 이 시도로 처리 중이 아니면 덮어쓰지 않고 로그만 남긴다.
@@ -199,12 +199,29 @@ def _reserve(
         repository.insert_reservation(conn, attempt_id, call_no, month, model, amount)
 
 
-def begin_attempt(conn: Conn, setup: Setup, collection_id: uuid.UUID, retry: bool) -> Attempt:
+def _check_attempt(row: Row, expected: uuid.UUID | None) -> None:
+    """요청이 본 현재 시도와 잠금 안의 현재 시도가 같아야 한다(같은 실패에 대한 중복 요청 차단).
+    시도 기록 전의 옛 행·되돌린 뒤처럼 현재 시도가 없으면 null로 맞춘다."""
+    if row["current_attempt_id"] != expected:
+        raise _conflict(
+            "attempt_mismatch", "그 사이 시도가 바뀌었습니다. 최신 상태를 다시 읽고 요청하세요."
+        )
+
+
+def begin_attempt(
+    conn: Conn,
+    setup: Setup,
+    collection_id: uuid.UUID,
+    retry: bool,
+    expected: uuid.UUID | None = None,
+) -> Attempt:
+    """시작(retry=False)·재시도(retry=True, `expected` = 요청이 본 현재 시도) 전이 + 예약."""
     with transient_errors(), conn.transaction():
         row = repository.lock_collection(conn, collection_id)
         if row is None:
             raise not_found()
         if retry:
+            _check_attempt(row, expected)
             _check_retry(row, setup)
         elif row["status"] != "UPLOADED":
             raise _not_extractable()
@@ -238,21 +255,28 @@ def start(
 
 
 def retry(
-    connect: Connect, storage: Storage, setup: Setup, collection_id: uuid.UUID
+    connect: Connect,
+    storage: Storage,
+    setup: Setup,
+    collection_id: uuid.UUID,
+    expected: uuid.UUID | None,
 ) -> dict[str, object]:
     with connect() as conn:
         expire_stale(conn, collection_id)
-        attempt = begin_attempt(conn, setup, collection_id, retry=True)
+        attempt = begin_attempt(conn, setup, collection_id, True, expected)
     return _run(connect, storage, setup, attempt)
 
 
-def revert(connect: Connect, collection_id: uuid.UUID) -> dict[str, object]:
+def revert(
+    connect: Connect, collection_id: uuid.UUID, expected: uuid.UUID | None
+) -> dict[str, object]:
     with connect() as conn:
         expire_stale(conn, collection_id)
         with transient_errors(), conn.transaction():
             row = repository.lock_collection(conn, collection_id)
             if row is None:
                 raise not_found()
+            _check_attempt(row, expected)
             if row["status"] != "FAILED" or row["failure_reason"] not in GATE_REASONS:
                 raise _conflict(
                     "not_revertible", "외부 전송 관문에서 막힌 FAILED만 되돌릴 수 있습니다."
@@ -307,9 +331,16 @@ def _process(
                 _settle(c, setup.budget, attempt, call_no, model, usage, sent)
 
     def may_fallback() -> bool:
-        with connect() as c:
-            expire_stale(c, cid)
-            return repository.is_current(c, cid, attempt.id)
+        # 만료와 대체 송신 승인을 같은 수집 행 잠금으로 줄 세운다. 만료가 먼저면 승인 0건
+        # (대체 예약은 만료가 해제), 승인이 먼저면 APPROVED로 남아 만료돼도 해제하지 않는다.
+        # 승인 뒤 실제 송신까지의 간격은 DB로 없앨 수 없다(contract 5.8.2)
+        with connect() as c, transient_errors(), c.transaction():
+            if repository.expire(c, cid, clock()):
+                logger.warning("ai_extraction_expired collection_id=%s count=1", cid)
+            if not repository.lock_current(c, cid, attempt.id):
+                return False
+            repository.approve_fallback(c, attempt.id)
+            return True
 
     outcome = run_models(setup.extractor, images, setup.models, settle, may_fallback)
     logger.info(
@@ -418,6 +449,14 @@ def get(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
 
 
 def _read(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
+    # 수집·사용 횟수·시도 이력·후보를 한 스냅샷으로 읽는다(그 사이 호출 표시·완료·재시도가 커밋돼도
+    # 섞이지 않게)
+    with transient_errors(), conn.transaction():
+        conn.execute("set transaction isolation level repeatable read")
+        return _read_snapshot(conn, collection_id)
+
+
+def _read_snapshot(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
     row = repository.get_extraction(conn, collection_id)
     if row is None:
         raise not_found()
@@ -430,9 +469,7 @@ def _read(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
             "promotion_end": row["extracted_promotion_end"],
         }
         document = {**values, "review_errors": review.document_errors(values)}
-    # 후보는 PENDING_REVIEW 전이와 같은 트랜잭션에서만 생기고 PENDING_REVIEW에서 나가는 전이는 없다
-    # (재시도는 FAILED에서만). 그래서 첫 조회가 PENDING_REVIEW일 때만 후보를 읽으면 두 SELECT가 다른
-    # 시점이어도 섞이지 않는다
+    # 후보는 PENDING_REVIEW 전이와 같은 트랜잭션에서만 생긴다. 같은 스냅샷이라 수집 상태와 맞는다
     items = (
         [
             {**item, "review_errors": review.item_errors(item)}

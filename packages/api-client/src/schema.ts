@@ -877,6 +877,14 @@ export interface components {
              */
             id: string;
         };
+        /** AttemptRef */
+        AttemptRef: {
+            /**
+             * Attempt Id
+             * @description 요청이 본 현재 시도(추출 상태의 current_attempt_id, 없으면 null). 잠금 안의 현재 시도와 다르면 409 attempt_mismatch
+             */
+            attempt_id: string | null;
+        };
         /**
          * Attributes
          * @description 허용 키만(그 외 키는 422). 값이 없으면 키를 생략하거나 null(저장할 때 뺀다).
@@ -1664,6 +1672,11 @@ export interface components {
              * Format: uuid
              */
             collection_id: string;
+            /**
+             * Current Attempt Id
+             * @description 현재(또는 마지막) 시도. 재시도·되돌리기 요청의 attempt_id로 그대로 보낸다
+             */
+            current_attempt_id: string | null;
             /** @description PENDING_REVIEW일 때만 */
             document: components["schemas"]["ExtractedDocument"] | null;
             /**
@@ -3748,7 +3761,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttemptRef"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3786,7 +3803,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description FAILED가 아님·재시도 불가 사유 (not_retryable), 관문 차단 사유 (revert_required), auth_error인데 키가 그대로 (key_unchanged), 시도 3회 소진 (attempts_exhausted), 이번 달 비용 한도 (budget_exceeded), 동시 요청 충돌 (retry) */
+            /** @description FAILED가 아님·재시도 불가 사유 (not_retryable), 관문 차단 사유 (revert_required), 요청이 본 시도와 현재 시도가 다름 (attempt_mismatch), auth_error인데 키가 그대로 (key_unchanged), 시도 3회 소진 (attempts_exhausted), 이번 달 비용 한도 (budget_exceeded), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3833,7 +3850,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttemptRef"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3871,7 +3892,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관문 차단 사유의 FAILED가 아님 (not_revertible), 동시 요청 충돌 (retry) */
+            /** @description 관문 차단 사유의 FAILED가 아님 (not_revertible), 요청이 본 시도와 현재 시도가 다름 (attempt_mismatch), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;

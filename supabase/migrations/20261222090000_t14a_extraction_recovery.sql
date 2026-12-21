@@ -107,15 +107,17 @@ create table app.ai_usage_logs (
   constraint ai_usage_logs_budget_month_fkey foreign key (budget_month)
     references app.ai_budget_months (month) on delete restrict,
   constraint ai_usage_logs_call_no_range check (call_no in (1, 2)),
-  constraint ai_usage_logs_status_known check (status in ('RESERVED', 'SETTLED', 'RELEASED')),
+  -- APPROVED: 대체 호출 송신을 수집 행 잠금 안에서 승인함(진행 중 호출, 만료돼도 해제하지 않는다)
+  constraint ai_usage_logs_status_known check (
+    status in ('RESERVED', 'APPROVED', 'SETTLED', 'RELEASED')),
   constraint ai_usage_logs_amounts check (
     reserved_micro >= 0 and (cost_micro is null or cost_micro >= 0)
     and (input_tokens is null or input_tokens >= 0)
     and (output_tokens is null or output_tokens >= 0)),
-  -- 정산(SETTLED)만 비용이 있다. 예약 중(RESERVED)만 정산 시각이 없다
+  -- 정산(SETTLED)만 비용이 있다. 예약 중(RESERVED·APPROVED)만 정산 시각이 없다
   constraint ai_usage_logs_status_consistent check (
     (cost_micro is not null) = (status = 'SETTLED')
-    and (settled_at is null) = (status = 'RESERVED'))
+    and (settled_at is null) = (status in ('RESERVED', 'APPROVED')))
 );
 comment on table app.ai_usage_logs is
   '모델 호출별 예약·정산(micro-USD). 키·이미지·응답은 저장하지 않는다 (T14a)';
