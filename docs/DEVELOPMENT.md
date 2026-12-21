@@ -221,8 +221,9 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 | 통합 web / api | 3000 / 8000 | 없음 |
 | claude-1 web / api | 3001 / 8001 | 없음 |
 | claude-2 web / api | 3002 / 8002 | 없음 |
-| codex-main(QA) web / api | 3003 / 8003 | 없음 |
+| codex-review(QA) web / api | 3003 / 8003 | 없음 |
 | claude-review web / api | 3004 / 8004 | 없음 (2026-12-11 Windows 확인, macOS 미확인) |
+| codex-main(PM 대행) web / api | 3005 / 8005 | 없음 (2026-12-21 Windows 확인, macOS 미확인) |
 | Supabase API · DB · Studio · Mailpit · Analytics | 54321 · 54322 · 54323 · 54324 · 54327 | 없음 |
 
 ## 5. 격리 원칙

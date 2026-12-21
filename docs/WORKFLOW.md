@@ -4,7 +4,11 @@
 
 ## 1. 기본 팀
 
-사용자(제품 최종 결정) → claude-main(PM·개발 PL: 기획·설계·배분·통합·보고)과 codex-main(QA PL: 독립 검증·품질 게이트) → claude-1·2(구현). claude-review는 codex-main 대행·듀얼 검증 리뷰와 지적 사항 수정을 맡는다(8.8절). 디자인은 codex-design 탭에서 만들고 사용자가 선택한다.
+사용자(제품 최종 결정) → claude-main(PM·개발 PL: 기획·설계·배분·통합·보고)과 codex-review(QA PL: 독립 검증·품질 게이트) → claude-1·2(구현). claude-review는 codex-review 대행·듀얼 검증 리뷰와 지적 사항 수정을 맡는다(8.8절). 디자인은 codex-design 탭에서 만들고 사용자가 선택한다.
+
+### 1.1 codex-main 권한 대행
+
+codex-main은 claude-main의 권한 대행(PM)이다. 쓰는 때·권한·인계·리뷰 분리는 `../CLAUDE.md`·`../AGENTS.md`의 "codex-main 권한 대행"을 따른다. 이 문서의 claude-main은 대행 중이면 codex-main으로 읽는다. 2026-12-21 전 기록의 codex-main은 지금의 codex-review(QA PL)다.
 
 ## 2. 문서 소유권
 
@@ -13,14 +17,14 @@
 | `SPEC.md` | claude-main, 사용자 제품 결정 | 무엇을/왜·UI·수용 기준 |
 | `docs/PLAN.md` | claude-main | 어떻게·구조·데이터 흐름·검증·배포 |
 | `docs/TASKS.md` | claude-main | 의존 순서·담당·완료 기준·QA 대상 |
-| `AGENTS.md`·`CLAUDE.md`·`docs/WORKFLOW.md` | claude-main·codex-main이 일치 확인 | 역할·권한·품질 게이트 |
+| `AGENTS.md`·`CLAUDE.md`·`docs/WORKFLOW.md` | claude-main·codex-review가 일치 확인 | 역할·권한·품질 게이트 |
 
 ## 3. 요청부터 반영까지
 
 1. **접수·기획**: claude-main이 사용자 발언·제안·`확인 필요`를 구분해 SPEC을 관리한다. 제품 범위·우선순위는 사용자가 결정한다
-2. **계획·QA 범위**: claude-main이 PLAN·TASKS에 기술 선택·담당 파일·검증·일정을 정한다. codex-main은 복잡도·위험도에 따라 테스트 전략·독립 리뷰 범위를 정한다
+2. **계획·QA 범위**: claude-main이 PLAN·TASKS에 기술 선택·담당 파일·검증·일정을 정한다. codex-review는 복잡도·위험도에 따라 테스트 전략·독립 리뷰 범위를 정한다
 3. **디자인·구현**: 사용자 선택 시안만 연결한다. claude-1·2는 겹치지 않는 파일 범위를 각자 작업 브랜치에서 구현·테스트·커밋한다
-4. **검증**: claude-main이 diff와 완료 기준을 확인하고 codex-main(대행·듀얼 시 claude-review 포함)이 독립 QA 결과·품질 위험을 판단한다. 지적 수정·재검증을 마친다
+4. **검증**: claude-main이 diff와 완료 기준을 확인하고 codex-review(대행·듀얼 시 claude-review 포함)이 독립 QA 결과·품질 위험을 판단한다. 지적 수정·재검증을 마친다
 5. **반영·보고**: 반영 보류가 없고 검증이 통과하면 claude-main이 병합·배포를 조정한다. 사용자에게 변경·검증·미확인 사항을 보고한다
 
 ## 4. 구현 탭 지시서
@@ -30,17 +34,17 @@
 ## 5. Git·worktree·검증
 
 - 기본 브랜치: main (기획 기준). 작업 브랜치: feat/<task-id>-<description>, fix/<task-id>-<description>. worktree 및 포트는 아래 정책 참조. 기존 사용 중인 서버를 임의로 끄지 않는다
-- 기본 브랜치 직접 커밋 금지. 구현 탭은 자기 브랜치에서 커밋하고 claude-main·codex-main(대행·듀얼 시 claude-review)의 검증 전에 기본 브랜치에 반영하지 않는다
+- 기본 브랜치 직접 커밋 금지. 구현 탭은 자기 브랜치에서 커밋하고 claude-main·codex-review(대행·듀얼 시 claude-review)의 검증 전에 기본 브랜치에 반영하지 않는다
 - 커밋·push 전 검사: PLAN.md 5절 후보 명령; T01에서 실제 명령 확정, 필수 검사 종료 코드 0. 반영 전 최신 기본 브랜치와 충돌·검증 상태를 다시 확인한다
 - push·병합·배포는 사용자 지시 또는 이 프로젝트에 명시한 승인된 절차에 따른다. 실행 못 한 검증은 통과로 보고하지 않는다
 
 ### 5.1 프로젝트별 협업 정책
 
-GitHub Flow, Conventional Commits, 기능별 PR. claude-1은 apps/web, claude-2는 apps/api 및 DB 중심이며 공유 파일은 claude-main이 배정한다. API First 및 Mock으로 병렬 개발한다. 각 구현 탭과 QA(codex-main·claude-review)는 독립 worktree를 사용한다. 포트 후보는 통합 3000/8000, claude-1 3001/8001, claude-2 3002/8002, codex-main 3003/8003, claude-review 3004/8004이며 실제 충돌 확인 후 확정한다. DB는 worktree와 별도로 격리한다. 운영 DB에 테스트·reset 금지. PR에는 태스크 ID, diff, 수용 기준, 실행 명령/결과, 미검증 범위, DB 영향 및 QA 판정을 기록한다. 배포 자동화가 품질 게이트를 우회하지 않도록 검증한다.
+GitHub Flow, Conventional Commits, 기능별 PR. claude-1은 apps/web, claude-2는 apps/api 및 DB 중심이며 공유 파일은 claude-main이 배정한다. API First 및 Mock으로 병렬 개발한다. 각 구현 탭과 QA(codex-review·claude-review)는 독립 worktree를 사용한다. 포트 후보는 통합 3000/8000, claude-1 3001/8001, claude-2 3002/8002, codex-review 3003/8003, claude-review 3004/8004, codex-main(PM 대행) 3005/8005이며 실제 충돌 확인 후 확정한다. DB는 worktree와 별도로 격리한다. 운영 DB에 테스트·reset 금지. PR에는 태스크 ID, diff, 수용 기준, 실행 명령/결과, 미검증 범위, DB 영향 및 QA 판정을 기록한다. 배포 자동화가 품질 게이트를 우회하지 않도록 검증한다.
 
 ## 6. claude-main의 통합·보고
 
-구현 결과의 커밋·diff·수용 기준을 확인한다. codex-main·claude-review의 QA 결과·직접 수정 요청·재검증 결과를 공유받아 개발 우선순위와 통합 일정을 조정한다. 전문 리뷰를 생략하면 위험 평가와 이유를 기록한다. 반영 보류 해제 또는 사용자 예외 승인 후에만 기본 브랜치 반영을 지시한다.
+구현 결과의 커밋·diff·수용 기준을 확인한다. codex-review·claude-review의 QA 결과·직접 수정 요청·재검증 결과를 공유받아 개발 우선순위와 통합 일정을 조정한다. 전문 리뷰를 생략하면 위험 평가와 이유를 기록한다. 반영 보류 해제 또는 사용자 예외 승인 후에만 기본 브랜치 반영을 지시한다.
 
 ## 7. 디자인 자산
 
@@ -48,7 +52,7 @@ GitHub Flow, Conventional Commits, 기능별 PR. claude-1은 apps/web, claude-2�
 
 ## 8. Codex QA와 전문 역할
 
-codex-main은 상시 QA PL이다. 개별 요청에서는 필요한 전문 역할 하나로 결과를 기록한다. 디자인은 codex-design 탭이, 리뷰 대행·듀얼 검증은 claude-review 탭이 맡는다(8.8절).
+codex-review는 상시 QA PL이다. 개별 요청에서는 필요한 전문 역할 하나로 결과를 기록한다. 디자인은 codex-design 탭이, 리뷰 대행·듀얼 검증은 claude-review 탭이 맡는다(8.8절).
 
 ### 8.1 전문 역할과 투입 기준
 
@@ -75,8 +79,8 @@ codex-main은 상시 QA PL이다. 개별 요청에서는 필요한 전문 역할
 
 ### 8.5 결과 보고·피드백·품질 게이트
 
-- codex-main은 근거·판정·남은 위험을 `.codex-out/`에 기록하고 중대한 문제를 claude-main에 즉시 공유한다. 결함 재현·추가 테스트·지적 수정·재검증을 구현 탭에 직접 요청하면 요청·결과를 claude-main에도 공유한다
-- 높은 심각도의 기능 결함, 데이터 손상·무결성, 인증·권한·보안, 핵심 수용 기준 미충족, 결정적 가격 계산 오류, 중요한 회귀 테스트 실패는 **반영 보류** 사유다. codex-main이 근거·해제 조건을 기록하면 해결·재검증 전까지 반영을 멈춘다. 예외는 사용자 명시적 승인으로만 가능하다. 이 규칙은 GitHub 브랜치 보호 설정을 자동 변경하지 않는다
+- codex-review는 근거·판정·남은 위험을 `.codex-out/`에 기록하고 중대한 문제를 claude-main에 즉시 공유한다. 결함 재현·추가 테스트·지적 수정·재검증을 구현 탭에 직접 요청하면 요청·결과를 claude-main에도 공유한다
+- 높은 심각도의 기능 결함, 데이터 손상·무결성, 인증·권한·보안, 핵심 수용 기준 미충족, 결정적 가격 계산 오류, 중요한 회귀 테스트 실패는 **반영 보류** 사유다. codex-review가 근거·해제 조건을 기록하면 해결·재검증 전까지 반영을 멈춘다. 예외는 사용자 명시적 승인으로만 가능하다. 이 규칙은 GitHub 브랜치 보호 설정을 자동 변경하지 않는다
 - 신규 기능·담당 파일 변경·개발 우선순위·통합 일정은 claude-main이 조정한다. 기술 판단이 다르면 근거·대안을 기록하고 제품 범위·우선순위·위험 수용은 사용자가 최종 결정한다
 
 ### 8.6 심각도 및 판정
@@ -89,19 +93,19 @@ S0: 치명적 보안/데이터 손상. S1: 핵심 기능·가격 신뢰성 훼�
 
 ### 8.8 claude-review 위임 (대행·듀얼 검증)
 
-claude-review는 리뷰 탭이며 지적 사항을 직접 고칠 수 있다. claude-main이 위임하며, codex-main은 claude-main에 듀얼 검증을 요청할 수 있다.
+claude-review는 리뷰 탭이며 지적 사항을 직접 고칠 수 있다. claude-main이 위임하며, codex-review는 claude-main에 듀얼 검증을 요청할 수 있다.
 
 | 상황 | 방식 | 판정 |
 |---|---|---|
-| codex-main이 리뷰를 진행할 수 없음(사용량 한도, 탭 무응답, 세션 장애, OpenAI 보안 필터의 응답 차단 등) | **대행**: claude-review 단독 독립 리뷰 | claude-review 판정이 codex-main 판정을 대신한다 |
-| 보안·인증·권한, 데이터 무결성·DB 변경, 가격 계산 같은 결정적 로직, 핵심 수용 기준 등 회귀 영향이 큼 | **듀얼**: codex-main과 claude-review가 각자 리뷰 | 둘 다 `통과`여야 통과. 하나라도 반영 보류면 보류 |
+| codex-review가 리뷰를 진행할 수 없음(사용량 한도, 탭 무응답, 세션 장애, OpenAI 보안 필터의 응답 차단 등) | **대행**: claude-review 단독 독립 리뷰 | claude-review 판정이 codex-review 판정을 대신한다 |
+| 보안·인증·권한, 데이터 무결성·DB 변경, 가격 계산 같은 결정적 로직, 핵심 수용 기준 등 회귀 영향이 큼 | **듀얼**: codex-review와 claude-review가 각자 리뷰 | 둘 다 `통과`여야 통과. 하나라도 반영 보류면 보류 |
 
 - 요청서는 8.2절 형식에 `대행` 또는 `듀얼`과 그 사유를 더한다. 결과는 `.claude-out/<태스크ID>-review.md`에 둔다. 형식·심각도·재리뷰 횟수는 8.3·8.6절과 같다
 - 권한: 관련 코드·문서를 읽고 확인용 테스트·검사를 실행한다. 리뷰 지적 사항은 해당 태스크 브랜치에서 직접 수정·테스트·커밋할 수 있다. 지적 범위 밖 수정과 병합·배포는 하지 않는다. 그 태스크를 구현한 탭은 그 태스크의 리뷰를 맡지 않는다
 - 수정 전 확인: 담당 구현 탭이 그 브랜치 작업을 멈췄는지 claude-main을 통해 확인해 동시 수정을 막는다. 듀얼 검증이면 두 리뷰가 모두 끝난 뒤 고친다
-- 수정 후 판정: claude-review가 고친 코드는 스스로 최종 통과시키지 않는다. S2·S3 수정은 claude-main이 diff를 확인하고, S0·S1 수정은 codex-main이 재검증한다. codex-main이 없으면 사용자 승인을 받는다
+- 수정 후 판정: claude-review가 고친 코드는 스스로 최종 통과시키지 않는다. S2·S3 수정은 claude-main이 diff를 확인하고, S0·S1 수정은 codex-review가 재검증한다. codex-review가 없으면 사용자 승인을 받는다
 - 병합: 결과 파일·수정 커밋·검증 결과를 claude-main에 전달하며 병합을 요청한다. claude-main이 반영 보류 여부를 확인한 뒤 병합한다
 - 듀얼 독립성: 두 리뷰어는 자기 결과를 쓰기 전에 상대 결과를 읽지 않는다. 판정이 엇갈리면 claude-main이 양쪽 근거를 나란히 정리해 사용자에게 보고하고, 위험 수용은 사용자가 결정한다
-- 보안 필터 대비(2026-12-11 사용자 결정): codex-main은 태스크·리뷰마다 새 대화(`/new`)로 시작해 이전 보안 리뷰 맥락이 쌓이지 않게 한다. 인증·권한·개인정보처럼 보안 비중이 큰 리뷰(T05·T12 등)는 처음부터 claude-review에 맡기고, 그 밖의 리뷰는 codex-main에 먼저 보내 막히면 대행으로 넘긴다
-- 대행 사후 처리: codex-main 복귀 후 claude-main이 사후 리뷰 필요 여부를 판단해 TASKS 확인 메모에 남긴다
+- 보안 필터 대비(2026-12-11 사용자 결정): codex-review는 태스크·리뷰마다 새 대화(`/new`)로 시작해 이전 보안 리뷰 맥락이 쌓이지 않게 한다. 인증·권한·개인정보처럼 보안 비중이 큰 리뷰(T05·T12 등)는 처음부터 claude-review에 맡기고, 그 밖의 리뷰는 codex-review에 먼저 보내 막히면 대행으로 넘긴다
+- 대행 사후 처리: codex-review 복귀 후 claude-main이 사후 리뷰 필요 여부를 판단해 TASKS 확인 메모에 남긴다
 - claude-review는 중대한 문제를 claude-main에 즉시 공유한다. 구현 탭에 수정을 맡길 때는 claude-main을 거친다
