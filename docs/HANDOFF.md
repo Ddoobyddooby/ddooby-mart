@@ -8,19 +8,19 @@
 
 | 확인 항목 | 최신 상태 |
 |---|---|
-| 마지막 갱신 | 2026-12-21 17:56 KST · codex-main, 원격 main 기준으로 초기 작성 |
-| 상태 | T14 미완료. T14a 병합, T14b 실제 착수 여부 확인 필요 |
-| 작업 환경 | 이전 PC·OS·worktree·포트 확인 필요 |
-| 담당 | TASKS상 구현 담당 claude-2. 현재 PM과 인수 예정자 확인 필요 |
-| 작업 기준 | [main 기준 aa90b95](https://github.com/Ddoobyddooby/ddooby-mart/commit/aa90b9529c31ceca48c7e13389cb40c7c373e042) · T14a `feat/T14a-extraction-recovery` 검증 커밋 `ebd3b9b` · [PR #32](https://github.com/Ddoobyddooby/ddooby-mart/pull/32) 병합. T14b 브랜치·커밋 확인 필요 |
-| 로컬 전용 변경 | 다른 PC의 미커밋·미전송 작업과 담당 탭 중단 여부는 확인 필요 |
-| 검증 | T14a [CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50743990513) 4개 잡 성공 기록. 실제 대체 모델·재시도 과금과 배포 프록시 제한 미확인 |
-| QA | T14a [독립 리뷰](../.codex-out/T14a-review.md)·[듀얼 리뷰](../.claude-out/T14a-review.md) 통과 기록. T14b 판정 확인 필요 |
-| 회고·ADR | T01~T13 [회고 반영](https://github.com/Ddoobyddooby/ddooby-mart/pull/34). T14 회고·관련 ADR은 완료 전 확인 |
+| 마지막 갱신 | 2026-12-21 21:07 KST · codex-main 인수 |
+| 상태 | T14a 병합 완료. T14b 구현 착수 회신 및 worktree 분기 확인 |
+| 작업 환경 | macOS · ddooby-mart (PM 3005/8005), ddooby-mart-claude-2 (3002/8002). Docker 사용 가능, DB는 격리, AI_PROVIDER=mock |
+| 담당 | claude-main → codex-main (현재 PM 대행). 구현 claude-2, 듀얼 리뷰 codex-review·claude-review |
+| 작업 기준 | main `cbea4ef` (PR #32~35 병합). T14b 로컬 브랜치 `feat/T14b-storage-cleanup`, 구현 커밋 없음 |
+| 로컬 전용 변경 | 사용자 확인으로 이전 PC 대기 작업 없음. 뒤늦게 발견해도 현재 작업 우선. 인수 시 세 worktree 변경 없음, 구현 탭은 `a4dcc8e` detached. 로컬 .env는 Git 제외 |
+| 검증 | [main CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50765777705) 및 [인계 초안 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50765542181) 각각 4잡 성공. T14b 검증 전 |
+| QA | T14a [독립 리뷰](../.codex-out/T14a-review.md)·[듀얼 리뷰](../.claude-out/T14a-review.md) 통과 기록. T14b 듀얼 검증 전 |
+| 회고·ADR | PR #35에서 T14a 회고·ADR-0006 반영. T14b 완료 전 회고와 ADR 필요 여부 확인 |
 
 ### 이어서 할 일
 
-- 이전 PM과 T14b 담당자의 작업 여부를 먼저 확인하고 최신 브랜치·PR·로컬 변경을 대조한다. 이 문서는 새 구현 지시가 아니다.
-- 남은 범위는 [TASKS](TASKS.md)의 T14b 저장소 정리다. [사전 테스트 전략](../.codex-out/T14-test-plan.md)의 만료 경계·고아 객체·반복 실행 항목과 T14a의 `expire_stale(conn, None)` 인계 내용을 확인한다.
-- 결정 대기 — 정리 자동 실행 여부는 배포 단계에서 검토한다. 현재 계획은 관리자 수동 실행이다. T16 재시도·되돌리기에는 `current_attempt_id`가 필요하다.
-- 인수 확인 — 확인 필요. 최초 작성으로 PM이 변경되거나 작업이 중지되지는 않는다.
+- 인수 당시 원격 T14b 브랜치·PR 없음. #36은 인계 문서 전용. 구현은 최신 main에서 분기했다.
+- [TASKS](TASKS.md) T14b와 [사전 테스트 전략](../.codex-out/T14-test-plan.md)의 만료 경계·고아 객체·반복 실행을 검증한다. PROCESSING 만료는 `expire_stale(conn, None)`을 사용한다.
+- 관리자 수동 실행만 구현한다. 자동 실행과 프록시 제한은 배포 단계에서 확인한다. T16 재시도·되돌리기에는 `current_attempt_id`가 필요하다.
+- 병합·배포 승인 없음. 기존 기록의 codex-main은 2026-12-21 역할 변경 전 QA 담당이다.
