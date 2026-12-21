@@ -928,13 +928,14 @@ def test_duplicate_retry_of_same_failure_is_refused(
         assert paused.wait(10)
         first = retry(env, cid, a).json()  # 요청 1: B로 전이 → 바로 실패
         assert first["failure_reason"] == fast_failure and first["attempts_used"] == 2
+        usage_before = usage_rows(env, cid)  # 패자 재개 직전(대체 모델 없음 → 시도당 예약 1건)
         resume.set()
         second[0].join(10)
         assert len(errors) == 1 and getattr(errors[0], "status_code", None) == 409
         detail = cast(Any, errors[0]).details[0]
         assert detail.type == "attempt_mismatch"
         assert len(mock.calls) == 2 and len(gate_calls) == 2
-        assert len(attempt_rows(env, cid)) == 2 and len(usage_rows(env, cid)) == 4
+        assert len(attempt_rows(env, cid)) == 2 and usage_rows(env, cid) == usage_before
         assert status_of(env, cid) == ("FAILED", fast_failure)
 
         b = current_attempt(env, cid)
