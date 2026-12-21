@@ -5,6 +5,7 @@
 [태스크별 회고 모음](learning/README.md) · [회고 양식](learning/TEMPLATE.md) · [ADR 양식](adr/TEMPLATE.md)
 
 ## 범례
+- PC·세션·PM 교대 시 [최신 인계](HANDOFF.md)와 [WORKFLOW 3.2절](WORKFLOW.md)을 확인한다. 해당 태스크 아래에 인계 날짜·담당 변경·기준 커밋·인계 링크를 기록한다.
 - 완료 전 [WORKFLOW 3.1절](WORKFLOW.md)에 따라 해당 태스크 아래 회고와 관련 ADR을 연결한다. 소급 범위는 T01~T13이다.
 - [ ] 미완료, [x] 실제 완료 기준 검증 완료. QA 판정 및 미확인 범위 별도 기록.
 - claude-1/2 표기는 양쪽 작업을 claude-main이 파일 단위로 분리 배정한다는 의미이며 공동 파일 수정 허가가 아니다. 경로는 후보. 전문 QA 생략 시 근거 기록, 사용량만으로 생략 금지. 검증 명령 PLAN 5절, 게이트 WORKFLOW 8절.
