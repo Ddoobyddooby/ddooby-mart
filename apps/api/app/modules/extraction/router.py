@@ -40,12 +40,16 @@ class Setup:
 
 
 def get_setup(settings: Annotated[Settings, Depends(get_settings)]) -> Setup:
-    """실제 OpenAI는 `AI_PROVIDER=openai` + 키 + 기본 모델이 모두 있을 때만.
+    """기본(`disabled`)은 꺼짐. Mock은 `AI_PROVIDER=mock`을 명시할 때만.
 
-    기본은 Mock(외부 호출 없음).
+    운영에서 설정을 빠뜨려도 가짜 후보가 생기지 않게 한다.
 
-    설정이 없으면 수집 상태를 바꾸기 전에 503 `AI_UNAVAILABLE`(실호출 0회).
+    실제 OpenAI는 `AI_PROVIDER=openai` + 키 + 기본 모델이 모두 있을 때만.
+    꺼짐·설정 부족이면 수집 상태를 바꾸기 전에 503 `AI_UNAVAILABLE`(실호출 0회).
     """
+    if settings.ai_provider == "disabled":
+        logger.warning("ai_disabled")
+        raise AppError(503, "AI_UNAVAILABLE", DEFAULT_MESSAGES[503])
     if settings.ai_provider == "openai":
         if settings.openai_api_key is None or settings.ai_extraction_model is None:
             logger.warning("ai_not_configured")

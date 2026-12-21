@@ -39,9 +39,10 @@ class Settings(BaseSettings):
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str | None = None
 
-    # AI 추출(T13). 실제 OpenAI 호출은 ai_provider="openai"일 때만(기본 Mock, 외부 호출 없음).
-    # 키는 서버 인증 헤더에만 쓴다. 대체 모델은 구조 오류일 때만 1회(contract 5.7)
-    ai_provider: Literal["mock", "openai"] = "mock"
+    # AI 추출(T13). 기본 disabled(추출 요청은 503 AI_UNAVAILABLE). 테스트·로컬은 mock을 명시한다.
+    # 실제 OpenAI 호출은 "openai"일 때만. 키는 서버 인증 헤더에만 쓴다.
+    # 대체 모델은 구조 오류일 때만 1회(contract 5.7)
+    ai_provider: Literal["disabled", "mock", "openai"] = "disabled"
     openai_api_key: SecretStr | None = None
     ai_extraction_model: str | None = None
     ai_fallback_model: str | None = None

@@ -7,6 +7,7 @@ T11·T12 테스트의 환경(고유 마트, 끝에 수집·후보 행과 객체 
 
 import json
 import threading
+import typing
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ import psycopg
 import pytest
 
 from app.core.config import get_settings
-from app.modules.collection.ai_input import load_ai_inputs
+from app.modules.collection.ai_input import AiInputBlocked, BlockReason, load_ai_inputs
 from app.modules.extraction import repository as extraction_repository
 from app.modules.extraction.provider import MockExtractor, MockFailure, MockStep, mock_response
 from app.modules.extraction.router import Setup, get_setup
@@ -193,6 +194,39 @@ def test_gateway_block_after_transition_fails_without_call(env: Env) -> None:
     assert r.json()["status"] == "FAILED" and r.json()["failure_reason"] == "object_missing"
     assert r.json()["extraction_model"] is None
     assert mock.calls == [] and item_count(env, cid) == 0
+
+
+@pytest.mark.parametrize("reason", typing.get_args(BlockReason))
+def test_every_block_reason_fails_with_raw_reason_without_call(
+    env: Env, reason: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """관문 차단 사유 14종 전수(테스트 전략 P0): FAILED + 사유 원값 + 외부 호출 0회 + 후보 없음.
+
+    관문은 가짜로 바꿔 끼운다(전이 커밋 뒤 PROCESSING으로 불렸는지도 본다).
+    실제 관문 재현은 위 object_missing.
+    """
+    from app.modules.extraction import service
+
+    seen: list[tuple[str, frozenset[str]]] = []
+
+    def blocked(conn: Any, storage: Any, collection_id: uuid.UUID, *, allowed_statuses: Any) -> Any:
+        row = conn.execute(
+            "select status from app.collections where id = %s", (collection_id,)
+        ).fetchone()
+        seen.append((str(row[0]), frozenset(allowed_statuses)))
+        raise AiInputBlocked(cast(BlockReason, reason), collection_id)
+
+    monkeypatch.setattr(service, "load_ai_inputs", blocked)
+    cid, _ = ready_flyer(env)
+    with extractor(env) as mock:
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "FAILED" and body["failure_reason"] == reason
+    assert body["extraction_model"] is None and body["items"] == []
+    assert seen == [("PROCESSING", PROCESSING)]
+    assert mock.calls == [] and item_count(env, cid) == 0
+    assert status_of(env, cid) == ("FAILED", reason)
 
 
 def test_gateway_only_accepts_processing_for_transmission(env: Env) -> None:

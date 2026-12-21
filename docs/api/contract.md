@@ -95,7 +95,7 @@
 | 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
 | 429 | `RATE_LIMITED` | 빈도 제한 (PLAN 3.3, 구현 시점 미정) |
 | 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
-| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 설정 없음, 5.7) |
+| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 5.7) |
 
 - 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다. 예외: T07 바코드·별칭 삭제(`DELETE /admin/products/{id}/barcodes/{barcode_id}`·`/aliases/{alias_id}`)는 204(5.2절).
 - 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
@@ -862,7 +862,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ## 5.7 AI 추출 (T13, 2026-12-21 사용자 결정 + claude-main 확정)
 
-> 상태: 구현(2026-12-21, claude-2, 리뷰 전). 사용자 결정(2026-12-21): 모델 선택 기준(기본 = 이미지 입력·Structured Outputs 지원 최저가 계열, 대체 = 한 단계 위·구조 검증 실패 때만, 구체 모델명은 공식 Models 페이지·실제 호출로 확인 후 `.env.example`에 — **아직 미확정**), 추출 항목(아래 5.7.3), 가린 영수증·전단지·가격표 이미지의 OpenAI API 전송 위험 수용. claude-main 확정: 대체 모델은 구조 오류일 때만 최대 1회(총 2회), 빈 품목은 `FAILED no_items`, 근거 이미지 번호 누락·범위 밖은 구조 오류, BULK 묶음 수량 포함, 모델 출력 금액은 JSON 정수·API에서만 숫자 문자열, 실제 OpenAI는 명시 설정(`AI_PROVIDER=openai`)일 때만·기본 Mock, 결과는 공개 입력용 `PriceBody`가 아니라 별도 후보 모델. 테스트 전략 [codex-main](../../.codex-out/T13-test-plan.md). 구현 `app/modules/extraction/`, migration `20261221090000_t13_extraction.sql`, 테스트 `tests/test_extraction_output.py`·`test_extraction_provider.py`·`tests/db/test_extraction_api.py`
+> 상태: 구현(2026-12-21, claude-2, 리뷰 전). 사용자 결정(2026-12-21): 모델 선택 기준(기본 = 이미지 입력·Structured Outputs 지원 최저가 계열, 대체 = 한 단계 위·구조 검증 실패 때만, 구체 모델명은 공식 Models 페이지·실제 호출로 확인 후 `.env.example`에 — **아직 미확정**), 추출 항목(아래 5.7.3), 가린 영수증·전단지·가격표 이미지의 OpenAI API 전송 위험 수용. claude-main 확정: 대체 모델은 구조 오류일 때만 최대 1회(총 2회), 빈 품목은 `FAILED no_items`, 근거 이미지 번호 누락·범위 밖은 구조 오류, BULK 묶음 수량 포함, 모델 출력 금액은 JSON 정수·API에서만 숫자 문자열, 실제 OpenAI는 명시 설정(`AI_PROVIDER=openai`)일 때만, 기본은 꺼짐(`disabled`, 보완 요청 1 — 운영에서 Mock 후보가 생기지 않게), 결과는 공개 입력용 `PriceBody`가 아니라 별도 후보 모델. 테스트 전략 [codex-main](../../.codex-out/T13-test-plan.md). 구현 `app/modules/extraction/`, migration `20261221090000_t13_extraction.sql`, 테스트 `tests/test_extraction_output.py`·`test_extraction_provider.py`·`tests/db/test_extraction_api.py`
 
 공통: **관리자 전용**(`admin_api`, `Cache-Control: no-store`), autocommit + 쓰기마다 짧은 트랜잭션, 40001·40P01 → 409 `["body"]` type `retry`(5.5와 같음). 외부 호출은 HTTP 요청 안에서 동기로 한다(PLAN "초기 HTTP 요청 시간 내 실행"). 작업 잠금·만료·재시도·비용 예약은 **T14**다.
 
@@ -887,7 +887,8 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 | 설정 | provider |
 |---|---|
-| `AI_PROVIDER` 없음·`mock`(기본) | Mock: 외부 호출 없음. 결정적 기본 응답(이미지마다 `[Mock] 예시 상품 N` 1개, `extraction_model = "mock"`). 테스트는 호출 순서별 응답·실패를 주입한다 |
+| `AI_PROVIDER` 없음·빈 값·`disabled`(기본) | 꺼짐: **상태를 바꾸기 전에** 503 `AI_UNAVAILABLE`(외부 호출 0회). 운영에서 설정을 빠뜨려도 가짜 후보가 생기지 않는다 |
+| `AI_PROVIDER=mock`(로컬·테스트에서 명시) | Mock: 외부 호출 없음. 결정적 기본 응답(이미지마다 `[Mock] 예시 상품 N` 1개, `extraction_model = "mock"`). 테스트는 호출 순서별 응답·실패를 주입한다 |
 | `AI_PROVIDER=openai` + `OPENAI_API_KEY` + `AI_EXTRACTION_MODEL` | OpenAI Responses API. 대체는 `AI_FALLBACK_MODEL`(선택). 키·기본 모델이 없으면 **상태를 바꾸기 전에** 503 `AI_UNAVAILABLE`(실호출 0회) |
 
 OpenAI 요청(`POST https://api.openai.com/v1/responses`):
@@ -964,7 +965,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 - 금액(`sale_price`·`regular_price`)은 숫자 문자열(1.1절 `Won`), 범위 밖(0·음수)도 그대로. `quantity`는 `DecimalStr`(모델이 준 실수의 십진 표현, 예 `"120.0"`)
 - `document`는 `PENDING_REVIEW`일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
 - 수집 목록·상세의 `status`에 `PROCESSING`·`PENDING_REVIEW`·`FAILED`가 추가된다(응답 enum 확장, 7.1절 판정 대상). 목록 `status` 필터도 같다
-- 새 5xx 코드 `AI_UNAVAILABLE`(AI 설정 없음, 등록부에 추가)
+- 새 5xx 코드 `AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 등록부에 추가)
 - 기존 엔드포인트 영향: 가리기 PUT·DELETE는 `PROCESSING` 이후 409 `not_redactable`(5.6.4 그대로, DB 트리거도 거부)
 
 ### 5.7.6 이 절이 남긴 것

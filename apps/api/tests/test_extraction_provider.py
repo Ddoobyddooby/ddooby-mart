@@ -356,10 +356,50 @@ def _settings(**values: Any) -> Settings:
     return Settings.model_construct(**values)
 
 
-def test_default_provider_is_mock() -> None:
+def test_default_provider_is_disabled() -> None:
+    """기본은 꺼짐: 설정을 빠뜨린 운영에서 [Mock] 후보가 생기지 않는다(보완 요청 1)."""
+    assert Settings.model_fields["ai_provider"].default == "disabled"
+    # `.env.example`의 `AI_PROVIDER=`(빈 값)도 기본값으로 읽힌다(env_ignore_empty)
+    assert Settings.model_config.get("env_ignore_empty") is True
+    with pytest.raises(AppError) as raised:
+        extraction_router.get_setup(_settings(ai_provider="disabled"))
+    assert raised.value.status_code == 503 and raised.value.code == "AI_UNAVAILABLE"
+
+
+def test_empty_provider_env_means_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AI_PROVIDER", "")
+    assert Settings(_env_file=None).ai_provider == "disabled"  # pyright: ignore[reportCallIssue]
+
+
+def test_mock_provider_only_when_explicit() -> None:
     setup = extraction_router.get_setup(_settings(ai_provider="mock"))
     assert isinstance(setup.extractor, MockExtractor)
-    assert Settings.model_fields["ai_provider"].default == "mock"
+    assert setup.models == Models("mock", None)
+
+
+def test_block_reasons_match_failure_reasons_and_db_check() -> None:
+    """관문 차단 사유 14종이 API 실패 사유와 DB CHECK(failure_reason_known)에 모두 있다."""
+    import re
+    import typing
+    from pathlib import Path
+
+    from app.modules.collection.ai_input import BlockReason
+    from app.modules.extraction.schemas import ExtractionFailure
+
+    def flat(tp: Any) -> set[str]:
+        args = typing.get_args(tp)
+        return {a for a in args if isinstance(a, str)} | {
+            x for a in args if not isinstance(a, str) for x in flat(a)
+        }
+
+    blocks = flat(BlockReason)
+    assert len(blocks) == 14
+    assert blocks <= flat(ExtractionFailure)
+    sql = next(
+        Path(__file__).parents[3].glob("supabase/migrations/*_t13_extraction.sql")
+    ).read_text(encoding="utf-8")
+    check = sql.split("collections_failure_reason_known", 1)[1].split("),", 1)[0]
+    assert set(re.findall(r"'([a-z_]+)'", check)) == flat(ExtractionFailure)
 
 
 @pytest.mark.parametrize(
