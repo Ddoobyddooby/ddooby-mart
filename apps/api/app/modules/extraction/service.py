@@ -62,7 +62,7 @@ Settle = Callable[[int, str, Usage | None, bool], None]
 
 
 def clock() -> datetime | None:
-    """만료 판정 기준 시각. None = DB now(). 테스트만 바꾼다(9:59·10:00·10:01 경계)."""
+    """만료 판정·비용 귀속 월의 기준 시각. None = DB now(). 테스트만 바꾼다(만료·KST 월 경계)."""
     return None
 
 
@@ -211,7 +211,7 @@ def begin_attempt(conn: Conn, setup: Setup, collection_id: uuid.UUID, retry: boo
         if row["attempts_used"] >= MAX_ATTEMPTS:
             raise _conflict("attempts_exhausted", "추출 시도 3회를 모두 썼습니다.")
         attempt_id = uuid.uuid4()
-        month = repository.insert_attempt(conn, attempt_id, collection_id)
+        month = repository.insert_attempt(conn, attempt_id, collection_id, clock())
         if not repository.begin_processing(conn, collection_id, attempt_id, str(row["status"])):
             raise _not_extractable()
         if setup.budget is not None:
@@ -451,5 +451,5 @@ def _read(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
 
 
 def usage(conn: Conn, budget: Budget | None) -> dict[str, object]:
-    row = repository.current_usage(conn)
+    row = repository.current_usage(conn, clock())
     return {**row, "budget_micro": None if budget is None else budget.limit_micro}

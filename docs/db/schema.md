@@ -598,6 +598,8 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `input_tokens`·`output_tokens`·`cost_micro`·`settled_at` | `cost_micro` ⇔ `SETTLED`, `settled_at` null ⇔ `RESERVED`(`ai_usage_logs_status_consistent`). 키·이미지·응답은 저장하지 않는다 |
 
 - 원장 불변식(앱이 지킨다, 같은 트랜잭션): `reserved_micro` = 그 달 `RESERVED` 행 예약액 합, `used_micro` = `SETTLED` 행 비용 합. DB 트리거로 강제하지는 않았다
+- 시도 행의 끝 4열을 한 번만 채우는 것, `PROCESSING`에서 `current_attempt_id`를 채우는 것도 트리거가 아니라 **앱 트랜잭션이 지킨다**(실행 역할의 열 권한으로 범위만 좁힘)
+- `budget_month`는 앱이 넘긴 시각(운영은 DB `now()`)을 `at time zone 'Asia/Seoul'`로 바꿔 계산한다. 세션 시간대와 무관
 - 결과 불명·만료 시도의 예약은 `RESERVED`로 남는다(사용으로 본다). 늦게 온 응답의 정산은 만료 뒤에도 허용
 
 **권한**: `collections` UPDATE `current_attempt_id`. 시도: SELECT, INSERT(`id`·`collection_id`·`budget_month`), UPDATE(`called`·`key_fingerprint`·끝 4열). 원장: SELECT, INSERT(`month`), UPDATE(두 금액). 호출 기록: SELECT, INSERT(시도·호출·월·모델·예약액), UPDATE(상태·토큰·비용·정산 시각). DELETE 없음. 세 표 RLS·정책 `app_api_all`.

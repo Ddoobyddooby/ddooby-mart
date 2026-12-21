@@ -20,8 +20,11 @@ ATTEMPT_SELECT = (
 )
 # 처리 중 시간 한도(10분 **초과**면 만료). 비교는 DB 시각(now)으로 — 테스트만 시각을 넘긴다
 EXPIRE_AFTER = "interval '10 minutes'"
-# 시도 시작 시각의 KST 달력 월(1일). 세션 시간대와 무관하다
-KST_MONTH = "date_trunc('month', now() at time zone 'Asia/Seoul')::date"
+# 귀속 월: 앱 시각(None이면 DB now())의 KST 달력 월 1일. timestamptz → KST 변환이라
+# 세션 시간대와 무관하다
+KST_MONTH = (
+    "date_trunc('month', coalesce(%(now)s::timestamptz, now()) at time zone 'Asia/Seoul')::date"
+)
 # 금액은 numeric으로 읽는다(API Won은 Decimal을 받는다)
 ITEM_SELECT = (
     "select id, item_no, status, product_name, brand, quantity, quantity_unit, pack_count, barcode,"
@@ -69,11 +72,13 @@ def lock_collection(conn: Conn, collection_id: uuid.UUID) -> Row | None:
     return {**row, **extra}
 
 
-def insert_attempt(conn: Conn, attempt_id: uuid.UUID, collection_id: uuid.UUID) -> date:
+def insert_attempt(
+    conn: Conn, attempt_id: uuid.UUID, collection_id: uuid.UUID, now: datetime | None
+) -> date:
     row = conn.execute(
         f"insert into app.extraction_attempts (id, collection_id, budget_month)"
-        f" values (%s, %s, {KST_MONTH}) returning budget_month",
-        (attempt_id, collection_id),
+        f" values (%(id)s, %(cid)s, {KST_MONTH}) returning budget_month",
+        {"id": attempt_id, "cid": collection_id, "now": now},
     ).fetchone()
     assert row is not None
     return row["budget_month"]
@@ -228,12 +233,13 @@ def reservations_after(conn: Conn, attempt_id: uuid.UUID, made_calls: int) -> li
     ).fetchall()
 
 
-def current_usage(conn: Conn) -> Row:
+def current_usage(conn: Conn, now: datetime | None) -> Row:
     row = conn.execute(
         f"select to_char(m.month, 'YYYY-MM') as month,"
         " coalesce(b.reserved_micro, 0) as reserved_micro, coalesce(b.used_micro, 0) as used_micro"
         f" from (select {KST_MONTH} as month) m"
-        " left join app.ai_budget_months b on b.month = m.month"
+        " left join app.ai_budget_months b on b.month = m.month",
+        {"now": now},
     ).fetchone()
     assert row is not None
     return row

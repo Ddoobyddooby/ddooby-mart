@@ -10,11 +10,12 @@ import time
 import typing
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+import psycopg
 import pytest
 
 from app.db.connection import Connector
@@ -681,3 +682,163 @@ def test_no_db_connection_is_held_during_model_calls(env: Env) -> None:
     finally:
         del app.dependency_overrides[get_setup]
     assert counting.calls == ["main", "fb"] and sessions == [0, 0]
+
+
+# ═════════════════════════════ KST 월 경계 ═════════════════════════════
+
+# 과거 시각으로 고정한다: 만료 판정(시계 - 실제 시작 시각)이 음수라 만료되지 않고,
+# 이번 달 원장과도 섞이지 않는다
+DEC_LAST = datetime(2025, 12, 31, 14, 59, 59, tzinfo=UTC)  # KST 2025-12-31 23:59:59
+JAN_FIRST = datetime(2025, 12, 31, 15, 0, 0, tzinfo=UTC)  # KST 2026-01-01 00:00:00
+DEC, JAN = date(2025, 12, 1), date(2026, 1, 1)
+
+
+def month_ledger(env: Env, month: date) -> tuple[int, int]:
+    with env.migration_connect() as conn:
+        row = conn.execute(
+            "select coalesce(sum(reserved_micro), 0), coalesce(sum(used_micro), 0)"
+            " from app.ai_budget_months where month = %s",
+            (month,),
+        ).fetchone()
+    assert row is not None
+    return int(cast(int, row[0])), int(cast(int, row[1]))
+
+
+def months_of(env: Env, cid: str) -> list[date]:
+    """시도 귀속 월 + 호출 기록 월(시도 순·호출 순)."""
+    with env.migration_connect() as conn:
+        rows = conn.execute(
+            "select a.budget_month from app.extraction_attempts a where a.collection_id = %s"
+            " union all (select u.budget_month from app.ai_usage_logs u"
+            " join app.extraction_attempts a on a.id = u.attempt_id"
+            " where a.collection_id = %s order by u.call_no)",
+            (cid, cid),
+        ).fetchall()
+    return [cast(date, r[0]) for r in rows]
+
+
+@pytest.mark.parametrize(
+    ("moment", "month", "other"), [(DEC_LAST, DEC, JAN), (JAN_FIRST, JAN, DEC)]
+)
+def test_budget_month_follows_kst_calendar(
+    env: Env, monkeypatch: pytest.MonkeyPatch, moment: datetime, month: date, other: date
+) -> None:
+    at(monkeypatch, moment)
+    cid, _ = ready_flyer(env)
+    mine, others = month_ledger(env, month), month_ledger(env, other)
+    with extractor(env, Reply(response(item()), Usage(10, 0)), budget=budget(10**12)):
+        assert start(env, cid).json()["status"] == "PENDING_REVIEW"
+    assert months_of(env, cid) == [month, month, month]
+    assert month_ledger(env, month) == (mine[0], mine[1] + 10)
+    assert month_ledger(env, other) == others
+    assert env.client.get("/api/v1/admin/ai-usage").json()["month"] == month.strftime("%Y-%m")
+
+
+def test_attempt_crossing_month_settles_in_start_month(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """12월 마지막 초에 시작해 1월에 끝난 시도: 기본·대체 모두 12월에 정산, 1월 원장은 그대로."""
+    now = [DEC_LAST]
+    monkeypatch.setattr(service, "clock", lambda: now[0])
+    cid, _ = ready_flyer(env)
+
+    @dataclass
+    class Crossing:
+        calls: list[str] = field(default_factory=list[str])
+
+        def request(self, images: typing.Sequence[AiImage], model: str) -> Reply:
+            self.calls.append(model)
+            if len(self.calls) == 1:
+                now[0] = JAN_FIRST + timedelta(seconds=1)  # 기본 호출 도중 달이 바뀐다
+                return Reply(BROKEN, Usage(5, 0))
+            return Reply(response(item()), Usage(7, 0))
+
+    dec, jan = month_ledger(env, DEC), month_ledger(env, JAN)
+    crossing = Crossing()
+    app = cast(Any, env.client.app)
+    from app.modules.extraction.router import get_setup
+
+    app.dependency_overrides[get_setup] = lambda: Setup(
+        crossing, Models("main", "fb"), budget(10**12)
+    )
+    try:
+        assert start(env, cid).json()["status"] == "PENDING_REVIEW"
+    finally:
+        del app.dependency_overrides[get_setup]
+    assert crossing.calls == ["main", "fb"]
+    assert months_of(env, cid) == [DEC, DEC, DEC]
+    assert [(u[1], u[2], u[4]) for u in usage_rows(env, cid)] == [
+        (1, "SETTLED", 5),
+        (2, "SETTLED", 7),
+    ]
+    assert month_ledger(env, DEC) == (dec[0], dec[1] + 12)
+    assert month_ledger(env, JAN) == jan
+    assert env.client.get("/api/v1/admin/ai-usage").json()["month"] == "2026-01"
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Pacific/Kiritimati", "America/Los_Angeles"])
+def test_budget_month_ignores_session_time_zone(
+    env: Env, monkeypatch: pytest.MonkeyPatch, zone: str
+) -> None:
+    cid, _ = ready_flyer(env)
+    setup = Setup(MockExtractor(), Models("main", None), budget(10**12))
+    with api_conn(env) as conn:
+        conn.execute("select set_config('TimeZone', %s, false)", (zone,))
+        # DB now() 기준도 세션 시간대와 무관하게 KST 달이다
+        kst_now = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m")
+        assert extraction_repository.current_usage(cast(Any, conn), None)["month"] == kst_now
+        for moment, month in [(DEC_LAST, "2025-12"), (JAN_FIRST, "2026-01")]:
+            assert extraction_repository.current_usage(cast(Any, conn), moment)["month"] == month
+        at(monkeypatch, JAN_FIRST)
+        attempt = service.begin_attempt(cast(Any, conn), setup, uuid.UUID(cid), False)
+        row = conn.execute(
+            "select budget_month from app.extraction_attempts where id = %s", (attempt.id,)
+        ).fetchone()
+    assert row is not None and row["budget_month"] == JAN
+    assert months_of(env, cid) == [JAN, JAN]
+
+
+# ═════════════════════════════ 예약 커밋 결과 불명 ═════════════════════════════
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_reservation_commit_unknown_never_sends(
+    env: Env, monkeypatch: pytest.MonkeyPatch, committed: bool
+) -> None:
+    """전이·예약 트랜잭션의 COMMIT 응답을 잃으면 503, 관문·외부 호출 0회.
+
+    실제로 커밋됐으면 PROCESSING + 예약이 남고(만료 뒤에도 사용으로 본다),
+    커밋되지 않았으면 아무것도 남지 않는다."""
+    real = service.begin_attempt
+    gate_calls: list[uuid.UUID] = []
+
+    def lost(conn: Any, setup: Any, collection_id: uuid.UUID, retry: bool) -> Any:
+        if committed:
+            real(conn, setup, collection_id, retry)
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+        with conn.transaction():  # 바깥 트랜잭션째 롤백 = 커밋되지 않음
+            real(conn, setup, collection_id, retry)
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    def spy(conn: Any, storage: Any, collection_id: uuid.UUID, **_: Any) -> Any:
+        gate_calls.append(collection_id)
+        raise AssertionError("관문을 부르면 안 된다")
+
+    cid, _ = ready_flyer(env)
+    monkeypatch.setattr(service, "begin_attempt", lost)
+    monkeypatch.setattr(service, "load_ai_inputs", spy)
+    before = ledger(env)
+    with extractor(env, budget=budget(10**12)) as mock:
+        r = start(env, cid)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
+    assert gate_calls == [] and mock.calls == []
+    if not committed:
+        assert status_of(env, cid) == ("UPLOADED", None)
+        assert attempt_rows(env, cid) == [] and ledger(env) == before
+        return
+    assert status_of(env, cid) == ("PROCESSING", None)
+    assert [(u[1], u[2]) for u in usage_rows(env, cid)] == [(1, "RESERVED"), (2, "RESERVED")]
+    assert ledger(env) == (before[0] + 2 * ONE_CALL, before[1])
+    at(monkeypatch, started_at(env, cid) + timedelta(minutes=11))
+    assert env.client.get(f"{C}/{cid}/extraction").json()["failure_reason"] == "expired"
+    assert ledger(env) == (before[0] + 2 * ONE_CALL, before[1])  # 만료도 예약을 풀지 않는다
