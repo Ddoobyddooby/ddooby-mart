@@ -18,6 +18,7 @@ import psycopg
 import pytest
 
 from app.core.config import get_settings
+from app.modules.collection import repository as collection_repository
 from app.modules.collection.ai_input import AiInputBlocked, BlockReason, load_ai_inputs
 from app.modules.collection.schemas import CollectionStatus
 from app.modules.extraction import repository as extraction_repository
@@ -697,3 +698,56 @@ def test_cancel_only_from_uploading_or_cancelled(env: Env, status: str) -> None:
     assert spy.calls == []
     assert env.client.get(f"{C}/{cid}").json()["status"] == status
     assert collection_objects(cid) == before
+
+
+def uploading_ready_to_finalize(env: Env) -> str:
+    body = env.created(1, "FLYER")
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    assert env.verify(cid, slot["image_id"]).status_code == 200
+    return cid
+
+
+@pytest.mark.parametrize("status", typing.get_args(CollectionStatus))
+def test_finalize_only_from_uploading_or_uploaded(env: Env, status: str) -> None:
+    cid = uploading_ready_to_finalize(env) if status == "UPLOADING" else collection_in(env, status)
+    before = env.client.get(f"{C}/{cid}").json()
+    assert before["status"] == status
+    r = env.client.post(f"{C}/{cid}/finalize")
+    if status in ("UPLOADING", "UPLOADED"):
+        assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
+        return
+    assert err(r) == (409, "CONFLICT", "not_uploading")
+    after = env.client.get(f"{C}/{cid}").json()
+    assert (after["status"], after["uploaded_at"]) == (before["status"], before["uploaded_at"])
+
+
+def test_finalize_response_is_read_before_extraction_can_start(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """확정 응답을 읽는 순간 다른 연결의 추출 전이는 행 잠금에 막혀야 한다(응답은 UPLOADED)."""
+    cid = uploading_ready_to_finalize(env)
+    real = collection_repository.get_summary
+    seen: list[str] = []
+
+    def racing(conn: Any, collection_id: uuid.UUID) -> Any:
+        if not seen:
+            with env.migration_connect() as other:
+                other.execute("set lock_timeout = '300ms'")
+                try:
+                    other.execute(
+                        "update app.collections set status = 'PROCESSING',"
+                        " processing_started_at = now() where id = %s and status = 'UPLOADED'",
+                        (cid,),
+                    )
+                    seen.append("started")
+                except psycopg.errors.LockNotAvailable:
+                    seen.append("blocked")
+        return real(conn, collection_id)
+
+    monkeypatch.setattr(collection_repository, "get_summary", racing)
+    r = env.client.post(f"{C}/{cid}/finalize")
+    monkeypatch.undo()
+    assert seen == ["blocked"]
+    assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
+    assert env.client.get(f"{C}/{cid}").json()["status"] == "UPLOADED"

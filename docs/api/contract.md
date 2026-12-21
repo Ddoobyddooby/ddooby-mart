@@ -538,7 +538,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 | `GET /admin/collections/{id}` | — | 200 수집 + `images`(순서대로) |
 | `POST /admin/collections/{id}/images/{image_id}/upload-url` | 본문 없음 또는 `{replace: bool, attempt_id: uuid}`(replace 기본 false, strict. replace=true면 attempt_id 필수, 없으면 422) | 200 업로드 항목 1개(아래, 현재 시도의 `attempt_id` 포함). `PENDING` 슬롯만. 원본이 이미 있으면 `uploaded: true`(URL 없음 → verify). `replace: true`면 수집 → 슬롯 순으로 잠그고 `UPLOADING`·`PENDING`·`attempt_id` = 현재 시도를 한 트랜잭션에서 확인한 뒤 새 시도를 만들고(옛 원본 삭제) 새 경로 URL. 현재 시도가 아니면 409 `attempt_mismatch`(URL·새 시도 값을 주지 않는다), 취소가 먼저면 409 `not_uploading`(경로 그대로) |
 | `POST /admin/collections/{id}/images/{image_id}/verify` | `{attempt_id: uuid}` 필수(검증할 업로드 시도 = 그 파일을 올린 업로드 항목의 `attempt_id`) | 200 이미지(`VERIFIED`). 같은 시도가 이미 `VERIFIED`면 같은 결과 200(확정 뒤 재시도 포함. 취소된 수집은 409 `not_uploading`). `attempt_id`가 현재 시도가 아니면 409 `attempt_mismatch`(그 시도가 거부돼 바뀐 경우는 그 거부 type) — **다른 파일을 확정하지 않는다** |
-| `POST /admin/collections/{id}/finalize` | 본문 없음 | 200 수집(`UPLOADED`). 이미 `UPLOADED`면 200 |
+| `POST /admin/collections/{id}/finalize` | 본문 없음 | 200 수집(`UPLOADED`). 이미 `UPLOADED`면 200. 그 밖의 상태(`CANCELLED`·`PROCESSING`·`PENDING_REVIEW`·`FAILED`·새 상태)는 409 `not_uploading` |
 | `POST /admin/collections/{id}/cancel` | 본문 없음 | 200 수집(`CANCELLED`) + `objects_deleted: bool`(이번 요청 끝에 이 수집의 객체가 **하나도 남지 않았음**을 확인했는지 — 과거 시도 포함). 이미 `CANCELLED`면 200(남은 객체 삭제를 다시 시도) |
 | `GET /admin/collections/{id}/images/{image_id}/content?variant=display\|original` | `variant` 기본 `display` | 200 이미지 바이트(아래 "바이트 응답") |
 
@@ -616,7 +616,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 - 처리 동시성: 프로세스당 verify 2개(`VERIFY_CONCURRENCY`, 내려받기·디코드), 그중 디코드 1개. 차례를 10초(`VERIFY_WAIT_SECONDS`·`DECODE_WAIT_SECONDS`) 안에 못 얻으면 503 `VERIFY_BUSY` + `Retry-After: 5`(웹 프록시 헤더 대기 15초 안에 답하기 위해, 리뷰 1차 S3-2). 배포 사양에 맞춘 재조정은 R01
 - 원본은 **받은 그대로** 보관한다(EXIF·GPS 포함, 2026-12-14 사용자 결정). 메타데이터는 보기용 파생본에서만 뺀다
 
-**finalize** — 모든 이미지가 `VERIFIED`면 `UPLOADED`, `uploaded_at` 기록. 아니면 409 `images_not_verified` + `image_ids`(아직 `PENDING`인 이미지). 다른 작업은 하지 않는다
+**finalize** — 허용 목록: `UPLOADING`(확정)과 이미 `UPLOADED`(멱등 200)만, 그 밖은 409 `not_uploading`(2026-12-21 핫픽스 리뷰 수정 1). 응답 상세는 행 잠금을 쥔 같은 트랜잭션 안에서 읽어, 확정 직후 시작된 추출 상태와 섞이지 않는다. 모든 이미지가 `VERIFIED`면 `UPLOADED`, `uploaded_at` 기록. 아니면 409 `images_not_verified` + `image_ids`(아직 `PENDING`인 이미지). 다른 작업은 하지 않는다
 
 **cancel** — 허용 목록: `UPLOADING`(취소)과 이미 `CANCELLED`(남은 객체 삭제 재시도)만. 그 밖의 모든 상태(`UPLOADED`·`PROCESSING`·`PENDING_REVIEW`·`FAILED`, 앞으로 생길 상태 포함)는 409 `not_uploading`이고 상태·객체를 건드리지 않으며 Storage를 부르지 않는다(2026-12-21 핫픽스: 처리 이후 수집의 객체를 지우던 결함). `UPLOADING`이면 DB를 먼저 `CANCELLED`로 커밋한 뒤 그 수집의 객체를 **모두** 지운다: DB의 현재 경로 + Storage 목록으로 찾은 `originals/{id}/`·`display/{id}/` 아래 전부(replace·거부 때 지우지 못한 과거 시도의 원본, 남은 파생본, 옛 토큰 고아 포함). 지운 뒤 다시 목록을 봐서 비어 있을 때만 `objects_deleted: true`. 목록·삭제가 실패하거나 남은 것이 있으면 200 + `false`(웹은 "취소됨"과 "사진까지 삭제됨"을 구분해 보여 준다, 재리뷰 1 S2-5). 남은 객체는 다시 cancel하거나 T14가 지운다. 취소된 수집의 이미지는 중복 판정에서 빠진다 — `released_at`은 DB 트리거 `collections_release_images`가 취소 전이와 같은 트랜잭션에서 채운다. Storage 설정(`SUPABASE_URL`·`SUPABASE_SECRET_KEY`)이 없으면 핸들러 전에 503 `STORAGE_UNAVAILABLE`(취소 안 됨). `UPLOADED` 이후의 취소·반려는 T14·T16이 정한다
 
@@ -639,7 +639,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 |---|---|---|---|---|---|
 | 409 | `CONFLICT` | `idempotency_mismatch` | `["body","idempotency_key"]` | | 생성 |
 | 409 | `CONFLICT` | `retry` | `["body"]` | | 모든 POST |
-| 409 | `CONFLICT` | `not_uploading` | `["path","id"]` | | upload-url·verify·finalize(수집이 `UPLOADING`이 아님)·cancel(`UPLOADING`·`CANCELLED`가 아님) |
+| 409 | `CONFLICT` | `not_uploading` | `["path","id"]` | | upload-url·verify(수집이 `UPLOADING`이 아님)·finalize(`UPLOADING`·`UPLOADED`가 아님)·cancel(`UPLOADING`·`CANCELLED`가 아님) |
 | 409 | `CONFLICT` | `already_verified` | `["path","image_id"]` | | upload-url |
 | 409 | `CONFLICT` | `not_uploaded` | `["path","image_id"]` | | verify(객체 없음) |
 | 409 | `CONFLICT` | `duplicate_image` | `["path","image_id"]` | `existing_collection_id`·`existing_image_id` | verify |
