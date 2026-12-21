@@ -90,6 +90,7 @@
 | 404 | `NOT_FOUND` | 없는 경로·리소스. 비공개·미승인 데이터도 공개 API에서는 404로 숨긴다 |
 | 405 | `METHOD_NOT_ALLOWED` | 경로는 있지만 메서드가 다름. `Allow` 헤더 포함 |
 | 409 | `CONFLICT` 또는 도메인 코드 | 현재 상태와 충돌(중복 바코드, 이미 철회·공개된 항목) |
+| 410 | `GONE` | 보관 기한이 지나 삭제가 **확인된** 수집 이미지 변형(T14b, 5.9절). 객체가 예기치 않게 없으면 404 |
 | 413 | `PAYLOAD_TOO_LARGE` | 업로드한 이미지의 크기·픽셀 수 초과 (T11, 5.5절 verify) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | 업로드한 이미지 형식 불가 (T11, 5.5절 verify) |
 | 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
@@ -630,7 +631,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 
 - **`variant=original`은 받은 그대로라 촬영 위치(EXIF GPS) 등 메타데이터가 들어 있을 수 있다**(2026-12-14 사용자 결정). 내려받은 원본을 공유할 때 주의한다. `display`에는 없다(테스트 `test_rotation_applied_and_gps_only_in_original`)
 - 관리자 경로 공통 `no-store` 미들웨어는 이미 `no-store`를 담은 값을 덮어쓰지 않는다(`app/core/cache_control.py`)
-- `VERIFIED` 이미지만. `PENDING`은 409 `not_verified`. 취소된 수집, DB에는 있는데 객체가 없는 경우(T14가 지운 뒤 포함)는 404. 객체 누락은 로그 `collection_object_missing`(id만)
+- `VERIFIED` 이미지만. `PENDING`은 409 `not_verified`. 취소된 수집, DB에는 있는데 객체가 없는 경우는 404. 객체 누락은 로그 `collection_object_missing`(id만). 보관 기한 삭제가 확인된 변형은 410 `GONE` type `retention_deleted`(T14b, 5.9.3)
 - 웹 프록시는 이 응답을 **버퍼링하지 않고** 바이너리 그대로 넘기고 위 헤더를 유지해야 한다(claude-1)
 
 ### 5.5.3 오류
@@ -706,13 +707,13 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 - 30일은 `review_completed_at`에서 30 × 24시간(시각 연산, KST 날짜 아님). 사용자 결정(검수 끝난 뒤 30일, 그 뒤 영수증은 가린 본만, 전단지·가격표는 삭제)
 - 언제를 "검수 끝남"으로 볼지(모든 항목 공개·반려 등)는 T16·T17이 정하고 그때 두 열을 함께 쓴다. T11은 열만 만들고 값은 항상 null이다
-- 삭제 뒤 `content` 요청은 404(T14가 410 등으로 바꿀 수 있다)
+- 삭제 뒤 `content` 요청: 삭제가 확인된 변형은 410, 기한 전 객체 누락은 404(T14b 구현, 5.9.3)
 
 ### 5.5.7 이 절이 남긴 것
 
 | 항목 | 담당 |
 |---|---|
-| `UPLOADING` 만료, 고아·취소 객체 청소, 보관 기한 삭제(5.5.5·5.5.6 규칙) | T14 |
+| `UPLOADING` 만료, 고아·취소 객체 청소, 보관 기한 삭제(5.5.5·5.5.6 규칙) | T14b: **처리**(5.9) |
 | 수집 상태 확장(`PROCESSING`·`PENDING_REVIEW` 등), `UPLOADED` 이후 취소·반려 | T13: **상태 확장 처리**(5.7). 취소·반려 T14·T16 |
 | 영수증 가린 본(`redacted/`) | T12: **처리**(5.6) |
 | 수집 ↔ 가격 출처 연결, `review_completed_at` 기록 시점 | T17 |
@@ -856,7 +857,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | 항목 | 담당 |
 |---|---|
 | `load_ai_inputs`를 쓰는 AI 추출. **처리 중 전이 뒤에** `load_ai_inputs`를 부르고(`allowed_statuses`에 그 상태), 가린 본 트리거(`collection_images_status_rules`)의 허용 상태를 함께 정한다(처리 시작 뒤 변경 불가) | T13: **처리**(5.7.1, schema 5.3 `FOR SHARE`) |
-| `redacted/` 고아 정리, 보관(영수증만 가린 본 유지), 취소 prefix | T14 |
+| `redacted/` 고아 정리, 보관(영수증만 가린 본 유지), 취소 prefix | T14b: **처리**(5.9) |
 | display 해시(`display_sha256`) — 넣지 않음(결정 A, 남은 위험 5.6.5). 필요해지면 추가 | — |
 | 가린 본 미리보기·상자 편집 화면 | 웹(claude-1, `feat/T12-web`) |
 
@@ -1066,10 +1067,58 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 | 항목 | 담당 |
 |---|---|
-| 저장소 청소(만료 `UPLOADING`·고아·보관 기한), 정리 실행에서 `expire_stale(conn, None)` 호출 | T14b |
+| 저장소 청소(만료 `UPLOADING`·고아·보관 기한), 정리 실행에서 `expire_stale(conn, None)` 호출 | T14b: **처리**(5.9) |
 | 추출·재시도·되돌리기 화면, 사용량 표시 | T16(화면)·F-10 |
 | 예상 토큰 상수·단가 실측 보정, 오류 응답 과금 여부 확인 | T20 |
 | 배포 프록시 요청 시간 제한 확인 | 배포(R01) |
+
+## 5.9 저장소 정리 (T14b, 2026-12-21 사용자 결정 + claude-main 확정)
+
+> 상태: 구현(2026-12-21, claude-2, 조율 codex-main). 사용자 결정(2026-12-21): 관리자 API "정리 실행"(수동, 여러 번 실행해도 같은 결과), 자동 실행은 배포 단계에서 검토. claude-main 확정(TASKS T14): `UPLOADING` 24시간 **초과** → `CANCELLED`(취소자 없음·사유 `expired`, 해시 해제는 취소와 같게), 취소된 수집은 나이와 무관하게 세 prefix 전부, 미참조 객체는 24시간 **초과**만, 보관 기한 뒤 영수증은 현재 가린 본만, 삭제 뒤 `content` 410(객체 누락 404와 구분), 응답은 만료 수집 수·삭제 객체 수·실패 수·`has_more`, 실행당 객체 500·이어서 실행, 정리 실행이 `expire_stale(conn, None)`도 부른다. 테스트 전략 [T14 테스트 계획](../../.codex-out/T14-test-plan.md) T14b. 구현 `app/modules/collection/cleanup.py`·`storage.py`(`list_objects`·`remove`), migration `20261223090000_t14b_storage_cleanup.sql`(schema 5.5), 테스트 `tests/db/test_storage_cleanup_api.py`
+
+### 5.9.1 엔드포인트
+
+| 요청 | 성공 | 오류 |
+|---|---|---|
+| `POST /admin/collections/cleanup` | 200 `{expired_collections, deleted_objects, failed_objects, has_more}` | 401·403(관리자 공통) · 409 `retry` · 503 `STORAGE_UNAVAILABLE`(Storage 설정 없음)·`DATABASE_UNAVAILABLE` |
+
+- `expired_collections`: 이번 실행에서 만료한 수집 수 = `UPLOADING` 24시간 초과 → 취소 + `PROCESSING` 10분 초과 → `FAILED expired`(5.8.3)의 합
+- `deleted_objects`: 이번 실행이 **실제로 지운** 객체 수. Storage 일괄 삭제 응답의 지운 목록으로 센다 — 이미 없던 객체(다시 실행, 동시 실행의 다른 쪽이 먼저 지움)는 세지 않는다
+- `failed_objects`: 삭제 요청이 실패해 삭제를 확인하지 못한 객체 수(Storage 장애). 그 객체는 기록하지 않고 다음 실행이 다시 시도한다
+- `has_more`: 실행당 한도(객체 500개, 삭제 시도 기준)에 걸렸거나 Storage 목록을 끝까지 보지 못했다. 다시 부르면 이어서 한다(상태를 따로 저장하지 않는다 — 처리한 것은 이미 지워졌거나 기록됐다)
+- Storage 목록·삭제 실패는 503이 아니라 200(위 개수·`has_more`). 응답·로그에는 개수만 싣는다(경로·id·서명 없음)
+- 자동 실행·응답 뒤 작업 지속은 없다(요청 안에서 끝난다). 자동 실행은 배포 단계(R01)에서 검토
+- 동시 실행 두 건: 서로 잠그지 않는다. 만료는 조건부 UPDATE, 보관 기록은 이미지 행 잠금·한 번만 기록, 삭제 수는 실제로 지운 목록이라 같은 최종 상태로 수렴하고 이중 집계가 없다(테스트 `test_concurrent_runs_converge_without_double_count`)
+
+### 5.9.2 처리 순서(한 실행)
+
+1. **만료**: `expire_stale(conn, None)`(5.8.3). 그 뒤 `UPLOADING`이고 `기준 시각 − created_at > 24시간`인 수집을 조건부 UPDATE로 `CANCELLED`(`cancelled_at` = 기준 시각, `cancelled_by` null, `cancel_reason = 'expired'`). 해시 해제(`released_at`)는 기존 취소 트리거가 같은 트랜잭션에서 한다. verify(수집 `FOR SHARE`)·finalize·취소와 행 잠금으로 줄을 서고 잠금 뒤 상태를 다시 본다 — verify가 먼저 커밋하면 아직 `UPLOADING`이라 만료되고(그 verify 결과는 취소와 함께 해제), finalize가 먼저면 `UPLOADED`라 건너뛴다. 만료가 먼저면 늦은 verify는 409 `not_uploading`이고 자기 파생본을 지운다(5.5.2)
+2. **보관 기한**(DB 기준, 5.9.3): 대상 이미지를 고른 뒤 수집 `FOR SHARE`·이미지 `FOR UPDATE` 잠금 안에서 다시 판정 → Storage 일괄 삭제 → 성공하면 그 변형의 `*_deleted_at` 기록 → 커밋. 삭제 실패면 기록하지 않는다(실패 수). 삭제 뒤 기록이 실패하면(연결 끊김 등) 그사이 그 변형은 404(예기치 않은 누락)이고, 다음 실행이 다시 지워(이미 없음 = 0개) 기록한다. 기한 연장(T16·T17)은 수집 행 잠금으로 이 판정과 줄을 선다
+3. **목록 청소**(Storage 기준): `originals/`·`display/`·`redacted/`를 list-v2(구분자 없음, 키 커서)로 끝까지 또는 남은 한도까지 본다. 접두사는 `/`까지 붙인다(문자열 접두사라 `originals`만이면 다른 접두사도 섞인다). **목록과 삭제를 나눈다**: 목록을 다 본 뒤 지우기 직전에 DB를 다시 읽어 판정하고(그사이 커밋된 replace·verify 등으로 보호 대상이 된 것을 뺀다) 지운다. 지울 것:
+   - 취소된 수집(`CANCELLED`)의 모든 객체 — 나이 무관(옛 서명 URL로 취소 뒤 올라온 객체 포함)
+   - 그 밖에 **보호 경로가 아닌** 객체 중 바뀐 지(Storage `created_at`·`updated_at` 중 늦은 것) 24시간 **초과**. 시각이 없으면 보류. 모르는 모양·없는 수집·없는 이미지의 경로도 같은 나이 규칙
+   - 보호 경로: 이미지의 현재 원본(`original_path`), `VERIFIED`의 현재 보기용, `PENDING`의 현재 시도 보기용(`display/{c}/{i}/{upload_id}.jpg` — verify가 파생본을 쓰고 DB를 바꾸기 전), 현재 가린 본. 보관 기한 삭제가 **기록된** 변형은 보호하지 않는다. 기한이 지났지만 아직 기록되지 않은 변형은 2단계만 지운다(삭제와 기록을 함께)
+4. 기준 시각: 실행 시작 때 DB `now()` 한 번(테스트만 `cleanup.clock`으로 바꾼다). 객체 나이는 Storage 시각과 이 값을 비교한다(서버 간 시계 차는 24시간에 비해 무시)
+
+- DB 판정이 불확실하면(연결 끊김 등) 예외로 끝나 그 뒤 삭제를 하지 않는다(503). 추측 삭제 없음
+- 경로를 새로 쓰는 경우는 모두 새 uuid 경로라(`upload_id`·`redaction_id`), 미참조로 판정된 경로가 나중에 현재 경로가 되는 일은 PENDING 이미지의 현재 시도 경로(보호)와 같은 슬롯의 시도 교체뿐이다 — 지우기 직전 재판정이 막는다(테스트 `test_replace_committed_after_listing_is_not_deleted`)
+
+### 5.9.3 보관 기한
+
+- 대상: `originals_delete_after`가 있고 **기준 시각 ≥ 기한**(도달 = 정각 포함)인 수집의 `VERIFIED` 이미지. 기한 null(검수 전)은 보호. 기한은 T16·T17이 기록한다(지금은 항상 null — 테스트는 fixture로 넣는다)
+- 지우는 변형: 원본·보기용. **영수증이 아니면** 현재 가린 본도. 영수증의 현재 가린 본은 남긴다(가린 본이 없던 영수증은 이미지가 하나도 남지 않는다 — 의도, 5.6.6)
+- DB 행·`sha256`·경로·미해제 상태는 그대로다 → 같은 이미지를 다시 올리면 여전히 409 `duplicate_image`
+- `content`: 삭제가 **기록된** 변형만 410 `GONE` type `retention_deleted`(loc `["query","variant"]`). 기한만으로 410 하지 않는다 — 기한이 지났어도 아직 지우지 못했으면 200(Storage 장애를 삭제로 보지 않는다). 기한 전·기록 전 객체 누락은 404(`collection_object_missing`). 남긴 영수증 가린 본은 200
+
+### 5.9.4 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| 자동(주기) 실행, 배포 플랫폼의 요청 시간 제한 안에서 한도 500의 소요 시간 확인 | 배포(R01) |
+| 응답에 만료 사유(`cancel_reason`)·삭제 기록 열 노출(화면 표시용) — 지금은 응답 모양을 바꾸지 않았다 | T16(화면이 필요할 때) |
+| `review_completed_at`·`originals_delete_after` 기록, 기한 연장 | T16·T17 |
+| 호스팅 Storage의 list-v2·일괄 삭제 응답 모양 재확인(로컬 storage-api v1.106.5로만 확인) | R01 |
+| 대량(수천 객체) 목록 시간·메모리 측정(P1) | R01 |
 
 ## 6. 상태 확인
 

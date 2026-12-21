@@ -38,6 +38,7 @@ IMAGE_SELECT = (
     " ci.display_path, ci.format, ci.byte_size, ci.sha256, ci.width, ci.height, ci.verified_at,"
     " ci.last_rejection, ci.released_at, ci.redaction_id, ci.redaction_path, ci.redaction_boxes,"
     " ci.redaction_no_pii, ci.redaction_sha256, ci.redacted_at, ci.redacted_by,"
+    " ci.original_deleted_at, ci.display_deleted_at, ci.redaction_deleted_at,"
     " c.collection_type, ra.display_name as redacted_by_name,"
     " (ci.status = 'VERIFIED' and ci.released_at is null"
     "  and (c.collection_type <> 'RECEIPT' or ci.redaction_id is not null)) as ai_ready"

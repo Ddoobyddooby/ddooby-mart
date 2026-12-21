@@ -608,6 +608,32 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 **기존 행 이관**: T13 migration은 공유 DB에 적용된 적이 없어(5.3절) 시도 기록 백필은 하지 않았다. 혹시 남은 `PROCESSING`·`FAILED` 행은 `current_attempt_id` null·시도 0회로 보인다(만료·재시도는 동작, 시도 한도는 그 뒤부터 셈).
 
+## 5.5 저장소 정리: 만료 취소 사유·보관 기한 삭제 기록 (T14b, 2026-12-21)
+
+migration `20261223090000_t14b_storage_cleanup.sql`. 동작은 [API 계약 5.9절](../api/contract.md). 테스트 `apps/api/tests/db/test_storage_cleanup_api.py`(DB 규칙 포함)
+
+**`collections`**:
+
+| 열·규칙 | 내용 |
+|---|---|
+| `cancel_reason` text null | 취소 사유. null = 관리자 취소(`cancelled_by` 있음), `'expired'` = 정리 실행의 `UPLOADING` 24시간 초과 만료(`cancelled_by` null). CHECK `collections_cancel_reason_known`(null 또는 `'expired'`) |
+| CHECK `collections_cancelled_consistent`(바꿈) | `CANCELLED` ⇔ `cancelled_at` 있음. 취소 전에는 `cancelled_by`·`cancel_reason` 둘 다 null. 취소 뒤에는 둘 중 **정확히 하나**(취소자 또는 사유). T11의 "취소자 필수"를 넓혔다 |
+| 트리거 `collections_cancellation_fixed`(BEFORE UPDATE, 함수 `app.collections_cancellation_fixed()`) | `cancelled_at`·`cancelled_by`·`cancel_reason`은 `UPLOADING` → `CANCELLED` 전이에서만 바뀐다(그 뒤 고치기·되돌리기 거부) |
+| 인덱스 | `collections_uploading_created_idx (created_at, id) where status = 'UPLOADING'`(만료 대상), `collections_delete_after_idx (originals_delete_after, id) where originals_delete_after is not null`(보관 기한 대상) |
+
+**`collection_images`**: `original_deleted_at`·`display_deleted_at`·`redaction_deleted_at` timestamptz null — 보관 기한 삭제가 **확인된** 변형의 기록. `content`는 이 열이 있는 변형만 410(없으면 객체 누락 404와 구분). `app.collection_images_status_rules()`(T11·T12·T13 규칙 함수)를 바꿔 더한 규칙:
+
+- INSERT는 세 열 null
+- 한 열은 null → 값 **한 번만**(되돌리기·바꾸기 거부), `VERIFIED` 이미지에서만
+- 그 수집의 `originals_delete_after`가 있고 `<= now()`(수집 행 `FOR SHARE`로 기한 변경과 줄을 선다)
+- `redaction_deleted_at`은 추가로 수집 유형이 `RECEIPT`가 아니고 현재 가린 본이 있을 때만(영수증 가린 본은 남긴다)
+- 오류 제약 이름은 기존과 같은 `collection_images_status_rules`
+- 행·`sha256`·경로·`released_at`은 그대로(삭제 뒤에도 중복 검사 유지)
+
+**권한**: `app_api`에 `collections` UPDATE `cancel_reason`, `collection_images` UPDATE 세 삭제 기록 열을 더한다. 바꾼·새 함수는 `revoke all … from public`. RLS·정책 그대로.
+
+**이관**: 기존 취소 행은 모두 `cancelled_by`가 있어 바뀐 CHECK를 그대로 만족한다. 기존 이미지 행은 세 열 null.
+
 ## 6. 역할과 권한
 
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
@@ -625,6 +651,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `price_records` | 없음 | SELECT, INSERT(시각 열 `created_at`·`published_at`·`superseded_at`·`revoked_*` 제외), UPDATE(`revoked_at`, `revoked_by`, `revoke_reason`, `superseded_at`만. `superseded_at`은 정정 트리거가 호출자 권한으로 쓰기 때문이며 직접 설정은 트리거가 거부) |
 | `collections`, `collection_images` (T11) | 없음 | 5.1절 "권한" |
 | `collection_images` 가린 본 열 (T12) | 없음 | UPDATE(7열, 5.2절 "권한") |
+| `collections.cancel_reason`, `collection_images` 삭제 기록 3열 (T14b) | 없음 | UPDATE(5.5절 "권한") |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |

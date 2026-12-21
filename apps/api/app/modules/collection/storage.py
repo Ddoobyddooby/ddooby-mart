@@ -15,6 +15,7 @@ import json
 import logging
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, NoReturn, Protocol, cast
 
 import httpx2
@@ -30,6 +31,7 @@ BUCKET = "collection-images"
 TIMEOUT = httpx2.Timeout(connect=3.0, read=20.0, write=20.0, pool=3.0)
 CHUNK = 64 * 1024
 LIST_PAGE = 1000
+DELETE_BATCH = 100  # 일괄 삭제 한 요청의 경로 수(Storage 상한 1000보다 작게)
 
 
 class StorageUnavailable(Exception):
@@ -76,6 +78,38 @@ class Storage(Protocol):
     def delete(self, paths: Sequence[str]) -> None: ...
     def list_paths(self, prefix: str) -> list[str]: ...
     def open(self, path: str) -> ObjectStream | None: ...
+
+
+@dataclass(frozen=True)
+class StoredObject:
+    """목록의 객체 하나. `changed_at` = 만든·바꾼 시각 중 늦은 것(없으면 None — 나이를 모름)."""
+
+    path: str
+    changed_at: datetime | None
+
+
+class CleanupStorage(Protocol):
+    """저장소 정리(T14b)가 쓰는 동작. 목록은 객체만(폴더 없이) 이름순, 삭제는 실제로 지운 경로."""
+
+    def list_objects(self, prefix: str) -> Iterator[list[StoredObject]]: ...
+    def remove(self, paths: Sequence[str]) -> list[str]: ...
+
+
+def _timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _changed_at(entry: dict[str, object]) -> datetime | None:
+    stamps = [_timestamp(entry.get("created_at")), _timestamp(entry.get("updated_at"))]
+    if stamps[0] is None:  # 만든 시각을 모르면 나이를 모른다(보류)
+        return None
+    return max(t for t in stamps if t is not None)
 
 
 def _failure(response: httpx2.Response) -> str | None:
@@ -223,6 +257,79 @@ class SupabaseStorage:
             raise
         return sorted(found)
 
+    def list_objects(self, prefix: str) -> Iterator[list[StoredObject]]:
+        """prefix(문자열 접두사 — 끝에 `/`를 붙여 부른다) 아래 객체를 페이지마다 돌려준다.
+
+        list-v2(구분자 없음 = 하위 폴더까지)를 키 커서로 넘긴다. 커서가 마지막 이름 기준이라
+        앞 페이지를 지워도 뒤 항목이 밀려 빠지지 않는다. 페이지 사이에 실패하면
+        `StorageUnavailable`(받은 페이지는 이미 넘겼다 — 부르는 쪽이 '목록 불완전'으로 다룬다)."""
+        cursor: str | None = None
+        try:
+            with self._client() as client:
+                while True:
+                    body: dict[str, object] = {"prefix": prefix, "limit": LIST_PAGE}
+                    if cursor is not None:
+                        body["cursor"] = cursor
+                    r = client.post(f"{self._base}/object/list-v2/{BUCKET}", json=body)
+                    if r.status_code != 200:
+                        self._fail("list", status=r.status_code)
+                    page: object = r.json()
+                    if not isinstance(page, dict):
+                        self._fail("list", status=r.status_code)
+                    data = cast(dict[str, object], page)
+                    entries = data.get("objects")
+                    if not isinstance(entries, list):
+                        self._fail("list", status=r.status_code)
+                    found: list[StoredObject] = []
+                    for entry in cast(list[object], entries):
+                        if not isinstance(entry, dict):
+                            self._fail("list", status=r.status_code)
+                        item = cast(dict[str, object], entry)
+                        name = item.get("name")
+                        if not isinstance(name, str) or not name.startswith(prefix):
+                            self._fail("list", status=r.status_code)
+                        found.append(StoredObject(name, _changed_at(item)))
+                    yield found
+                    next_cursor = data.get("nextCursor")
+                    if data.get("hasNext") is not True:
+                        return
+                    if not isinstance(next_cursor, str) or next_cursor == cursor:
+                        self._fail("list", status=r.status_code)
+                    cursor = next_cursor
+        except (httpx2.HTTPError, ValueError) as exc:
+            self._fail("list", exc)
+            raise
+
+    def remove(self, paths: Sequence[str]) -> list[str]:
+        """일괄 삭제. 돌려주는 값 = 이 요청이 **실제로 지운** 경로(이미 없던 경로는 빠진다 — 다시
+        실행해도 두 번 세지 않는다). 요청이 성공하면 넘긴 경로는 모두 없는 상태다."""
+        removed: list[str] = []
+        try:
+            with self._client() as client:
+                for start in range(0, len(paths), DELETE_BATCH):
+                    batch = list(paths[start : start + DELETE_BATCH])
+                    r = client.request(
+                        "DELETE", f"{self._base}/object/{BUCKET}", json={"prefixes": batch}
+                    )
+                    if r.status_code != 200:
+                        self._fail("delete", status=r.status_code)
+                    body: object = r.json()
+                    if not isinstance(body, list):
+                        self._fail("delete", status=r.status_code)
+                    wanted = set(batch)
+                    for entry in cast(list[object], body):
+                        name = (
+                            cast(dict[str, object], entry).get("name")
+                            if isinstance(entry, dict)
+                            else None
+                        )
+                        if isinstance(name, str) and name in wanted:
+                            removed.append(name)
+        except (httpx2.HTTPError, ValueError) as exc:
+            self._fail("delete", exc)
+            raise
+        return removed
+
     def open(self, path: str) -> ObjectStream | None:
         """200이면 열린 스트림(넘겨받은 쪽이 닫는다). 그 밖에는 여기서 닫고 None 또는 실패."""
         client = self._client()
@@ -266,3 +373,14 @@ def get_storage(settings: Annotated[Settings, Depends(get_settings)]) -> Storage
 
 
 StorageDep = Annotated[Storage, Depends(get_storage)]
+
+
+def get_cleanup_storage(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> CleanupStorage:
+    storage = get_storage(settings)
+    assert isinstance(storage, SupabaseStorage)
+    return storage
+
+
+CleanupStorageDep = Annotated[CleanupStorage, Depends(get_cleanup_storage)]

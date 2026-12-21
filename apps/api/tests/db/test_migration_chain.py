@@ -42,6 +42,8 @@ CHAIN = [
     MIGRATIONS / "20261221090000_t13_extraction.sql",
     # T14a는 시도·비용 원장 표와 collections.current_attempt_id를 더하고 전이 규칙을 넓힌다
     MIGRATIONS / "20261222090000_t14a_extraction_recovery.sql",
+    # T14b는 만료 취소 사유·보관 기한 삭제 기록 열과 그 규칙을 더한다
+    MIGRATIONS / "20261223090000_t14b_storage_cleanup.sql",
 ]
 TABLES = (
     "admin_users",
