@@ -74,6 +74,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/collections/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 저장소 정리 실행(만료·취소·고아·보관 기한, 수동, T14b)
+         * @description 여러 번 불러도 같은 최종 상태로 수렴한다. `has_more`면 다시 부르면 이어서 한다.
+         */
+        post: operations["admin_cleanup_collections_api_v1_admin_collections_cleanup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/collections/{collection_id}": {
         parameters: {
             query?: never;
@@ -1102,6 +1122,32 @@ export interface components {
             name?: string | null;
             /** Sort Order */
             sort_order?: number | null;
+        };
+        /**
+         * CleanupResult
+         * @description 저장소 정리 한 번의 결과(T14b, contract 5.9). 개수만 — 경로·id는 싣지 않는다.
+         */
+        CleanupResult: {
+            /**
+             * Deleted Objects
+             * @description 이번 실행이 실제로 지운 객체 수(이미 없던 객체는 세지 않는다)
+             */
+            deleted_objects: number;
+            /**
+             * Expired Collections
+             * @description 이번 실행에서 만료한 수집 수(UPLOADING 24시간 초과 → 취소 + PROCESSING 10분 초과 → 실패)
+             */
+            expired_collections: number;
+            /**
+             * Failed Objects
+             * @description 삭제를 확인하지 못한 객체 수(Storage 장애). 다시 실행하면 다시 시도한다
+             */
+            failed_objects: number;
+            /**
+             * Has More
+             * @description 실행당 한도(객체 500개)에 걸렸거나 목록을 끝까지 보지 못해 남은 일이 있을 수 있음. 다시 실행하면 이어서 한다
+             */
+            has_more: boolean;
         };
         /** Collection */
         Collection: {
@@ -3430,6 +3476,80 @@ export interface operations {
             };
         };
     };
+    admin_cleanup_collections_api_v1_admin_collections_cleanup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CleanupResult"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 동시 요청 충돌, 잠시 후 다시 (CONFLICT retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Storage 설정 없음 (STORAGE_UNAVAILABLE). 객체 목록·삭제 실패는 200(failed_objects·has_more) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     admin_get_collection_api_v1_admin_collections__collection_id__get: {
         parameters: {
             query?: never;
@@ -4071,6 +4191,15 @@ export interface operations {
             };
             /** @description 검증 전 이미지 (not_verified), 가린 본 없음 (not_redacted) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 보관 기한이 지나 삭제가 확인된 변형 (GONE retention_deleted, T14b) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };

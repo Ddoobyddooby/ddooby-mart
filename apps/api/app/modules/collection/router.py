@@ -14,9 +14,10 @@ from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import AutocommitDB
 from app.modules.admin.actor import CurrentAdmin, admin_id
-from app.modules.collection import service
+from app.modules.collection import cleanup, service
 from app.modules.collection.schemas import (
     CancelledCollection,
+    CleanupResult,
     Collection,
     CollectionCreate,
     CollectionCreated,
@@ -31,6 +32,7 @@ from app.modules.collection.schemas import (
     VerifyRequest,
 )
 from app.modules.collection.storage import (
+    CleanupStorageDep,
     ObjectStream,
     StorageDep,
     StorageUnavailable,
@@ -210,6 +212,29 @@ def admin_finalize_collection(db: AutocommitDB, collection_id: uuid.UUID) -> Col
 
 
 @admin_router.post(
+    "/cleanup",
+    response_model=CleanupResult,
+    summary="저장소 정리 실행(만료·취소·고아·보관 기한, 수동, T14b)",
+    responses=error_responses(
+        {
+            409: RETRY,
+            503: (
+                "Storage 설정 없음 (STORAGE_UNAVAILABLE). "
+                "객체 목록·삭제 실패는 200(failed_objects·has_more)"
+            ),
+        }
+    ),
+)
+def admin_cleanup_collections(
+    db: AutocommitDB,
+    storage: CleanupStorageDep,
+    only: Annotated[list[uuid.UUID] | None, Depends(cleanup.scope)],
+) -> CleanupResult:
+    """여러 번 불러도 같은 최종 상태로 수렴한다. `has_more`면 다시 부르면 이어서 한다."""
+    return CleanupResult.model_validate(vars(cleanup.run(db, storage, only)))
+
+
+@admin_router.post(
     "/{collection_id}/cancel",
     response_model=CancelledCollection,
     summary="업로드 중인 수집 취소(객체 삭제)",
@@ -245,6 +270,7 @@ _IMAGE_TYPES: dict[str, Any] = {
             {
                 404: NOT_FOUND + " · 취소된 수집 · 객체 없음",
                 409: "검증 전 이미지 (not_verified), 가린 본 없음 (not_redacted)",
+                410: "보관 기한이 지나 삭제가 확인된 변형 (GONE retention_deleted, T14b)",
                 503: STORAGE_503,
             }
         ),

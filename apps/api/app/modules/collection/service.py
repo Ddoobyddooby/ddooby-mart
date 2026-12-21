@@ -578,6 +578,24 @@ class Content:
     filename: str | None  # original만(첨부)
 
 
+def retention_deleted() -> AppError:
+    return _error(
+        410,
+        "GONE",
+        ["query", "variant"],
+        "보관 기한이 지나 삭제된 이미지입니다.",
+        "retention_deleted",
+    )
+
+
+# 변형 → 보관 기한 삭제 기록 열(T14b). 기록이 있는 변형만 410(기한만으로 410 하지 않는다)
+_DELETED_AT = {
+    "original": "original_deleted_at",
+    "display": "display_deleted_at",
+    "redacted": "redaction_deleted_at",
+}
+
+
 def content(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID, variant: str) -> Content:
     row = _image_or_404(conn, collection_id, image_id)
     if _status(conn, collection_id) == "CANCELLED":
@@ -590,6 +608,8 @@ def content(conn: Conn, collection_id: uuid.UUID, image_id: uuid.UUID, variant: 
             "검증을 마친 이미지만 볼 수 있습니다.",
             "not_verified",
         )
+    if row[_DELETED_AT[variant]] is not None:
+        raise retention_deleted()
     fmt = row["format"]
     assert isinstance(fmt, str)
     if variant == "redacted":

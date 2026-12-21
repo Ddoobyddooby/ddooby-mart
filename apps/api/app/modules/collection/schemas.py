@@ -194,6 +194,29 @@ class CancelledCollection(Collection):
     )
 
 
+class CleanupResult(BaseModel):
+    """저장소 정리 한 번의 결과(T14b, contract 5.9). 개수만 — 경로·id는 싣지 않는다."""
+
+    expired_collections: int = Field(
+        description=(
+            "이번 실행에서 만료한 수집 수"
+            "(UPLOADING 24시간 초과 → 취소 + PROCESSING 10분 초과 → 실패)"
+        )
+    )
+    deleted_objects: int = Field(
+        description="이번 실행이 실제로 지운 객체 수(이미 없던 객체는 세지 않는다)"
+    )
+    failed_objects: int = Field(
+        description="삭제를 확인하지 못한 객체 수(Storage 장애). 다시 실행하면 다시 시도한다"
+    )
+    has_more: bool = Field(
+        description=(
+            "실행당 한도(객체 500개)에 걸렸거나 목록을 끝까지 보지 못해 "
+            "남은 일이 있을 수 있음. 다시 실행하면 이어서 한다"
+        )
+    )
+
+
 class UploadTarget(BaseModel):
     image_id: uuid.UUID
     position: int
