@@ -10,6 +10,7 @@ Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI �
 ## 기준 문서
 - [SPEC](SPEC.md): 제품 범위 및 수용 기준
 - [PLAN](docs/PLAN.md): 아키텍처와 검증
+- [HANDOFF](docs/HANDOFF.md): PC·세션·PM 전환 시 먼저 확인할 진행 상태와 다음 작업
 - [TASKS](docs/TASKS.md): 실행 계획
 - [WORKFLOW](docs/WORKFLOW.md): 협업과 QA
 - [CLAUDE](CLAUDE.md), [AGENTS](AGENTS.md): 역할 지침

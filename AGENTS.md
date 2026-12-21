@@ -29,7 +29,7 @@ PM이 부재일 때 PL이 권한을 대행하듯 codex-main이 claude-main 역�
 
 - 쓰는 때: claude-main 부재·사용량 한도, 또는 사용자가 Codex 모델로 PM을 맡기고 싶을 때. 사용자가 codex-main 탭에서 요청하면 그 작업은 codex-main이 PM으로 조율한다
 - 권한: 대행 중에는 claude-main과 같은 책임·권한을 가진다(SPEC·PLAN·TASKS 관리, 구현 탭 배분, 통합, 브랜치·커밋·push·PR, 사용자 승인 뒤 병합). 이 문서와 `docs/WORKFLOW.md`의 claude-main은 대행 중이면 codex-main으로 읽는다
-- PM은 한 태스크에 하나: 같은 태스크를 claude-main과 codex-main이 동시에 조율하지 않는다. 넘길 때는 TASKS 해당 태스크 아래 인계 메모(현재 브랜치·커밋, 남은 일, 미확인)를 남긴다
+- PM은 한 태스크에 하나: 같은 태스크를 claude-main과 codex-main이 동시에 조율하지 않는다. 새 PC·세션에서 시작하거나 PM을 교대할 때는 [HANDOFF](docs/HANDOFF.md)와 [WORKFLOW 3.2절](docs/WORKFLOW.md)을 먼저 확인한다. TASKS에는 인계 이력과 링크를 남긴다
 - 조율자와 리뷰어 분리: codex-main은 자기가 조율한 작업을 리뷰하지 않는다. 리뷰는 codex-review·claude-review가 맡는다
 - 2026-12-21 역할 변경: 그 전 기록(TASKS·`.codex-out/` 원문)의 codex-main은 QA PL, 지금의 codex-review를 뜻한다. 기록은 고치지 않는다
 

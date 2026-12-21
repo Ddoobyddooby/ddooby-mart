@@ -5,6 +5,7 @@
 [태스크별 회고 모음](learning/README.md) · [회고 양식](learning/TEMPLATE.md) · [ADR 양식](adr/TEMPLATE.md)
 
 ## 범례
+- PC·세션·PM 교대 시 [최신 인계](HANDOFF.md)와 [WORKFLOW 3.2절](WORKFLOW.md)을 확인한다. 해당 태스크 아래에 인계 날짜·담당 변경·기준 커밋·인계 링크를 기록한다.
 - 완료 전 [WORKFLOW 3.1절](WORKFLOW.md)에 따라 해당 태스크 아래 회고와 관련 ADR을 연결한다. 소급 범위는 T01~T13이다.
 - [ ] 미완료, [x] 실제 완료 기준 검증 완료. QA 판정 및 미확인 범위 별도 기록.
 - claude-1/2 표기는 양쪽 작업을 claude-main이 파일 단위로 분리 배정한다는 의미이며 공동 파일 수정 허가가 아니다. 경로는 후보. 전문 QA 생략 시 근거 기록, 사용량만으로 생략 금지. 검증 명령 PLAN 5절, 게이트 WORKFLOW 8절.
@@ -162,6 +163,7 @@
   - 선행: T13; 담당 경로 후보: `jobs, processing tables`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 장애 복구.
+  - 2026-12-21 21:07 KST · claude-main → codex-main 인수 완료. 기준 main `cbea4ef`. [인계](HANDOFF.md) · 구현 claude-2, 듀얼 리뷰 codex-review·claude-review.
   - 결정(2026-12-21 사용자): **두 PR로 나눈다** — T14a 추출 처리 안정화, T14b 저장소 청소. (1) 재시도: 관리자 수동만(자동 재시도 없음), 수집 1건당 추출 시도 총 3회. 재시도 가능 = timeout·rate_limit·upstream_error·network_error·관문 차단 사유·save_failed·expired·invalid_structure·no_items, auth_error는 불가(키를 고친 뒤 허용). (2) `PROCESSING` 10분 초과 → `FAILED`·사유 `expired`(재시도 가능, 1회 최대 약 2×125초 기준). (3) 비용 한도: KST 달력 월 `AI_MONTHLY_BUDGET_USD`($5), 호출 전 이미지 수 기준 최대 예상비용 예약 → 실제 토큰으로 정산, 초과면 새 추출 거부, 관리자 우회 없음(한도 변경은 환경변수·재배포). (4) 청소: 관리자 API "정리 실행"(수동, 여러 번 실행해도 같은 결과), 자동 실행은 배포 단계에서 검토. claude-main: 보관 기한 삭제 뒤 `content`는 410(객체 누락 404와 구분), `UPLOADED` 이후 취소·반려는 T16. 구현 전 codex-main 사전 테스트 전략(8.1 — 경계 조건이 많음).
   - 사전 테스트 전략(2026-12-21 codex-main, [원문](../.codex-out/T14-test-plan.md)). 전략 중 발견: cancel이 `UPLOADED`만 막아 `PROCESSING`·`PENDING_REVIEW`·`FAILED` 수집의 객체를 상태 변경 없이 전부 삭제(T13 상태 확장 회귀, 배포 전) → 핫픽스 PR #31 병합(2026-12-21): cancel 허용 UPLOADING·CANCELLED, finalize 허용 UPLOADING·UPLOADED, 나머지 409·Storage 0회. codex-main 독립 리뷰 재리뷰 2 통과, 원문 [codex](../.codex-out/T13-cancel-guard-review.md).
   - claude-main 확정(전략의 확인 필요 항목). T14a: 시도 횟수는 관문을 통과해 외부 호출까지 간 시도만 센다(전송 전 차단은 차감 없음). 관문 차단 사유로 FAILED면 재시도가 아니라 **되돌리기**(FAILED→UPLOADED, 횟수 차감 없음 — 가림을 고친 뒤 다시 시작), 그 밖의 재시도 가능 사유는 FAILED→PROCESSING. auth_error는 실패 때 쓴 키의 지문(sha256 앞부분, 키 자체는 저장 금지)과 현재 키 지문이 다를 때만 재시도 허용. 만료 판정은 워커 없이 그 수집의 조회·시작·재시도 요청과 T14b 정리 실행에서 조건부 갱신으로(10분 **초과**만, 정확히 10분은 유지), 만료 뒤 늦은 원래 요청은 시도 식별자 불일치로 결과 저장 거부. 비용: 금액은 micro-USD 정수·올림, 모델 단가는 코드 상수(gpt-6-luna·gpt-6.1-terra 2026-12-21 Pricing), 단가 없는 모델·예산 미설정·0 이하·잘못된 값이면 실호출 거부(503 `AI_UNAVAILABLE`, 무제한 금지), 예약·정산 귀속 월 = 시도 시작 시각의 KST 월(대체 호출 포함), 결과 불명·만료 시도의 예약은 해제하지 않고 사용으로 본다(보수적). 외부 호출 중에는 DB 연결을 쥐지 않는다(전이 커밋 → 연결 반납 → 호출 → 새 연결로 저장). 배포 프록시 시간 제한은 확인 필요(배포 단계). T14b: UPLOADING 만료는 `CANCELLED`(취소자 없음·사유 expired, 해시 해제는 취소와 같게), 24시간도 **초과**만, 취소된 수집은 나이와 무관하게 세 prefix 전부, 정리 응답은 만료 수집 수·삭제 객체 수·실패 수·`has_more`, 실행당 처리 한도(객체 500)와 다시 실행하면 이어서.
