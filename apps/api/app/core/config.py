@@ -6,6 +6,7 @@
 
 from decimal import Decimal
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -38,10 +39,14 @@ class Settings(BaseSettings):
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str | None = None
 
-    # 아래는 이름만 고정해 둔다. 아직 읽지 않으며 외부 호출도 하지 않는다.
+    # AI 추출(T13). 기본 disabled(추출 요청은 503 AI_UNAVAILABLE). 테스트·로컬은 mock을 명시한다.
+    # 실제 OpenAI 호출은 "openai"일 때만. 키는 서버 인증 헤더에만 쓴다.
+    # 대체 모델은 구조 오류일 때만 1회(contract 5.7)
+    ai_provider: Literal["disabled", "mock", "openai"] = "disabled"
     openai_api_key: SecretStr | None = None
     ai_extraction_model: str | None = None
     ai_fallback_model: str | None = None
+    # 아래는 이름만 고정해 둔다. 아직 읽지 않으며 외부 호출도 하지 않는다(비용 예약은 T14).
     ai_monthly_budget_usd: Decimal | None = None
     kca_api_key: SecretStr | None = None
     kamis_api_key: SecretStr | None = None

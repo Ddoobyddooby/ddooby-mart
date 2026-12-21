@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items·review_logs(T13~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 **지금 만들지 않는다**. collection_items를 만드는 migration에서 FK와 함께 추가한다(데이터가 있으면 `NOT VALID` → `VALIDATE CONSTRAINT`).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·review_logs(T16~T17), processing_jobs·job_attempts·ai_usage_logs·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
 
 ## 3. 표
 
@@ -498,7 +498,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 - **전부 있거나 전부 없음**(`collection_images_redaction_all_or_none`): 7열 모두 null이거나 모두 값이 있다. 일부만 채워 "가렸다고 표시만" 하는 상태를 DB가 거부한다
 - `redaction_boxes` 요소 검사(`collection_images_redaction_boxes_shape`)는 DB에서도 API와 같은 규칙을 본다: 배열 0~50개, 요소는 객체이고 키는 `x`·`y`·`width`·`height`만, 네 값 모두 숫자, 0 ≤ `x`·`y` < 1, `width`·`height` > 0, `x+width`·`y+height` ≤ 1.000000001. `jsonb_path_exists`(lax)로 "규칙을 어기는 요소가 있는가"를 묻는다 — 키가 없거나 타입이 다르면 비교가 거짓이 되어 위반으로 잡힌다. lax는 원소가 배열이면 풀어서 보므로(`[[상자]]`·`[[]]`가 통과했다) 원소가 모두 객체인지는 `strict $[*] ? (@.type() != "object")`로 따로 본다(리뷰 1차 S2-3, 미병합 migration을 고쳐 공유 DB에서 이 제약만 다시 만듦 — 사전·사후 공지). 합 비교는 numeric(JSON 십진 표현 그대로)이고 API도 같은 십진 값으로 비교한다
-- **트리거**: 이 7열은 `collection_images_status_rules`가 **이미지 `VERIFIED`·미해제이고 수집이 `UPLOADED`일 때만** 바뀌게 한다(null → 값, 값 → 다른 값, 값 → null 모두). 다른 상태에서는 거부(23000). T13이 `UPLOADED` 뒤 상태(`PROCESSING` 등)를 추가할 때 이 허용 상태를 같이 정한다 — 처리 시작 뒤에는 변경 불가가 기본. 기존 불변 규칙(검증 결과 열 불변, `released_at` 전이)은 그대로
+- **트리거**: 이 7열은 `collection_images_status_rules`가 **이미지 `VERIFIED`·미해제이고 수집이 `UPLOADED`일 때만** 바뀌게 한다(null → 값, 값 → 다른 값, 값 → null 모두). 다른 상태에서는 거부(23000). T13이 `UPLOADED` 뒤 상태(`PROCESSING` 등)를 추가할 때 이 허용 상태를 같이 정한다 — 처리 시작 뒤에는 변경 불가가 기본(T13 처리: 5.3절, 수집 행 `FOR SHARE`). 기존 불변 규칙(검증 결과 열 불변, `released_at` 전이)은 그대로
 - 수집 취소(`UPLOADING` → `CANCELLED`)는 가린 본이 없는 상태에서만 일어난다(가림은 `UPLOADED`에서만). `UPLOADED` 이후의 취소는 T14·T16이 정하고 `redacted/` 객체 삭제를 포함한다
 - 행·열은 지우지 않는다. DELETE(해제)는 7열을 null로 되돌리는 UPDATE다
 - 인덱스: FK `collection_images_redacted_by_idx`. 가린 본으로 조회하지 않는다(이미지 id로 접근)
@@ -508,6 +508,54 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 **Storage**: 버킷 `collection-images`(T11)에 `redacted/` 접두사를 쓴다. 새 버킷·정책은 없다(정책 없음 유지, `anon`·`authenticated`는 여전히 접근 불가). 가린 본 객체는 `image/jpeg`만.
 
 **T14로 넘김**: contract 5.6.6의 보관·고아·취소 규칙. 이 migration은 객체를 지우지 않는다.
+
+## 5.3 AI 추출: 수집 처리 상태·추출 후보 (T13, 2026-12-21)
+
+> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰 1차 수정 중. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
+
+**수집(`collections`) 상태 확장**: `UPLOADING`·`UPLOADED`·`CANCELLED` + `PROCESSING`·`PENDING_REVIEW`·`FAILED`(`collections_status_known`).
+
+| 열 | 타입 | 규칙 |
+|---|---|---|
+| `processing_started_at` | timestamptz | `PROCESSING`·`PENDING_REVIEW`·`FAILED` ⇔ 값 있음 |
+| `processed_at` | timestamptz | `PENDING_REVIEW`·`FAILED` ⇔ 값 있음, ≥ `processing_started_at` (`collections_processing_consistent`) |
+| `failure_reason` | text | `FAILED` ⇔ 값 있음(`collections_failure_consistent`). 열거: AI 사유 11개 + 관문 차단 사유 14개(`collections_failure_reason_known`, contract 5.7.2·5.6.5) |
+| `extraction_model` | text | `PENDING_REVIEW`면 필수, `FAILED`면 선택(부르기 전에 막혔으면 null), 그 밖 null(`collections_extraction_model_consistent`) |
+| `extracted_store_name`·`extracted_observed_at`·`extracted_promotion_start`·`extracted_promotion_end` | text | 문서에서 읽은 원문(형식 오류도 그대로). `PENDING_REVIEW` 밖에서는 null(`collections_extracted_consistent`) |
+
+**상태 전이**(`collections_status_transition` 교체): `UPLOADING → UPLOADED | CANCELLED`(기존), `UPLOADED → PROCESSING`, `PROCESSING → PENDING_REVIEW | FAILED`. 그 밖은 23000. `PENDING_REVIEW`로 바꾸려면 후보가 1개 이상이어야 한다(빈 결과는 `FAILED no_items`). `PENDING_REVIEW`·`FAILED`·`CANCELLED`는 T13에서 끝(재시도·되돌리기는 T14, 승인·반려는 T16).
+
+**처리 열 고정**(`collections_extraction_columns`, 새 트리거): 위 8열은 상태가 바뀌는 UPDATE에서만 바뀐다(결과·사유·시각을 나중에 고쳐 쓰지 못함). `PROCESSING`에서 나갈 때 `processing_started_at`은 그대로여야 한다.
+
+**가린 본 고정**(`collection_images_status_rules` 교체): T12 규칙 그대로 + 가린 본 7열이 바뀔 때 수집 행을 **`FOR SHARE`로 읽어** `UPLOADED`인지 본다. 그래서
+- `PROCESSING` 이후에는 가린 본 설정·교체·해제가 거부된다(23000, API는 409 `not_redactable`)
+- 전이(`UPLOADED → PROCESSING` UPDATE)가 커밋되기 전에 시작한 가린 본 변경은 전이의 행 잠금을 기다린 뒤 READ COMMITTED 재확인으로 바뀐 상태를 보고 거부된다. 반대로 가린 본 변경이 먼저 잠그면 전이가 그 커밋을 기다린다. 결과: **전이 커밋 뒤 관문(`load_ai_inputs`)이 읽는 가린 본은 더 바뀌지 않는다**(T12 남은 경합의 해소, contract 5.6.5)
+- 잠금은 가린 본 열이 바뀔 때만 잡는다(검증·취소 UPDATE에는 더하지 않는다)
+
+**추출 후보 `collection_items`**(새 표, 검수 전 후보 — 공개 가격이 아니다, BR-005):
+
+| 열 | 타입 | 규칙 |
+|---|---|---|
+| `id` | uuid PK | |
+| `collection_id` | uuid | FK `collections` RESTRICT. 인덱스는 `unique (collection_id, item_no)`가 맡는다 |
+| `item_no` | smallint | 1~500, 수집 안 순서 |
+| `status` | text | `PENDING_REVIEW`만(T16이 넓힌다) |
+| `product_name`·`brand`·`quantity_unit`·`barcode`·`condition_description` | text | 원문. 알 수 없는 단위·틀린 바코드도 그대로 |
+| `quantity` | numeric | 0·음수도 그대로 |
+| `pack_count`·`buy_count`·`free_count`·`bundle_quantity` | integer | 범위 밖도 그대로 |
+| `price_type` | text | null 또는 7종(`collection_items_price_type_known`) |
+| `sale_price`·`regular_price` | bigint | 0·음수·상한 초과도 그대로(범위는 검수 오류, contract 5.7.4) |
+| `evidence_images` | smallint[] | 1~10개, null 없음, 각 1~10(`collection_items_evidence_shape`). 수집의 장 수 이내는 트리거 |
+| `uncertain_fields` | text[] | 품목 필드 이름 13개의 부분집합(`collection_items_uncertain_known`) |
+| `created_at` | timestamptz | |
+
+- **값 범위 CHECK를 두지 않는다**: 사용자 결정(2026-12-21) "범위 위반은 버리지 않고 검수 오류로 표시". 모양(타입·근거 번호·열거)만 DB가 막는다
+- **삽입 규칙**(`collection_items_insert_rules`): 수집이 `PROCESSING`일 때만(수집 행 `FOR SHARE` — 결과 저장과 상태 전이의 순서를 맞춤), `status = 'PENDING_REVIEW'`, 근거 번호 ≤ `image_count`
+- `app_api`: SELECT + INSERT(위 열, `status`·`created_at` 제외). UPDATE·DELETE 없음(후보는 만들고 읽기만). RLS·정책 `app_api_all`
+
+**`price_records.collection_item_id`**(1절 약속): uuid null, FK `collection_items` RESTRICT, 인덱스 `price_records_collection_item_id_idx`. 기존 행은 null. `app_api` INSERT 권한은 주지 않는다(공개 T17이 준다). `price_records_guard_update`가 `to_jsonb` 비교라 새 열도 불변이다.
+
+**권한**: `collections` UPDATE 열 8개 추가. 새 함수 `collection_items_insert_rules`·`collections_extraction_columns`는 `revoke all … from public`.
 
 ## 6. 역할과 권한
 

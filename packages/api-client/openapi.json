@@ -265,7 +265,10 @@
             "enum": [
               "UPLOADING",
               "UPLOADED",
-              "CANCELLED"
+              "CANCELLED",
+              "PROCESSING",
+              "PENDING_REVIEW",
+              "FAILED"
             ],
             "title": "Status",
             "type": "string"
@@ -644,7 +647,10 @@
             "enum": [
               "UPLOADING",
               "UPLOADED",
-              "CANCELLED"
+              "CANCELLED",
+              "PROCESSING",
+              "PENDING_REVIEW",
+              "FAILED"
             ],
             "title": "Status",
             "type": "string"
@@ -1006,7 +1012,10 @@
             "enum": [
               "UPLOADING",
               "UPLOADED",
-              "CANCELLED"
+              "CANCELLED",
+              "PROCESSING",
+              "PENDING_REVIEW",
+              "FAILED"
             ],
             "title": "Status",
             "type": "string"
@@ -1721,6 +1730,458 @@
           "error"
         ],
         "title": "ErrorResponse",
+        "type": "object"
+      },
+      "ExtractedDocument": {
+        "properties": {
+          "observed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "문서에서 읽은 관측 일시 원문",
+            "title": "Observed At"
+          },
+          "promotion_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "행사 마지막 날(적힌 그대로)",
+            "title": "Promotion End"
+          },
+          "promotion_start": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotion Start"
+          },
+          "review_errors": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewError"
+            },
+            "title": "Review Errors",
+            "type": "array"
+          },
+          "store_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Store Name"
+          }
+        },
+        "required": [
+          "store_name",
+          "observed_at",
+          "promotion_start",
+          "promotion_end",
+          "review_errors"
+        ],
+        "title": "ExtractedDocument",
+        "type": "object"
+      },
+      "ExtractedItem": {
+        "properties": {
+          "barcode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barcode"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "bundle_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Quantity"
+          },
+          "buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Count"
+          },
+          "condition_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition Description"
+          },
+          "evidence_images": {
+            "description": "근거 이미지 번호(position)",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Evidence Images",
+            "type": "array"
+          },
+          "free_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Count"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "item_no": {
+            "description": "추출 순서(1부터)",
+            "title": "Item No",
+            "type": "integer"
+          },
+          "pack_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Count"
+          },
+          "price_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "REGULAR",
+                  "PROMOTION",
+                  "MEMBER",
+                  "CARD",
+                  "BULK",
+                  "MULTIBUY",
+                  "CLEARANCE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Type"
+          },
+          "product_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이미지에 적힌 상품명 원문",
+            "title": "Product Name"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "모델이 적은 그대로(알 수 없는 단위면 검수 오류)",
+            "title": "Quantity Unit"
+          },
+          "regular_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1290"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Price"
+          },
+          "review_errors": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewError"
+            },
+            "title": "Review Errors",
+            "type": "array"
+          },
+          "sale_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1290"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "범위 밖(0·음수 포함)도 그대로. null은 판독 불가",
+            "title": "Sale Price"
+          },
+          "status": {
+            "const": "PENDING_REVIEW",
+            "description": "모두 검수 전 후보(BR-005)",
+            "title": "Status",
+            "type": "string"
+          },
+          "uncertain_fields": {
+            "items": {
+              "enum": [
+                "product_name",
+                "brand",
+                "quantity",
+                "quantity_unit",
+                "pack_count",
+                "barcode",
+                "price_type",
+                "sale_price",
+                "regular_price",
+                "buy_count",
+                "free_count",
+                "bundle_quantity",
+                "condition_description"
+              ],
+              "type": "string"
+            },
+            "title": "Uncertain Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "item_no",
+          "status",
+          "product_name",
+          "brand",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "barcode",
+          "price_type",
+          "sale_price",
+          "regular_price",
+          "buy_count",
+          "free_count",
+          "bundle_quantity",
+          "condition_description",
+          "evidence_images",
+          "uncertain_fields",
+          "review_errors"
+        ],
+        "title": "ExtractedItem",
+        "type": "object"
+      },
+      "Extraction": {
+        "properties": {
+          "collection_id": {
+            "format": "uuid",
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExtractedDocument"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PENDING_REVIEW일 때만"
+          },
+          "extraction_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "채택한 결과의 모델(실패면 마지막으로 부른 모델, 부르기 전에 막혔으면 null)",
+            "title": "Extraction Model"
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "timeout",
+                  "rate_limit",
+                  "upstream_error",
+                  "auth_error",
+                  "network_error",
+                  "refusal",
+                  "incomplete",
+                  "empty_response"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "invalid_structure",
+                  "no_items",
+                  "save_failed"
+                ],
+                "type": "string"
+              },
+              {
+                "enum": [
+                  "collection_not_found",
+                  "collection_not_ready",
+                  "image_not_ready",
+                  "redaction_required",
+                  "unexpected_path",
+                  "storage_unavailable",
+                  "object_missing",
+                  "hash_mismatch",
+                  "not_jpeg",
+                  "metadata_present",
+                  "undecodable",
+                  "decoder_busy",
+                  "changed_during_load",
+                  "too_large"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FAILED 사유(열거 값). AI 장애·응답 사유 또는 외부 전송 관문 차단 사유",
+            "title": "Failure Reason"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "processed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processed At"
+          },
+          "processing_started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processing Started At"
+          },
+          "status": {
+            "enum": [
+              "UPLOADING",
+              "UPLOADED",
+              "CANCELLED",
+              "PROCESSING",
+              "PENDING_REVIEW",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "collection_id",
+          "status",
+          "failure_reason",
+          "extraction_model",
+          "processing_started_at",
+          "processed_at",
+          "document",
+          "items"
+        ],
+        "title": "Extraction",
         "type": "object"
       },
       "LiveResponse": {
@@ -4351,6 +4812,26 @@
         "title": "RegionUpdate",
         "type": "object"
       },
+      "ReviewError": {
+        "properties": {
+          "field": {
+            "description": "검수 오류가 난 필드",
+            "title": "Field",
+            "type": "string"
+          },
+          "type": {
+            "description": "missing · out_of_range · below_sale · not_allowed · unknown_unit · invalid_format · range · 바코드 검사 type",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "type"
+        ],
+        "title": "ReviewError",
+        "type": "object"
+      },
       "StoreAdmin": {
         "properties": {
           "active": {
@@ -5161,7 +5642,10 @@
                   "enum": [
                     "UPLOADING",
                     "UPLOADED",
-                    "CANCELLED"
+                    "CANCELLED",
+                    "PROCESSING",
+                    "PENDING_REVIEW",
+                    "FAILED"
                   ],
                   "type": "string"
                 },
@@ -5580,6 +6064,202 @@
         "tags": [
           "admin",
           "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/extraction": {
+      "get": {
+        "operationId": "admin_get_extraction_api_v1_admin_collections__collection_id__extraction_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Extraction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "AI 추출 상태·결과(검수 오류 포함, T13)",
+        "tags": [
+          "admin",
+          "admin-extraction"
+        ]
+      },
+      "post": {
+        "operationId": "admin_start_extraction_api_v1_admin_collections__collection_id__extraction_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Extraction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "UPLOADED가 아님·이미 처리 중·처리 끝남·동시 시작에서 짐 (not_extractable), 가림 안 된 영수증 등 AI로 보낼 수 없음 (not_ai_ready), 동시 요청 충돌 (retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Storage·AI 설정 없음 (STORAGE_UNAVAILABLE·AI_UNAVAILABLE), DB 장애"
+          }
+        },
+        "summary": "AI 추출 실행(검수 전 후보 생성, T13)",
+        "tags": [
+          "admin",
+          "admin-extraction"
         ]
       }
     },

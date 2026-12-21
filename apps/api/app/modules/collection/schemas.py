@@ -13,7 +13,10 @@ from app.modules.collection.redaction import MAX_BOXES
 from app.modules.price.schemas import IdempotencyKey
 
 CollectionType = Literal["FLYER", "RECEIPT", "PRICE_TAG"]
-CollectionStatus = Literal["UPLOADING", "UPLOADED", "CANCELLED"]
+# T13: UPLOADED → PROCESSING → PENDING_REVIEW | FAILED (contract 5.7.1)
+CollectionStatus = Literal[
+    "UPLOADING", "UPLOADED", "CANCELLED", "PROCESSING", "PENDING_REVIEW", "FAILED"
+]
 ImageStatus = Literal["PENDING", "VERIFIED"]
 ImageFormat = Literal["JPEG", "PNG", "WEBP", "HEIC"]
 Rejection = Literal[

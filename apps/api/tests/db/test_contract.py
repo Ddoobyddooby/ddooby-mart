@@ -33,6 +33,7 @@ def constraint_def(conn: Conn, name: str) -> str:
     ("constraint", "expected"),
     [
         ("price_records_price_type_allowed", PRICE_TYPES),
+        ("collection_items_price_type_known", PRICE_TYPES),  # T13 추출 후보
         ("products_product_type_allowed", PRODUCT_TYPES),
         ("products_quantity_unit_allowed", QUANTITY_UNITS),
         ("price_records_quantity_unit_allowed", QUANTITY_UNITS),
