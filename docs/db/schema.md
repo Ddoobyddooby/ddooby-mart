@@ -511,7 +511,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 ## 5.3 AI 추출: 수집 처리 상태·추출 후보 (T13, 2026-12-21)
 
-> 상태: 구현(2026-12-21, claude-2, 리뷰 전). **이 PC(Windows, Docker 없음)에서 실제 DB 적용·DB 테스트는 미실행** — 공유 DB에도 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
+> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰 1차 수정 중. 공유 DB에는 적용하지 않았다. API 계약은 [contract 5.7절](../api/contract.md). migration [`20261221090000_t13_extraction.sql`](../../supabase/migrations/20261221090000_t13_extraction.sql). 테스트 `tests/db/test_extraction_api.py`, 카탈로그 `test_privileges.py`(표 목록)·`test_migration_chain.py`(T04 → … → T12 → T13)
 
 **수집(`collections`) 상태 확장**: `UPLOADING`·`UPLOADED`·`CANCELLED` + `PROCESSING`·`PENDING_REVIEW`·`FAILED`(`collections_status_known`).
 

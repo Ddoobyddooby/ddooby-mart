@@ -187,8 +187,14 @@ def get(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
             "promotion_end": row["extracted_promotion_end"],
         }
         document = {**values, "review_errors": review.document_errors(values)}
-    items = [
-        {**item, "review_errors": review.item_errors(item)}
-        for item in repository.items(conn, collection_id)
-    ]
+    # 후보는 PENDING_REVIEW 전이와 같은 트랜잭션에서만 생기고 T13에서 PENDING_REVIEW는 끝이다.
+    # 그래서 첫 조회가 PENDING_REVIEW일 때만 후보를 읽으면 두 SELECT가 다른 시점이어도 섞이지 않는다
+    items = (
+        [
+            {**item, "review_errors": review.item_errors(item)}
+            for item in repository.items(conn, collection_id)
+        ]
+        if row["status"] == "PENDING_REVIEW"
+        else []
+    )
     return {**row, "document": document, "items": items}

@@ -13,6 +13,7 @@
 """
 
 import math
+from decimal import Decimal
 from typing import Annotated, Any, Literal, cast
 
 from pydantic import (
@@ -26,6 +27,7 @@ from pydantic import (
     ValidationError,
 )
 
+from app.core.money import MAX_LENGTH, plain_length
 from app.modules.price.schemas import PriceType
 
 ITEM_FIELDS = (
@@ -82,6 +84,10 @@ def _no_nul(value: str) -> str:
 
 def _finite(value: float) -> float:
     if not math.isfinite(value) or abs(value) >= MAX_QUANTITY:
+        raise ValueError("quantity")
+    # 저장(Decimal(repr))한 값을 응답(DecimalStr, 고정 소수 40자)으로 돌려줄 수 있어야 한다.
+    # 1e-39처럼 못 돌려주는 값은 반올림하지 않고 구조 오류(저장 뒤 POST·GET이 깨지지 않게)
+    if plain_length(Decimal(repr(value))) > MAX_LENGTH:
         raise ValueError("quantity")
     return value
 

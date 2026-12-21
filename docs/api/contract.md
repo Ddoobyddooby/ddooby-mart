@@ -862,7 +862,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ## 5.7 AI 추출 (T13, 2026-12-21 사용자 결정 + claude-main 확정)
 
-> 상태: 구현(2026-12-21, claude-2, 리뷰 전). 사용자 결정(2026-12-21): 모델 선택 기준(기본 = 이미지 입력·Structured Outputs 지원 최저가 계열, 대체 = 한 단계 위·구조 검증 실패 때만, 구체 모델명은 공식 Models 페이지·실제 호출로 확인 후 `.env.example`에 — **아직 미확정**), 추출 항목(아래 5.7.3), 가린 영수증·전단지·가격표 이미지의 OpenAI API 전송 위험 수용. claude-main 확정: 대체 모델은 구조 오류일 때만 최대 1회(총 2회), 빈 품목은 `FAILED no_items`, 근거 이미지 번호 누락·범위 밖은 구조 오류, BULK 묶음 수량 포함, 모델 출력 금액은 JSON 정수·API에서만 숫자 문자열, 실제 OpenAI는 명시 설정(`AI_PROVIDER=openai`)일 때만, 기본은 꺼짐(`disabled`, 보완 요청 1 — 운영에서 Mock 후보가 생기지 않게), 결과는 공개 입력용 `PriceBody`가 아니라 별도 후보 모델. 테스트 전략 [codex-main](../../.codex-out/T13-test-plan.md). 구현 `app/modules/extraction/`, migration `20261221090000_t13_extraction.sql`, 테스트 `tests/test_extraction_output.py`·`test_extraction_provider.py`·`tests/db/test_extraction_api.py`
+> 상태: 구현(2026-12-21, claude-2). CI api-db 통과(run 50712887729), 듀얼 리뷰 1차 수정 중. 사용자 결정(2026-12-21): 모델 선택 기준(기본 = 이미지 입력·Structured Outputs 지원 최저가 계열, 대체 = 한 단계 위·구조 검증 실패 때만, 구체 모델명은 공식 Models 페이지·실제 호출로 확인 후 `.env.example`에 — **아직 미확정**), 추출 항목(아래 5.7.3), 가린 영수증·전단지·가격표 이미지의 OpenAI API 전송 위험 수용. claude-main 확정: 대체 모델은 구조 오류일 때만 최대 1회(총 2회), 빈 품목은 `FAILED no_items`, 근거 이미지 번호 누락·범위 밖은 구조 오류, BULK 묶음 수량 포함, 모델 출력 금액은 JSON 정수·API에서만 숫자 문자열, 실제 OpenAI는 명시 설정(`AI_PROVIDER=openai`)일 때만, 기본은 꺼짐(`disabled`, 보완 요청 1 — 운영에서 Mock 후보가 생기지 않게), 결과는 공개 입력용 `PriceBody`가 아니라 별도 후보 모델. 테스트 전략 [codex-main](../../.codex-out/T13-test-plan.md). 구현 `app/modules/extraction/`, migration `20261221090000_t13_extraction.sql`, 테스트 `tests/test_extraction_output.py`·`test_extraction_provider.py`·`tests/db/test_extraction_api.py`
 
 공통: **관리자 전용**(`admin_api`, `Cache-Control: no-store`), autocommit + 쓰기마다 짧은 트랜잭션, 40001·40P01 → 409 `["body"]` type `retry`(5.5와 같음). 외부 호출은 HTTP 요청 안에서 동기로 한다(PLAN "초기 HTTP 요청 시간 내 실행"). 작업 잠금·만료·재시도·비용 예약은 **T14**다.
 
@@ -879,7 +879,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 6. `FAILED`·`PENDING_REVIEW`로 바꿀 때 이미 `PROCESSING`이 아니면(T14 만료 등이 먼저 바꿈) **덮어쓰지 않고** 수집 id·사유만 로그에 남긴다
 
 - 응답은 실패도 200 + 추출 상태(5.7.5)다. 실패는 요청 오류가 아니라 기록된 결과다
-- 2 뒤에 예상하지 못한 예외(프로그램 오류·관문의 차단 밖 예외·연결 끊김)가 나면 **실패로 기록하지 않고** 그대로 던진다: 응답은 500 `INTERNAL_ERROR`(연결 끊김은 503 `DATABASE_UNAVAILABLE`), 수집은 `PROCESSING`에 남는다. 원인이 DB 연결이면 `FAILED`도 쓸 수 없고, 원인을 모르는 채로 사유를 지어 쓰지 않기 위해서다. 로그 `ai_extraction_aborted collection_id=… error_type=…`(예외 메시지·이미지·응답은 남기지 않음)로 찾는다. 처리 중 만료·복구는 T14(5.7.6)
+- 2 뒤에 예상하지 못한 예외(프로그램 오류·관문의 차단 밖 예외·연결 끊김)가 나면 **실패로 기록하지 않고** 그대로 던진다: 응답은 500 `INTERNAL_ERROR`(연결 끊김은 503 `DATABASE_UNAVAILABLE`), 수집은 `PROCESSING`에 남는다. **결과 저장 중 40001·40P01도 공통 규칙(409 `retry`)과 달리 503**이고 `PROCESSING`에 남는다(외부 호출을 이미 했으므로 재시도 요청을 받을 상태가 아니다, T14). 원인이 DB 연결이면 `FAILED`도 쓸 수 없고, 원인을 모르는 채로 사유를 지어 쓰지 않기 위해서다. 로그 `ai_extraction_aborted collection_id=… error_type=…`(예외 메시지·이미지·응답은 남기지 않음)로 찾는다. 처리 중 만료·복구는 T14(5.7.6)
 
 ### 5.7.2 provider
 
@@ -919,14 +919,14 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 | 위치 | 필드 |
 |---|---|
-| `document` | `store_name`(마트 이름) · `observed_at`(관측 일시 원문, `YYYY-MM-DDTHH:MM` 또는 `YYYY-MM-DD`) · `promotion_start`·`promotion_end`(행사 기간 `YYYY-MM-DD`, 마지막 날은 적힌 그대로) |
+| `document` | `store_name`(마트 이름) · `observed_at`(관측 일시 원문, `YYYY-MM-DDTHH:MM` 또는 `YYYY-MM-DD` — 초·시간대·공백 구분 없음) · `promotion_start`·`promotion_end`(행사 기간 `YYYY-MM-DD`, 마지막 날은 적힌 그대로) |
 | `items[]` 상품 | `product_name`(이미지 원문) · `brand` · `quantity`(숫자) · `quantity_unit`(문자열) · `pack_count` · `barcode`(보이는 숫자, 문자열 — 앞자리 0 보존) |
 | `items[]` 가격 | `price_type`(5.3 `PriceType` 7종 또는 null) · `sale_price`·`regular_price`(원 단위 JSON 정수) · `buy_count`·`free_count`(MULTIBUY) · `bundle_quantity`(BULK, `Conditions.bundle_quantity`와 같은 의미) · `condition_description` |
 | `items[]` 근거 | `evidence_images`(그 품목이 보이는 이미지 position 1개 이상) · `uncertain_fields`(읽었지만 확실하지 않은 필드 이름 목록) |
 
 뽑지 않는 것: 상품 매칭(T15), 원산지·등급, 결제·구매자 정보. 출력 스키마에 그 필드가 없고 허용 밖 키는 구조 오류다.
 
-**구조 오류**(엄격, 강제 변환 없음 — 응답 전체를 버리고 대체 모델 1회): 깨진 JSON, 필수 키 누락(값 null과 다름), 허용 밖 키, 배열 대신 객체, 문자열 숫자(`"4500"`)·불리언 수(`true`)·실수 금액(`4500.0`), 미등록 `price_type`(소문자 포함), 문자열 500자 초과·NUL 포함, 품목 500개 초과, 금액 절댓값 2^53 이상·개수 int32 밖·수량 절댓값 10^12 이상(저장할 수 없는 크기만 — 그 밖 범위는 검수 오류), `evidence_images` 빈 배열·0·이미지 수 초과·중복, `uncertain_fields` 모르는 이름·중복. 일부 정상 품목만 먼저 저장하지 않는다.
+**구조 오류**(엄격, 강제 변환 없음 — 응답 전체를 버리고 대체 모델 1회): 깨진 JSON, 필수 키 누락(값 null과 다름), 허용 밖 키, 배열 대신 객체, 문자열 숫자(`"4500"`)·불리언 수(`true`)·실수 금액(`4500.0`), 미등록 `price_type`(소문자 포함), 문자열 500자 초과·NUL 포함, 품목 500개 초과, 금액 절댓값 2^53 이상·개수 int32 밖·수량 절댓값 10^12 이상, 수량을 응답 `DecimalStr`(고정 소수 40자)로 돌려줄 수 없음(예 `1e-39` → 41자, `1e-38`은 40자라 통과. 반올림하지 않는다)(저장하거나 돌려줄 수 없는 값만 — 그 밖 범위는 검수 오류), `evidence_images` 빈 배열·0·이미지 수 초과·중복, `uncertain_fields` 모르는 이름·중복. 일부 정상 품목만 먼저 저장하지 않는다.
 
 ### 5.7.4 검수 오류(값 보존)
 
@@ -940,7 +940,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | `not_allowed` | MULTIBUY 밖의 `buy_count`·`free_count`, BULK 밖의 `bundle_quantity`, REGULAR의 `condition_description` |
 | `unknown_unit` | `quantity_unit`이 g·kg·mL·L·ea·bunch·net·pack 밖 |
 | `value_error`·`invalid_check_digit`·`restricted_barcode` | 바코드 검사(5.2와 같음) |
-| `invalid_format` · `range` | 문서: 날짜 형식 오류 · 행사 종료 < 시작 |
+| `invalid_format` · `range` | 문서: 날짜 형식 오류 · 행사 종료 < 시작. 형식은 모양(ASCII 숫자, 위 표기 그대로 — `20261221`·`2026-W51-1`·초·`+09:00`·공백·`T10`은 오류)을 먼저 보고 달력 유효성(윤일 포함, `24:00` 불가)을 본다 |
 
 `price_type`이 null이면 유형별 규칙은 보지 않는다. 행사 기간을 모르면 현재 행사로 확정하지 않고 행사(`promotion_id`)를 만들지 않는다(공개는 T17).
 
@@ -949,7 +949,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 요청 | 성공 | 오류 |
 |---|---|---|
 | `POST /admin/collections/{id}/extraction` | 200 추출 상태(아래). `PENDING_REVIEW` 또는 `FAILED` | 404 · 409 `not_extractable`·`not_ai_ready`·`retry` · 503 `AI_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
-| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `UPLOADED`면 `items: []`) | 404 |
+| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`가 아니면 `items: []`) | 404 |
 
 ```json
 { "collection_id": "…", "status": "PENDING_REVIEW", "failure_reason": null,
@@ -962,6 +962,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
                "review_errors": [ { "field": "sale_price", "type": "out_of_range" } ] } ] }
 ```
 
+- **조회 일관성**: 후보는 `PENDING_REVIEW` 전이와 같은 트랜잭션에서만 생기고 T13에서 `PENDING_REVIEW`는 끝이므로, 먼저 읽은 상태가 `PENDING_REVIEW`일 때만 후보를 읽는다. 동시에 처리가 끝나도 `PROCESSING` + 완료 후보가 섞여 나오지 않는다
 - 금액(`sale_price`·`regular_price`)은 숫자 문자열(1.1절 `Won`), 범위 밖(0·음수)도 그대로. `quantity`는 `DecimalStr`(모델이 준 실수의 십진 표현, 예 `"120.0"`)
 - `document`는 `PENDING_REVIEW`일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
 - 수집 목록·상세의 `status`에 `PROCESSING`·`PENDING_REVIEW`·`FAILED`가 추가된다(응답 enum 확장, 7.1절 판정 대상). 목록 `status` 필터도 같다
@@ -973,7 +974,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 항목 | 담당 |
 |---|---|
 | 구체 모델명 확정(공식 Models 페이지·실제 호출)·`.env.example` 기재, 실호출 스모크(합성 가격표 1장, 사용자 승인 뒤) | claude-main 지시 |
-| 처리 중 잠금·만료 복구(`PROCESSING` 고착), 재시도 제한·`FAILED` 이후 재시도·되돌리기, 비용 예약·사용량 기록(`ai_usage_logs`)·송신 뒤 끊김 정산, 지연 응답 무효화 | T14 |
+| 처리 중 잠금·만료 복구(`PROCESSING` 고착), 재시도 제한·`FAILED` 이후 재시도·되돌리기(관문 차단 사유는 재시도 가능하게 — `ai_ready` 확인과 전이 사이에 가림이 해제되면 `FAILED redaction_required`가 될 수 있다, 리뷰 1차 S3-2), 비용 예약·사용량 기록(`ai_usage_logs`)·송신 뒤 끊김 정산, 지연 응답 무효화 | T14 |
 | 후보 ↔ 상품 매칭 | T15 |
 | 검수 화면·승인·반려 상태(`collection_items.status` 확장), 추출 상태 화면(지금 웹은 배지 라벨만) | T16 |
 | 공개(`price_records.collection_item_id` INSERT 권한, 행사 마지막 날 → 다음 날 00:00 KST) | T17 |

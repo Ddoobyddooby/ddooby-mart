@@ -117,6 +117,10 @@ STRUCTURE_BREAKS: dict[str, Callable[[dict[str, Any]], None]] = {
     "quantity_string": lambda d: d["items"][0].update(quantity="120"),
     "quantity_bool": lambda d: d["items"][0].update(quantity=False),
     "quantity_huge": lambda d: d["items"][0].update(quantity=1e12),
+    # 응답(DecimalStr 40자)으로 돌려줄 수 없는 값(1e-39 → "0." + 39자리 = 41자)
+    "quantity_unrepresentable": lambda d: d["items"][0].update(quantity=1e-39),
+    "quantity_unrepresentable_tiny": lambda d: d["items"][0].update(quantity=1e-40),
+    "quantity_unrepresentable_negative": lambda d: d["items"][0].update(quantity=-1e-38),
     "unknown_price_type": lambda d: d["items"][0].update(price_type="DISCOUNT"),
     "lowercase_price_type": lambda d: d["items"][0].update(price_type="regular"),
     "name_number": lambda d: d["items"][0].update(product_name=123),
@@ -168,6 +172,19 @@ def test_empty_items_is_structurally_valid() -> None:
 def test_evidence_may_reference_any_image_up_to_count() -> None:
     out = parse(response(item(evidence_images=[1, 10])), images=10)
     assert out.items[0].evidence_images == [1, 10]
+
+
+@pytest.mark.parametrize("quantity", [1e-38, -1e-37, 0.1 + 0.2, 999999999999.9, -0.0])
+def test_quantity_at_response_limit_is_kept_and_serializable(quantity: float) -> None:
+    """구조 검증을 통과한 수량은 저장값(Decimal(repr))을 응답 DecimalStr로 돌려줄 수 있다(40자)."""
+    from pydantic import TypeAdapter
+
+    from app.core.money import DecimalStr
+
+    out = parse(response(item(quantity=quantity)))
+    stored = Decimal(repr(out.items[0].quantity))
+    text = TypeAdapter(DecimalStr).dump_json(TypeAdapter(DecimalStr).validate_python(stored))
+    assert len(text) - 2 <= 40  # 따옴표 제외
 
 
 def test_integer_quantity_is_float_not_rejected() -> None:
@@ -347,8 +364,30 @@ def test_leading_zero_barcode_kept_as_text() -> None:
     [
         ({}, []),
         ({"observed_at": "2026-12-21"}, []),
-        ({"observed_at": "2026-12-21T10:30:15"}, []),
+        ({"observed_at": "2026-12-21T10:30"}, []),
+        ({"observed_at": "2028-02-29"}, []),  # 윤일
         ({"observed_at": "12월 21일"}, [{"field": "observed_at", "type": "invalid_format"}]),
+        *[
+            ({"observed_at": bad}, [{"field": "observed_at", "type": "invalid_format"}])
+            for bad in (
+                "2026-12-21T10:30:15",  # 초 불허(계약 표기대로)
+                "20261221",
+                "2026-W51-1",
+                "2026-12-21T10:30+09:00",
+                "2026-12-21 10:30",
+                "2026-12-21T10",
+                "2026-12-21X10:30",
+                "2026-12-21T24:00",
+                "2027-02-29",
+                "\uff12\uff10\uff12\uff16-12-21",  # 전각 숫자
+                "2026-12-21\n",
+            )
+        ],
+        *[
+            ({"promotion_start": bad}, [{"field": "promotion_start", "type": "invalid_format"}])
+            for bad in ("20261221", "2026-W51-1", "2026-12-21T00:00", "2026-1-5", "2027-02-29")
+        ],
+        ({"promotion_start": "2028-02-29", "promotion_end": "2028-03-01"}, []),
         ({"promotion_end": "2026-12-13", "promotion_start": "2026-12-13"}, []),
         ({"promotion_end": "2026-12-19"}, [{"field": "promotion_end", "type": "range"}]),
         ({"promotion_start": "12/20"}, [{"field": "promotion_start", "type": "invalid_format"}]),

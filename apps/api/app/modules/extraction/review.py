@@ -10,6 +10,7 @@
 바코드 검사 type(`value_error`·`invalid_check_digit`·`restricted_barcode`).
 """
 
+import re
 from collections.abc import Mapping
 from datetime import date, datetime
 from decimal import Decimal
@@ -98,25 +99,41 @@ def item_errors(item: Mapping[str, object]) -> list[ReviewError]:
     return errors
 
 
+# 모양을 먼저 본다(fromisoformat은 20261221·2026-W51-1·오프셋·공백 구분 등도 받는다). ASCII 숫자만
+_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")
+
+
 def _date(value: str) -> date | None:
+    if not _DATE_RE.fullmatch(value):
+        return None
     try:
-        return date.fromisoformat(value)
+        return date.fromisoformat(value)  # 달력 유효성(윤일 포함)
     except ValueError:
         return None
 
 
+def _observed_ok(value: str) -> bool:
+    if _DATE_RE.fullmatch(value):
+        return _date(value) is not None
+    if not _DATETIME_RE.fullmatch(value):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return False
+    return True
+
+
 def document_errors(document: Mapping[str, object]) -> list[ReviewError]:
-    """관측 일시는 YYYY-MM-DD 또는 YYYY-MM-DDTHH:MM(초 허용), 행사 기간은 YYYY-MM-DD.
+    """관측 일시는 YYYY-MM-DD 또는 YYYY-MM-DDTHH:MM(초·오프셋 불허), 행사 기간은 YYYY-MM-DD.
 
     행사 마지막 날은 적힌 날짜 그대로다(공개할 때 다음 날 00:00 KST로 바꾸는 것은 T17).
     """
     errors: list[ReviewError] = []
     observed = document["observed_at"]
-    if isinstance(observed, str):
-        try:
-            datetime.fromisoformat(observed)
-        except ValueError:
-            errors.append(_err("observed_at", "invalid_format"))
+    if isinstance(observed, str) and not _observed_ok(observed):
+        errors.append(_err("observed_at", "invalid_format"))
     parsed: dict[str, date | None] = {}
     for field in ("promotion_start", "promotion_end"):
         value = document[field]

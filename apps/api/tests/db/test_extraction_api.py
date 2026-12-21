@@ -151,6 +151,102 @@ def test_get_before_extraction(env: Env) -> None:
     assert missing.status_code == 404 and mock.calls == []
 
 
+# ═════════════════════ 응답으로 돌려줄 수 없는 수량 (리뷰 1차 S1) ═════════════════════
+
+
+def test_unrepresentable_quantity_is_structure_error_and_fallback_is_readable(env: Env) -> None:
+    """1e-39·1e-40은 응답 DecimalStr(40자)로 못 돌려줘 구조 오류 → 대체 채택. POST·GET 모두 정상."""
+    cid, _ = ready_flyer(env)
+    broken = response(item(), item(quantity=1e-39), item(quantity=1e-40))
+    good = response(item(quantity=1e-38), item(quantity=-1.5), item())
+    with extractor(env, broken, good) as mock:
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "PENDING_REVIEW" and r.json()["extraction_model"] == "fb"
+    assert len(mock.calls) == 2
+    got = env.client.get(f"{C}/{cid}/extraction")
+    assert got.status_code == 200, got.text
+    quantities = [i["quantity"] for i in got.json()["items"]]
+    assert quantities == ["0." + "0" * 37 + "1", "-1.5", None]  # 1e-38 = 40자, 반올림 없음
+    assert got.json()["items"][1]["review_errors"] == [
+        {"field": "quantity", "type": "out_of_range"}
+    ]
+
+
+def test_unrepresentable_quantity_in_both_models_commits_nothing(env: Env) -> None:
+    cid, _ = ready_flyer(env)
+    with extractor(env, response(item(quantity=1e-39)), response(item(quantity=-1e-38))):
+        r = start(env, cid)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "FAILED" and r.json()["failure_reason"] == "invalid_structure"
+    assert item_count(env, cid) == 0
+    assert env.client.get(f"{C}/{cid}/extraction").status_code == 200
+
+
+# ═════════════════════════════ 동시 조회 (리뷰 1차 S2) ═════════════════════════════
+
+
+def test_get_does_not_mix_processing_status_with_finished_items(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET이 PROCESSING을 읽은 직후 다른 연결이 후보+PENDING_REVIEW를 커밋해도 섞어 내지 않는다."""
+    cid, _ = ready_flyer(env)
+    to_processing(env, cid)
+    real = extraction_repository.get_extraction
+
+    def then_finish(conn: Any, collection_id: uuid.UUID) -> Any:
+        row = real(conn, collection_id)  # 동기화 지점: 첫 SELECT 뒤, 후보 조회 전
+        with env.migration_connect() as other, other.transaction():
+            other.execute(
+                "insert into app.collection_items"
+                " (collection_id, item_no, evidence_images, uncertain_fields)"
+                " values (%s, 1, '{1}', '{}')",
+                (cid,),
+            )
+            other.execute(
+                "update app.collections set status = 'PENDING_REVIEW', processed_at = now(),"
+                " extraction_model = 'main' where id = %s",
+                (cid,),
+            )
+        return row
+
+    monkeypatch.setattr(extraction_repository, "get_extraction", then_finish)
+    stale = env.client.get(f"{C}/{cid}/extraction").json()
+    assert stale["status"] == "PROCESSING" and stale["items"] == [] and stale["document"] is None
+    monkeypatch.setattr(extraction_repository, "get_extraction", real)
+    fresh = env.client.get(f"{C}/{cid}/extraction").json()
+    assert fresh["status"] == "PENDING_REVIEW" and len(fresh["items"]) == 1
+
+
+# ═════════════════════════════ 전이 커밋 결과 불명 (리뷰 1차 권고) ═════════════════════════════
+
+
+def test_unknown_transition_commit_calls_neither_gateway_nor_model(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """전이는 실제로 커밋됐지만 응답 전에 연결이 끊긴 경우: 503, 관문·외부 호출 0회, PROCESSING."""
+    from app.modules.extraction import service
+
+    cid, _ = ready_flyer(env)
+    gateway_calls: list[uuid.UUID] = []
+
+    def committed_then_lost(conn: Any, collection_id: uuid.UUID) -> bool:
+        to_processing(env, str(collection_id))  # 다른 연결로 커밋
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+
+    def spy(conn: Any, storage: Any, collection_id: uuid.UUID, **_: Any) -> Any:
+        gateway_calls.append(collection_id)
+        raise AssertionError("관문을 부르면 안 된다")
+
+    monkeypatch.setattr(extraction_repository, "begin_processing", committed_then_lost)
+    monkeypatch.setattr(service, "load_ai_inputs", spy)
+    with extractor(env) as mock:
+        r = start(env, cid)
+    assert r.status_code == 503 and r.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
+    assert gateway_calls == [] and mock.calls == []
+    assert status_of(env, cid) == ("PROCESSING", None) and item_count(env, cid) == 0
+
+
 # ═════════════════════════════ 외부 전송 관문 ═════════════════════════════
 
 
