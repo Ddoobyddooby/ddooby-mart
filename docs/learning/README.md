@@ -8,7 +8,7 @@
 
 - 환경과 요청 처리 — T01 → T03 → T05 → T06 → T10. HTTP 성공 응답을 보내도 되는 시점을 확인한다.
 - 마트 가격 한 건 — T04 → T07 → T08 → T09 → T02. 상품을 연결하고 가격을 고쳐 비교한 뒤 화면에서 표시하는 책임을 구분한다. T02의 데이터는 예시다.
-- 영수증 한 장 — T11 → T12 → T13. 누가 올린 어느 버전이 외부로 전송되며 어디까지 자동화했는지 확인한다.
+- 영수증 한 장 — T11 → T12 → T13 → T14a. 누가 올린 어느 버전이 외부로 전송되며 어디까지 자동화했는지 확인한다.
 
 ## 태스크별 질문
 
@@ -27,5 +27,6 @@
 | T11 | [다른 탭에서 올린 영수증이 왜 확정됐을까?](T11-image-upload.md) | [ADR-0004](../adr/0004-image-boundary.md) |
 | T12 | [검은 상자로 덮은 영수증에서 무엇이 남을까?](T12-redaction.md) | [ADR-0004](../adr/0004-image-boundary.md) · [ADR-0005](../adr/0005-ai-extraction.md) |
 | T13 | [형식이 맞는 AI 응답도 왜 공개할 수 없을까?](T13-ai-extraction.md) | [ADR-0004](../adr/0004-image-boundary.md) · [ADR-0005](../adr/0005-ai-extraction.md) |
+| T14a | [실패한 AI 추출을 다시 돌려도 돈과 결과가 꼬이지 않으려면?](T14a-extraction-recovery.md) | [ADR-0005](../adr/0005-ai-extraction.md) · [ADR-0006](../adr/0006-ai-budget-reservation.md) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.

@@ -2,7 +2,8 @@
 
 - 상태 — 적용된 결정을 2026-12-21에 소급 정리. 새 승인이나 QA 판정을 의미하지 않는다.
 - 근거 — 2026-12-21 [TASKS의 사용자 정책·개발팀 구현 기록](../TASKS.md) · [설계](../PLAN.md) · [API 계약](../api/contract.md)
-- 관련 회고 — [T12](../learning/T12-redaction.md) · [T13](../learning/T13-ai-extraction.md)
+- 관련 회고 — [T12](../learning/T12-redaction.md) · [T13](../learning/T13-ai-extraction.md) · [T14a](../learning/T14a-extraction-recovery.md)
+- 후속 — [ADR-0006](0006-ai-budget-reservation.md) 비용 한도 예약 원장(이 결정을 대체하지 않음)
 
 ## 배경
 
