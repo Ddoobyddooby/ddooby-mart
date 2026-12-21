@@ -158,6 +158,7 @@
   - 넘김: T14 — FAILED 재시도·되돌리기(관문 차단 사유 재시도 가능, ai_ready 확인과 전이 사이 가림 해제 경쟁 포함), `PROCESSING` 고착 만료 복구, 비용 예약(월 $5), 외부 호출 중 HTTP 요청 시간·DB 연결 점유와 배포 프록시 시간 제한. T16 추출 화면·후보 검수, T17 후보→가격 공개.
 
 - [ ] **T14** claude-2 — 상태/잠금/재시도/만료·중복·비용 한도 검증
+  - [개발 회고 T14a](learning/T14a-extraction-recovery.md) · [ADR-0005](adr/0005-ai-extraction.md) · [ADR-0006](adr/0006-ai-budget-reservation.md) · T14b 회고는 T14b 완료 때 추가(조율 codex-main). T14 체크는 T14b까지 끝난 뒤
   - 선행: T13; 담당 경로 후보: `jobs, processing tables`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 장애 복구.
