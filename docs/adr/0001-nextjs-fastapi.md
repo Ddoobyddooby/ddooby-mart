@@ -13,3 +13,7 @@ Next.js 풀스택은 초기 비용과 운영이 단순하지만 Python 처리 �
 
 ## 결과
 Python 생태계 활용 및 API 재사용에 유리하나 배포 단위·인증·계약 관리 및 비용 부담 증가. Worker는 실제 처리량/복구 요구에 따라 도입한다. 호스팅·실제 성능은 미검증, claude-main이 검증한다.
+
+## 관련 회고
+
+[T01](../learning/T01-workspace.md) · [T02](../learning/T02-home.md) · [T03](../learning/T03-readiness.md) · [T05](../learning/T05-admin-auth.md) · [T10](../learning/T10-api-contract.md)

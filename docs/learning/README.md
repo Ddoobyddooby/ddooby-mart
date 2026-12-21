@@ -1,0 +1,31 @@
+# ddooby-mart 개발 회고
+
+[태스크 현황](../TASKS.md) · [설계](../PLAN.md) · [작성 절차](../WORKFLOW.md) · [새 회고](TEMPLATE.md)
+
+2026-12-21 · codex-main 소급 정리 · [기준 커밋 e148952](https://github.com/Ddoobyddooby/ddooby-mart/tree/e14895282aa10fca5152fc074a07f00d08f28097). 개발 날짜와 구현 담당은 각 문서에 따로 적었다. QA 결과는 당시 보고서의 기록이며 실습은 독자가 확인할 예시다. 이후 바뀐 역할 이름은 당시 기록을 따른다.
+
+## 먼저 따라갈 세 가지 흐름
+
+- 환경과 요청 처리 — T01 → T03 → T05 → T06 → T10. HTTP 성공 응답을 보내도 되는 시점을 확인한다.
+- 마트 가격 한 건 — T04 → T07 → T08 → T09 → T02. 상품을 연결하고 가격을 고쳐 비교한 뒤 화면에서 표시하는 책임을 구분한다. T02의 데이터는 예시다.
+- 영수증 한 장 — T11 → T12 → T13. 누가 올린 어느 버전이 외부로 전송되며 어디까지 자동화했는지 확인한다.
+
+## 태스크별 질문
+
+| 작업 | 회고 | 기술 결정 |
+|---|---|---|
+| T01 | [앱 키가 왜 로컬 DB 관리 화면에 전달됐을까?](T01-workspace.md) | [ADR-0001](../adr/0001-nextjs-fastapi.md) |
+| T02 | [하단 탭이 입력 포커스를 가리면 어디를 고칠까?](T02-home.md) | [ADR-0001](../adr/0001-nextjs-fastapi.md) · [ADR-0003](../adr/0003-price-comparison.md) |
+| T03 | [DB가 멈췄는데 서버는 왜 200을 반환할까?](T03-readiness.md) | [ADR-0001](../adr/0001-nextjs-fastapi.md) |
+| T04 | [정정 이력의 과거 의미를 어떻게 보존할까?](T04-integrity.md) | [ADR-0002](../adr/0002-price-history.md) |
+| T05 | [로그인한 사용자가 관리자 API에서 거부되는 이유](T05-admin-auth.md) | [ADR-0001](../adr/0001-nextjs-fastapi.md) |
+| T06 | [저장 성공을 알렸는데 왜 마트가 사라졌을까?](T06-catalog.md) | [ADR-0002](../adr/0002-price-history.md) |
+| T07 | [두 마트가 쓰는 같은 바코드는 같은 상품일까?](T07-products.md) | [ADR-0002](../adr/0002-price-history.md) · [ADR-0003](../adr/0003-price-comparison.md) |
+| T08 | [같은 가격을 다시 보냈을 때 새 이력을 남길까?](T08-price-history.md) | [ADR-0002](../adr/0002-price-history.md) · [ADR-0003](../adr/0003-price-comparison.md) |
+| T09 | [2+1과 일반 판매가를 어떻게 공정하게 비교할까?](T09-comparison.md) | [ADR-0002](../adr/0002-price-history.md) · [ADR-0003](../adr/0003-price-comparison.md) |
+| T10 | [내 PC에서만 OpenAPI 파일이 바뀌는 이유](T10-api-contract.md) | [ADR-0001](../adr/0001-nextjs-fastapi.md) |
+| T11 | [다른 탭에서 올린 영수증이 왜 확정됐을까?](T11-image-upload.md) | [ADR-0004](../adr/0004-image-boundary.md) |
+| T12 | [검은 상자로 덮은 영수증에서 무엇이 남을까?](T12-redaction.md) | [ADR-0004](../adr/0004-image-boundary.md) · [ADR-0005](../adr/0005-ai-extraction.md) |
+| T13 | [형식이 맞는 AI 응답도 왜 공개할 수 없을까?](T13-ai-extraction.md) | [ADR-0004](../adr/0004-image-boundary.md) · [ADR-0005](../adr/0005-ai-extraction.md) |
+
+Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.

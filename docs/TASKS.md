@@ -1,8 +1,11 @@
 # ddooby-mart TASKS
 
-> 기준: ../SPEC.md, PLAN.md · 관리: claude-main · 상태: 전체 미착수/미검증. STEP 07 계획 채택, 세부 파일/담당/계약은 claude-main 확정. 후속 버전은 별도 SPEC 확장 후 착수.
+> 기준: ../SPEC.md, PLAN.md · 관리: claude-main · 상태: 태스크별 체크박스와 검증 메모 참조. STEP 07 계획 채택, 세부 파일/담당/계약은 claude-main 확정. 후속 버전은 별도 SPEC 확장 후 착수.
+
+[태스크별 회고 모음](learning/README.md) · [회고 양식](learning/TEMPLATE.md) · [ADR 양식](adr/TEMPLATE.md)
 
 ## 범례
+- 완료 전 [WORKFLOW 3.1절](WORKFLOW.md)에 따라 해당 태스크 아래 회고와 관련 ADR을 연결한다. 소급 범위는 T01~T13이다.
 - [ ] 미완료, [x] 실제 완료 기준 검증 완료. QA 판정 및 미확인 범위 별도 기록.
 - claude-1/2 표기는 양쪽 작업을 claude-main이 파일 단위로 분리 배정한다는 의미이며 공동 파일 수정 허가가 아니다. 경로는 후보. 전문 QA 생략 시 근거 기록, 사용량만으로 생략 금지. 검증 명령 PLAN 5절, 게이트 WORKFLOW 8절.
 - 초기 디자인 작업은 T02/T16/T21 이전 해당 화면 구현 전에 별도 디자이너 요청, 사용자 선택 및 자산 출처 확인. T01에서 실제 저장소 및 문서 대조; API First 계약을 먼저 확정. 각 태스크 검증은 해당 기능 단위/통합 테스트 및 필요 시 수동 확인, 실제 실행 명령과 결과 기록. 반영은 승인된 PR 단위, 마일스톤 QA 외 중대한 변경도 병합 전 독립 검증.
@@ -10,12 +13,14 @@
 ## v0.1 — 개발 및 데이터 기반
 
 - [x] **T01** claude-main — 실제 저장소 확인, Monorepo 및 실행 명령 확정, 격리 환경 구성
+  - [개발 회고](learning/T01-workspace.md) · [ADR-0001](adr/0001-nextjs-fastapi.md)
   - 선행: —; 담당 경로 후보: `root, docs, config`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 환경 분리 검토.
   - 확인 메모(2026-12-10, claude-main, 브랜치 `feat/T01-monorepo-setup`): pnpm workspace 뼈대, Supabase CLI 3.6.0 고정, 로컬 Supabase 실행·`db:reset --local`·중지, 루트 명령 종료 0, 포트 충돌 없음 → [DEVELOPMENT](DEVELOPMENT.md). 미확인: Windows 실행, workspace가 없어 lint/typecheck/test/build는 실제 검사 없음(T02/T03), worktree별 DB 격리는 공유 로컬 DB로 시작하고 T04에서 재검토(2026-12-10 사용자 결정). QA: codex-main 독립 리뷰 S2 1건(로컬 Studio가 앱 OPENAI_API_KEY 읽음) → 4d37f00에서 수정 → 재리뷰 1 **통과** (2026-12-10).
 
 - [x] **T02** claude-1 — Next.js 공통 레이아웃, UI, lint/type/build 통과
+  - [개발 회고](learning/T02-home.md) · [ADR-0001](adr/0001-nextjs-fastapi.md) · [ADR-0003](adr/0003-price-comparison.md)
   - 선행: T01; 담당 경로 후보: `apps/web`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: UI 및 기본 접근성.
@@ -23,6 +28,7 @@
   - QA(2026-12-10, claude-main 기록): codex-main 독립 리뷰 S2 2건(하단 탭이 키보드 포커스 가림 — 반영 보류, 긴 금액 가로 넘침) → 810ac80 수정 → 재리뷰 1 **통과**. 미확인: 실기기 safe-area, 보조기기 음성 출력. PR #5.
 
 - [x] **T03** claude-2 — FastAPI health 및 API 계약 초안, 오류 응답·pytest 통과
+  - [개발 회고](learning/T03-readiness.md) · [ADR-0001](adr/0001-nextjs-fastapi.md)
   - 선행: T01; 담당 경로 후보: `apps/api`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: API 계약 검토.
@@ -30,6 +36,7 @@
   - QA(2026-12-10, claude-main 기록): codex-main 독립 리뷰 S1·S2·S3 → 재리뷰 1·2 반영 보류 유지 → 사용자 예외 승인으로 readiness 단순화(d8d2714) → 재리뷰 3 **통과**. 남는 위험(사용자 수용): TCP는 살아 있고 PG만 무응답이면 확인 작업 1개가 남고 그동안 readiness 503 — 강제 정리 기한은 T10. PR #3.
 
 - [x] **T04** claude-2 — ERD, FK, 가격 이력, unique, role 및 migration reset 검증
+  - [개발 회고](learning/T04-integrity.md) · [ADR-0002](adr/0002-price-history.md)
   - 선행: T03; 담당 경로 후보: `supabase/migrations, apps/api/app/db`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략 및 독립 리뷰: 무결성.
@@ -40,6 +47,7 @@
   - 넘김(상세 [스키마 문서](db/schema.md) 7절): T05 내부 역할(Auth hook 등) 함수 EXECUTE 명시 grant · T07 products 식별 열 불변, 매장 내 바코드 · T08 40001 재시도·시계 역행 CHECK 오류의 재시도 응답 매핑, 출처-가격 기간 불일치, 기간 불명 행사 확정 흐름, 출처 UUID 재사용 금지(운영 이관 포함) · T09 정정 체인 대표가, published_at을 증분 커서로 쓰지 않기(F-11) · T17 한 트랜잭션 내 행별 공개 시각, 공개 흐름 변경 시 published_at 규칙. 후속 BEFORE 트리거는 guard_* 뒤 실행 순서 주의.
 
 - [x] **T05** claude-1/2 — 관리자 JWT·권한, 비관리자 거부 및 DB 역할 검증
+  - [개발 회고](learning/T05-admin-auth.md) · [ADR-0001](adr/0001-nextjs-fastapi.md)
   - 선행: T02,T03,T04; 담당 경로 후보: `web/admin/login, api/core/security`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 인증/보안.
@@ -49,6 +57,7 @@
   - 공개 전 필수(R01 전): 관리자 2단계 인증(TOTP, aal2 검사), 로그인 시도 제한(웹 서버 경유라 Supabase IP 제한이 서버 IP에 걸림 — 앱 수준 IP·이메일 제한/CAPTCHA, 리뷰 S2-2).
 
 - [x] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
+  - [개발 회고](learning/T06-catalog.md) · [ADR-0002](adr/0002-price-history.md)
   - 선행: T04,T05; 담당 경로 후보: `region/store/category modules and admin UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 참조 무결성.
@@ -58,6 +67,7 @@
   - 넘김: T07·T08은 같은 `DB` 의존성(응답 전 커밋)과 `integrity.RULES`를 재사용. T08 가격 입력 차단·비교는 `stores.active AND regions.active`. main 반영 뒤 migration 변경은 새 파일로만.
 
 - [x] **T07** claude-1/2 — 상품군/표준/마트별 상품, 속성 및 바코드 unique, 수동 등록
+  - [개발 회고](learning/T07-products.md) · [ADR-0002](adr/0002-price-history.md) · [ADR-0003](adr/0003-price-comparison.md)
   - 선행: T06; 담당 경로 후보: `product modules and admin UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 오매칭.
@@ -67,6 +77,7 @@
   - 넘김: T08 가격 입력 차단은 마트별 상품 `effective_active`(매핑∧상품∧상품군∧카테고리∧마트∧지역) 기준, 단위가격 계산은 실효 기준 단위. T22 소비자 검색·별칭 중복 합치기·검색 인덱스. T24 UPC-E → UPC-A 펼침.
 
 - [x] **T08** claude-1/2 — 가격 입력·정정·철회·출처 및 이력, 트랜잭션 검증
+  - [개발 회고](learning/T08-price-history.md) · [ADR-0002](adr/0002-price-history.md) · [ADR-0003](adr/0003-price-comparison.md)
   - 선행: T07; 담당 경로 후보: `pricing/promotion modules and admin UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 가격 이력.
@@ -76,6 +87,7 @@
   - 넘김: T09는 현재 기록·정정 체인 최신본만 계산, MULTIBUY 받는 양 = buy+free, BULK 받는 양 = 용량 × 입수 × bundle_quantity, 기간 [시작, 종료)·기간 불명 행사 제외. T21 행사 화면은 기간 확정 흐름 재사용. 이관 전 확인 8)이 행을 내면 원본 보존 표현 방식 결정 필요.
 
 - [x] **T09** claude-2 — EXACT/UNIT/SIMILAR, 단위·행사·조건·표본 계산 BR 검증
+  - [개발 회고](learning/T09-comparison.md) · [ADR-0002](adr/0002-price-history.md) · [ADR-0003](adr/0003-price-comparison.md)
   - 선행: T07,T08; 담당 경로 후보: `comparison/pricing domain`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략 및 독립 리뷰: 결정적 계산.
@@ -85,6 +97,7 @@
   - 넘김: T23 공개 상품 가격 API가 이 모듈과 로더를 쓰고 공개 범위(conditions·출처·제외 사유 노출)·비활성 기준 상품 404를 정한다. 가격 체크 화면은 F-04 판단 코드·표본 안내 사용. 기존 T07 테스트 경고(스레드 안 앱 생성 경합) 정리는 후속 후보.
 
 - [x] **T10** claude-main — OpenAPI 타입 생성·drift, CI lint/test/build/DB 검증; 계약 초안은 T03부터 적용
+  - [개발 회고](learning/T10-api-contract.md) · [ADR-0001](adr/0001-nextjs-fastapi.md)
   - 선행: T02,T03,T04; 담당 경로 후보: `packages/api-client,.github/workflows`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 계약/환경 검증.
@@ -112,6 +125,7 @@
 ## v0.2 — AI 데이터 수집
 
 - [x] **T11** claude-1/2 — 세 이미지 유형 업로드, private 권한, 크기/형식 검증
+  - [개발 회고](learning/T11-image-upload.md) · [ADR-0004](adr/0004-image-boundary.md)
   - 선행: Q01; 담당 경로 후보: `collection UI/API, storage config`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 원본 접근.
@@ -121,6 +135,7 @@
   - 넘김: T12 영수증 가린 본, T14 청소(아래), T16 검수 화면 썸네일 필요 시 추가, T17 수집↔출처 연결, T31 Safari·휴대폰 카메라 촬영, 소비자 화면 CSP는 공개 화면 태스크(T21~)에서.
 
 - [x] **T12** claude-1/2 — 개인정보·결제 정보 마스킹, 외부 전송 전 확인 및 실패 차단
+  - [개발 회고](learning/T12-redaction.md) · [ADR-0004](adr/0004-image-boundary.md) · [ADR-0005](adr/0005-ai-extraction.md)
   - 선행: T11; 담당 경로 후보: `collection preprocessing`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 개인정보.
@@ -130,6 +145,7 @@
   - 넘김: T13 관문 호출 순서(아래), T14 가린 본 보관·청소(아래), R01 display 해시·가린 본 남은 위험(아래).
 
 - [x] **T13** claude-2 — OpenAI/Mock provider, 구조 검증, 실패·누락값 처리
+  - [개발 회고](learning/T13-ai-extraction.md) · [ADR-0004](adr/0004-image-boundary.md) · [ADR-0005](adr/0005-ai-extraction.md)
   - 선행: T12; 담당 경로 후보: `integrations/openai`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 사전 테스트 전략: AI 품질.
