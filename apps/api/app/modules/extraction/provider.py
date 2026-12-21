@@ -1,7 +1,8 @@
 """문서 추출 provider: `DocumentExtractor` 프로토콜 + OpenAI·Mock 구현 (T13, contract 5.7.2절).
 
-provider는 **한 번의 모델 호출**만 한다: 이미지(`load_ai_inputs` 결과) → 응답 문자열, 또는
-`ProviderFailure(reason)`. 구조 검증·대체 모델·상태 기록은 서비스가 한다(provider와 무관한 규칙).
+provider는 **한 번의 모델 호출**만 한다: 이미지(`load_ai_inputs` 결과) → `Reply`(응답 문자열 +
+토큰 사용량), 또는 `ProviderFailure(reason, usage, sent)`. 사용량·송신 여부는 비용 정산용(T14a).
+구조 검증·대체 모델·상태 기록은 서비스가 한다(provider와 무관한 규칙).
 
 OpenAI(Responses API)는 이미 쓰는 HTTP 클라이언트(httpx2)로 직접 부른다:
 - **자동 재시도 없음**: 요청 1회 = HTTP 전송 1회(httpx2는 재시도하지 않는다). SDK를 들이지 않아
@@ -40,17 +41,38 @@ FailureReason = Literal[
 ]
 
 
-class ProviderFailure(Exception):
-    """모델 호출 실패. `reason`은 열거 값(응답 원문·예외 메시지를 담지 않는다)."""
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int
+    output_tokens: int
 
-    def __init__(self, reason: FailureReason) -> None:
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    usage: Usage | None
+
+
+class ProviderFailure(Exception):
+    """모델 호출 실패. `reason`은 열거 값(응답 원문·예외 메시지를 담지 않는다).
+
+    `usage`: 응답에 사용량이 있었으면 그 값(거부·불완전 응답도 과금된다). `sent`: 요청을 보냈는지.
+    연결 자체를 못 맺은 경우(ConnectError·ConnectTimeout·PoolTimeout)만 False — 정산에서 예약을
+    해제한다. 그 밖은 보냈을 수 있어 사용량이 없으면 예약액을 쓴 것으로 본다(contract 5.8.4).
+    """
+
+    def __init__(
+        self, reason: FailureReason, usage: Usage | None = None, sent: bool = True
+    ) -> None:
         super().__init__(reason)
         self.reason: FailureReason = reason
+        self.usage = usage
+        self.sent = sent
 
 
 class DocumentExtractor(Protocol):
-    def request(self, images: Sequence[AiImage], model: str) -> str:
-        """이미지(position 순)를 `model`로 한 번 읽어 응답 문자열(JSON)을 돌려준다.
+    def request(self, images: Sequence[AiImage], model: str) -> Reply:
+        """이미지(position 순)를 `model`로 한 번 읽어 응답(JSON 문자열 + 사용량)을 돌려준다.
 
         실패는 `ProviderFailure`. 재시도하지 않는다.
         """
@@ -63,9 +85,13 @@ class DocumentExtractor(Protocol):
 @dataclass(frozen=True)
 class MockFailure:
     reason: FailureReason
+    usage: Usage | None = None
+    sent: bool = True
 
 
-MockStep = str | MockFailure
+MockStep = str | Reply | MockFailure
+# 문자열 단계·기본 응답의 사용량(결정적). 비용 테스트는 Reply 단계로 직접 준다
+MOCK_USAGE = Usage(input_tokens=1000, output_tokens=100)
 
 
 def mock_response(image_count: int) -> str:
@@ -104,20 +130,23 @@ class MockExtractor:
     """네트워크 없는 결정적 provider. `script`를 주면 호출 순서대로 응답·실패를 낸다(테스트용).
 
     `script`가 없으면 `mock_response`. 스크립트보다 많이 부르면 AssertionError(호출 횟수 검증).
+    문자열 단계는 `MOCK_USAGE` 사용량으로 돌려준다.
     """
 
     script: Sequence[MockStep] | None = None
     calls: list[tuple[str, tuple[AiImage, ...]]] = field(default_factory=lambda: [])
 
-    def request(self, images: Sequence[AiImage], model: str) -> str:
+    def request(self, images: Sequence[AiImage], model: str) -> Reply:
         self.calls.append((model, tuple(images)))
         if self.script is None:
-            return mock_response(len(images))
+            return Reply(mock_response(len(images)), MOCK_USAGE)
         assert len(self.calls) <= len(self.script), "Mock 스크립트보다 많이 호출했다"
         step = self.script[len(self.calls) - 1]
         if isinstance(step, MockFailure):
-            raise ProviderFailure(step.reason)
-        return step
+            raise ProviderFailure(step.reason, step.usage, step.sent)
+        if isinstance(step, Reply):
+            return step
+        return Reply(step, MOCK_USAGE)
 
 
 # ───────────────────────────── OpenAI ─────────────────────────────
@@ -184,9 +213,17 @@ def build_request(images: Sequence[AiImage], model: str) -> dict[str, Any]:
     }
 
 
-def _fail(model: str, reason: FailureReason, status: int | None = None) -> NoReturn:
-    logger.warning("ai_call_failed model=%s reason=%s status=%s", model, reason, status)
-    raise ProviderFailure(reason)
+def _fail(
+    model: str,
+    reason: FailureReason,
+    status: int | None = None,
+    usage: Usage | None = None,
+    sent: bool = True,
+) -> NoReturn:
+    logger.warning(
+        "ai_call_failed model=%s reason=%s status=%s sent=%s", model, reason, status, sent
+    )
+    raise ProviderFailure(reason, usage, sent)
 
 
 def _status_reason(status: int) -> FailureReason:
@@ -203,16 +240,39 @@ def _dicts(value: object) -> list[dict[str, Any]]:
     return [cast(dict[str, Any], v) for v in cast(list[object], value) if isinstance(v, dict)]
 
 
-def read_output(model: str, data: object) -> str:
-    """Responses API 응답 본문 → 출력 문자열. 거부·불완전·빈 응답은 파싱 전에 실패로 끝낸다."""
+def _usage(model: str, body: dict[str, Any]) -> Usage | None:
+    """`usage.input_tokens`·`output_tokens`(0 이상 정수 둘 다)만 믿는다.
+
+    아니면 None(정산은 예약액)."""
+    raw = body.get("usage")
+    if not isinstance(raw, dict):
+        return None
+    raw = cast(dict[str, Any], raw)
+    tokens = raw.get("input_tokens"), raw.get("output_tokens")
+    if not all(type(t) is int and t >= 0 for t in tokens):
+        return None
+    usage = Usage(cast(int, tokens[0]), cast(int, tokens[1]))
+    logger.info(
+        "ai_call_usage model=%s input_tokens=%s output_tokens=%s",
+        model,
+        usage.input_tokens,
+        usage.output_tokens,
+    )
+    return usage
+
+
+def read_output(model: str, data: object) -> Reply:
+    """Responses API 응답 본문 → 출력 문자열 + 사용량. 거부·불완전·빈 응답은 파싱 전에 실패로
+    끝내되 사용량은 실패에 담는다(그 호출도 과금된다)."""
     if not isinstance(data, dict):
         _fail(model, "upstream_error")
     body = cast(dict[str, Any], data)
+    usage = _usage(model, body)
     status = body.get("status")
     if status == "incomplete":
-        _fail(model, "incomplete")
+        _fail(model, "incomplete", usage=usage)
     if status != "completed":
-        _fail(model, "upstream_error")
+        _fail(model, "upstream_error", usage=usage)
     texts: list[str] = []
     refused = False
     for item in _dicts(body.get("output")):
@@ -224,20 +284,11 @@ def read_output(model: str, data: object) -> str:
             elif part.get("type") == "output_text" and isinstance(part.get("text"), str):
                 texts.append(part["text"])
     if refused:
-        _fail(model, "refusal")
+        _fail(model, "refusal", usage=usage)
     text = "".join(texts)
     if not text.strip():
-        _fail(model, "empty_response")
-    usage = body.get("usage")
-    if isinstance(usage, dict):
-        usage = cast(dict[str, Any], usage)
-        logger.info(
-            "ai_call_usage model=%s input_tokens=%s output_tokens=%s",
-            model,
-            usage.get("input_tokens") if isinstance(usage.get("input_tokens"), int) else None,
-            usage.get("output_tokens") if isinstance(usage.get("output_tokens"), int) else None,
-        )
-    return text
+        _fail(model, "empty_response", usage=usage)
+    return Reply(text, usage)
 
 
 class OpenAIExtractor:
@@ -248,7 +299,7 @@ class OpenAIExtractor:
     def __repr__(self) -> str:  # 키가 repr로 새지 않게
         return "OpenAIExtractor()"
 
-    def request(self, images: Sequence[AiImage], model: str) -> str:
+    def request(self, images: Sequence[AiImage], model: str) -> Reply:
         body = build_request(images, model)
         try:
             with httpx2.Client(
@@ -262,9 +313,13 @@ class OpenAIExtractor:
                     data = response.json()
                 except ValueError:
                     _fail(model, "upstream_error", status)
+        except (httpx2.ConnectTimeout, httpx2.PoolTimeout):
+            _fail(model, "timeout", sent=False)  # 연결을 맺기 전: 보내지 않았다
         except httpx2.TimeoutException:
             _fail(model, "timeout")
+        except httpx2.ConnectError:
+            _fail(model, "network_error", sent=False)
         except httpx2.HTTPError:
-            # 연결 실패·송신 뒤 끊김 모두. 송신 뒤 끊김이면 과금 여부는 알 수 없다(T14 정산)
+            # 송신 뒤 끊김 등. 과금 여부는 알 수 없다 → 정산은 예약액(contract 5.8.4)
             _fail(model, "network_error")
         return read_output(model, data)

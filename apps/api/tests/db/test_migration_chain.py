@@ -40,6 +40,8 @@ CHAIN = [
     # T13은 collections에 처리 열·상태를, collection_items 표와 price_records.collection_item_id를
     # 더하고 상태 규칙 함수를 바꾼다(T04 가격 행은 새 열이 null로 남는다)
     MIGRATIONS / "20261221090000_t13_extraction.sql",
+    # T14a는 시도·비용 원장 표와 collections.current_attempt_id를 더하고 전이 규칙을 넓힌다
+    MIGRATIONS / "20261222090000_t14a_extraction_recovery.sql",
 ]
 TABLES = (
     "admin_users",
