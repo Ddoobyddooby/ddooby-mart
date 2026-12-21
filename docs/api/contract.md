@@ -1060,7 +1060,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - 추출 상태(5.7.5)에 더한 필드: `attempts_used`(외부 호출까지 간 시도 수), `attempts_limit`(3), `attempts: [{id, started_at, finished_at, called, outcome, failure_reason, extraction_model}]`(오래된 순, 처리 중·결과 불명은 끝 필드 null). `failure_reason` 열거에 `expired` 추가
 - `budget_micro`는 OpenAI 경로의 유효한 설정이 있을 때만 값, 아니면 null(그때 실호출은 503). F-10 대시보드는 나중
 - 요청 본문(재시도·되돌리기): `{"attempt_id": uuid | null}` 필수(빠지면 422). 응답에 `current_attempt_id`(현재 또는 마지막 시도, 없으면 null)를 더했다
-- 조회는 **한 스냅샷**(REPEATABLE READ 읽기 트랜잭션)으로 수집·`attempts_used`·`attempts`·후보를 읽는다. 그 사이 다른 요청이 호출 표시·완료·재시도를 커밋해도 한 응답 안에서 섞이지 않는다(리뷰 1차 S2)
+- 조회는 **한 스냅샷**(REPEATABLE READ 읽기 트랜잭션)으로 수집·`attempts_used`·`attempts`·후보를 읽는다. 그 사이 다른 요청이 호출 표시·완료·재시도를 커밋해도 한 응답 안에서 섞이지 않는다(리뷰 1차 S2). 되돌리기 응답은 되돌리기와 **같은 잠금 트랜잭션**에서 만든다 — 커밋 직후 다른 요청이 새 시작을 커밋해도 응답은 `UPLOADED`·`current_attempt_id` null이다(재리뷰 1 S2)
 
 ### 5.8.6 이 절이 남긴 것
 

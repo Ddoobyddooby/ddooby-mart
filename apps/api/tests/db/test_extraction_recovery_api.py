@@ -1145,3 +1145,40 @@ def test_expiry_releases_reservations_of_attempt_never_sent(
     assert env.client.get(f"{C}/{cid}/extraction").json()["failure_reason"] == "expired"
     assert [(u[1], u[2]) for u in usage_rows(env, cid)] == [(1, "RELEASED"), (2, "RELEASED")]
     assert ledger(env) == (reserved, used)
+
+
+# ═════════════════════════════ 재리뷰 1: 되돌리기 응답 ═════════════════════════════
+
+
+def test_revert_response_is_built_under_its_own_lock(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """되돌리기 응답을 만드는 동안 새 시작 전이는 수집 행 잠금에서 기다린다.
+    응답은 UPLOADED·현재 시도 null이고, 그 뒤 조회만 새 시도를 보인다."""
+    cid = failed_with(env, "redaction_required")
+    real = service._read_snapshot  # pyright: ignore[reportPrivateUsage]
+    started: list[uuid.UUID] = []
+    waited: list[bool] = []
+    starter: list[threading.Thread] = []
+
+    def begin_new() -> None:
+        with api_conn(env) as conn:
+            setup = Setup(MockExtractor(), Models("main", None))
+            started.append(service.begin_attempt(cast(Any, conn), setup, uuid.UUID(cid), False).id)
+
+    def snapshot_while_racing(conn: Any, collection_id: uuid.UUID) -> Any:
+        if not starter:
+            starter.append(threading.Thread(target=begin_new))
+            starter[0].start()
+            starter[0].join(0.5)
+            waited.append(starter[0].is_alive())  # 되돌리기의 행 잠금을 기다린다
+        return real(conn, collection_id)
+
+    monkeypatch.setattr(service, "_read_snapshot", snapshot_while_racing)
+    body = revert(env, cid, None).json()
+    starter[0].join(10)
+    assert waited == [True] and len(started) == 1
+    assert body["status"] == "UPLOADED" and body["current_attempt_id"] is None
+    assert body["processing_started_at"] is None and body["failure_reason"] is None
+    after = env.client.get(f"{C}/{cid}/extraction").json()
+    assert after["status"] == "PROCESSING" and after["current_attempt_id"] == str(started[0])

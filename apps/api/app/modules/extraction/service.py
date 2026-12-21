@@ -282,7 +282,8 @@ def revert(
                     "not_revertible", "외부 전송 관문에서 막힌 FAILED만 되돌릴 수 있습니다."
                 )
             repository.revert(conn, collection_id)
-        return _read(conn, collection_id)
+            # 응답도 같은 잠금 트랜잭션에서 만든다(커밋 직후 다른 요청의 새 시작이 섞이지 않게)
+            return _read_snapshot(conn, collection_id)
 
 
 # ───────────────────────────── 처리 ─────────────────────────────
