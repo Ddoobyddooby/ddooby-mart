@@ -11,13 +11,16 @@ import typing
 import uuid
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from typing import Any, cast
 
 import psycopg
 import pytest
 
 from app.core.config import get_settings
+from app.modules.collection import repository as collection_repository
 from app.modules.collection.ai_input import AiInputBlocked, BlockReason, load_ai_inputs
+from app.modules.collection.schemas import CollectionStatus
 from app.modules.extraction import repository as extraction_repository
 from app.modules.extraction.provider import MockExtractor, MockFailure, MockStep, mock_response
 from app.modules.extraction.router import Setup, get_setup
@@ -26,9 +29,12 @@ from tests.db.helpers import INTEGRITY, PRIVILEGE, violates
 from tests.db.test_collection_api import (  # noqa: F401 — 픽스처(collector·env)를 쓴다
     C,
     Env,
+    Faulty,
+    collection_objects,
     collector,  # pyright: ignore[reportUnusedImport]
     env,  # pyright: ignore[reportUnusedImport]
     err,
+    jpeg,
     real_storage,
     settings_for,
 )
@@ -641,3 +647,131 @@ def test_api_role_cannot_edit_or_delete_candidates(env: Env) -> None:
             )
         with violates(cast(Any, conn), PRIVILEGE):
             conn.execute("delete from app.collection_items where collection_id = %s", (cid,))
+
+
+# ═════════════════════════════ 취소 가드(핫픽스) ═════════════════════════════
+
+
+@dataclass
+class StorageCalls(Faulty):
+    """Storage 동작을 기록만 한다(실패는 넣지 않는다)."""
+
+    calls: list[str] = field(default_factory=list[str])
+
+    def _check(self, action: str) -> None:
+        self.calls.append(action)
+
+
+def collection_in(env: Env, status: str) -> str:
+    """객체가 남아 있는 그 상태의 수집. CANCELLED는 한 번 취소해 객체를 지운 뒤다."""
+    if status in ("UPLOADING", "CANCELLED"):
+        body = env.created(1, "FLYER")
+        cid = body["collection"]["id"]
+        env.upload(body["uploads"][0], jpeg())
+        if status == "CANCELLED":
+            assert env.client.post(f"{C}/{cid}/cancel").status_code == 200
+        return cid
+    cid, _ = ready_flyer(env)
+    if status == "PROCESSING":
+        to_processing(env, cid)
+    elif status in ("PENDING_REVIEW", "FAILED"):
+        with extractor(env, response(item()) if status == "PENDING_REVIEW" else response()):
+            assert start(env, cid).json()["status"] == status
+    return cid
+
+
+@pytest.mark.parametrize("status", typing.get_args(CollectionStatus))
+def test_cancel_only_from_uploading_or_cancelled(env: Env, status: str) -> None:
+    cid = collection_in(env, status)
+    assert env.client.get(f"{C}/{cid}").json()["status"] == status
+    before = collection_objects(cid)
+    spy = StorageCalls(real_storage())
+    with env.storage_override(spy):
+        r = env.client.post(f"{C}/{cid}/cancel")
+    if status in ("UPLOADING", "CANCELLED"):
+        assert r.status_code == 200 and r.json()["status"] == "CANCELLED", r.text
+        assert r.json()["objects_deleted"] is True
+        assert "list" in spy.calls and collection_objects(cid) == []
+        return
+    assert before, "거부 상태의 수집에는 지우면 안 되는 객체가 있어야 한다"
+    assert err(r) == (409, "CONFLICT", "not_uploading")
+    assert spy.calls == []
+    assert env.client.get(f"{C}/{cid}").json()["status"] == status
+    assert collection_objects(cid) == before
+
+
+def uploading_ready_to_finalize(env: Env) -> str:
+    body = env.created(1, "FLYER")
+    cid, slot = body["collection"]["id"], body["uploads"][0]
+    env.upload(slot, jpeg())
+    assert env.verify(cid, slot["image_id"]).status_code == 200
+    return cid
+
+
+@pytest.mark.parametrize("status", typing.get_args(CollectionStatus))
+def test_finalize_only_from_uploading_or_uploaded(env: Env, status: str) -> None:
+    cid = uploading_ready_to_finalize(env) if status == "UPLOADING" else collection_in(env, status)
+    before = env.client.get(f"{C}/{cid}").json()
+    assert before["status"] == status
+    r = env.client.post(f"{C}/{cid}/finalize")
+    if status in ("UPLOADING", "UPLOADED"):
+        assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
+        return
+    assert err(r) == (409, "CONFLICT", "not_uploading")
+    after = env.client.get(f"{C}/{cid}").json()
+    assert (after["status"], after["uploaded_at"]) == (before["status"], before["uploaded_at"])
+
+
+def probe_while_finalize_reads(
+    env: Env, monkeypatch: pytest.MonkeyPatch, cid: str, sql: typing.LiteralString
+) -> tuple[list[str], Any]:
+    """finalize가 응답(get_summary)을 읽는 순간 다른 연결에서 sql을 한 번 실행한다.
+    잠금에 막히면 "blocked", 실행되면 "ran:<행 수>"."""
+    real = collection_repository.get_summary
+    seen: list[str] = []
+
+    def probing(conn: Any, collection_id: uuid.UUID) -> Any:
+        if not seen:
+            with env.migration_connect() as other:
+                other.execute("set lock_timeout = '300ms'")
+                try:
+                    seen.append(f"ran:{other.execute(sql, (cid,)).rowcount}")
+                except psycopg.errors.LockNotAvailable:
+                    seen.append("blocked")
+        return real(conn, collection_id)
+
+    monkeypatch.setattr(collection_repository, "get_summary", probing)
+    r = env.client.post(f"{C}/{cid}/finalize")
+    monkeypatch.undo()
+    return seen, r
+
+
+def test_first_finalize_reads_response_while_holding_row_lock(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """최초 확정: 다른 연결은 아직 UPLOADING을 보므로 조건부 UPDATE 대신 행 잠금 자체를 본다.
+    커밋 뒤에 읽던 코드면 NOWAIT 잠금이 성공해 "ran:1"이 된다."""
+    cid = uploading_ready_to_finalize(env)
+    seen, r = probe_while_finalize_reads(
+        env, monkeypatch, cid, "select 1 from app.collections where id = %s for update nowait"
+    )
+    assert seen == ["blocked"]
+    assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
+
+
+def test_repeated_finalize_holds_off_extraction_until_response_is_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """이미 커밋된 UPLOADED에 멱등 finalize: 응답을 읽는 동안 UPLOADED→PROCESSING 전이는 기다린다.
+    커밋 뒤에 읽던 코드면 전이가 먼저 성공해("ran:1") 응답이 PROCESSING이 된다."""
+    cid, _ = ready_flyer(env)
+    seen, r = probe_while_finalize_reads(
+        env,
+        monkeypatch,
+        cid,
+        "update app.collections set status = 'PROCESSING', processing_started_at = now()"
+        " where id = %s and status = 'UPLOADED'",
+    )
+    assert seen == ["blocked"]
+    assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
+    assert env.client.get(f"{C}/{cid}").json()["status"] == "UPLOADED"

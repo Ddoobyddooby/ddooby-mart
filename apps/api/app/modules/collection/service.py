@@ -506,7 +506,8 @@ def finalize(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
         locked = repository.lock_collection(conn, collection_id, "update")
         if locked is None:
             raise not_found()
-        if locked["status"] == "CANCELLED":
+        # 허용 목록: UPLOADING(확정)·UPLOADED(멱등)만. 추출 이후·취소·새 상태는 거부
+        if locked["status"] not in ("UPLOADING", "UPLOADED"):
             raise not_uploading()
         if locked["status"] == "UPLOADING":
             pending = [
@@ -522,7 +523,8 @@ def finalize(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
                     image_ids=pending,
                 )
             repository.finalize(conn, collection_id)
-    return detail(conn, collection_id)
+        # 잠금 안에서 읽는다: 커밋 직후 시작된 추출(PROCESSING)과 응답이 섞이지 않게
+        return detail(conn, collection_id)
 
 
 def cancel(
@@ -532,7 +534,8 @@ def cancel(
         locked = repository.lock_collection(conn, collection_id, "update")
         if locked is None:
             raise not_found()
-        if locked["status"] == "UPLOADED":
+        # 허용 목록: 확정 이후(UPLOADED·PROCESSING·PENDING_REVIEW·FAILED·새 상태)는 지우지 않는다
+        if locked["status"] not in ("UPLOADING", "CANCELLED"):
             raise not_uploading()
         if locked["status"] == "UPLOADING":
             repository.cancel(conn, collection_id, admin_id)
