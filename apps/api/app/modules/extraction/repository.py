@@ -1,6 +1,7 @@
-"""AI 추출 SQL (T13). 트랜잭션은 서비스가 연다(autocommit 연결)."""
+"""AI 추출 SQL (T13·T14a). 트랜잭션은 서비스가 연다(autocommit 연결)."""
 
 import uuid
+from datetime import date, datetime
 from decimal import Decimal
 
 from app.db.connection import Conn, Row
@@ -9,8 +10,18 @@ from app.modules.extraction.output import ExtractionOutput
 EXTRACTION_SELECT = (
     "select c.id as collection_id, c.status, c.failure_reason, c.extraction_model,"
     " c.processing_started_at, c.processed_at, c.extracted_store_name, c.extracted_observed_at,"
-    " c.extracted_promotion_start, c.extracted_promotion_end from app.collections c"
+    " c.extracted_promotion_start, c.extracted_promotion_end,"
+    " (select count(*) from app.extraction_attempts a where a.collection_id = c.id and a.called)"
+    " as attempts_used from app.collections c"
 )
+ATTEMPT_SELECT = (
+    "select id, started_at, finished_at, called, outcome, failure_reason, extraction_model"
+    " from app.extraction_attempts"
+)
+# 처리 중 시간 한도(10분 **초과**면 만료). 비교는 DB 시각(now)으로 — 테스트만 시각을 넘긴다
+EXPIRE_AFTER = "interval '10 minutes'"
+# 시도 시작 시각의 KST 달력 월(1일). 세션 시간대와 무관하다
+KST_MONTH = "date_trunc('month', now() at time zone 'Asia/Seoul')::date"
 # 금액은 numeric으로 읽는다(API Won은 Decimal을 받는다)
 ITEM_SELECT = (
     "select id, item_no, status, product_name, brand, quantity, quantity_unit, pack_count, barcode,"
@@ -24,26 +35,215 @@ def get_extraction(conn: Conn, collection_id: uuid.UUID) -> Row | None:
     return conn.execute(f"{EXTRACTION_SELECT} where c.id = %s", (collection_id,)).fetchone()
 
 
+def attempts(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
+    return conn.execute(
+        f"{ATTEMPT_SELECT} where collection_id = %s order by started_at, id", (collection_id,)
+    ).fetchall()
+
+
 def items(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
     return conn.execute(
         f"{ITEM_SELECT} where collection_id = %s order by item_no", (collection_id,)
     ).fetchall()
 
 
-def begin_processing(conn: Conn, collection_id: uuid.UUID) -> bool:
-    """UPLOADED → PROCESSING 조건부 전이. 이미 다른 요청이 바꿨으면 False(행 잠금 뒤 재판정)."""
+# ───────────────────────────── 시도·전이 ─────────────────────────────
+
+
+def lock_collection(conn: Conn, collection_id: uuid.UUID) -> Row | None:
+    """시작·재시도·되돌리기 판정용. 행을 잠근 뒤 시도 수·마지막 시도의 키 지문을 따로 읽는다."""
+    row = conn.execute(
+        "select id, status, failure_reason, image_count, current_attempt_id from app.collections"
+        " where id = %s for update",
+        (collection_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    extra = conn.execute(
+        "select (select count(*) from app.extraction_attempts a"
+        "   where a.collection_id = %s and a.called) as attempts_used,"
+        " (select a.key_fingerprint from app.extraction_attempts a where a.id = %s) as failed_key",
+        (collection_id, row["current_attempt_id"]),
+    ).fetchone()
+    assert extra is not None
+    return {**row, **extra}
+
+
+def insert_attempt(conn: Conn, attempt_id: uuid.UUID, collection_id: uuid.UUID) -> date:
+    row = conn.execute(
+        f"insert into app.extraction_attempts (id, collection_id, budget_month)"
+        f" values (%s, %s, {KST_MONTH}) returning budget_month",
+        (attempt_id, collection_id),
+    ).fetchone()
+    assert row is not None
+    return row["budget_month"]
+
+
+def begin_processing(
+    conn: Conn,
+    collection_id: uuid.UUID,
+    attempt_id: uuid.UUID | None = None,
+    from_status: str = "UPLOADED",
+) -> bool:
+    """UPLOADED(시작)·FAILED(재시도) → PROCESSING 조건부 전이. 이전 결과 열은 비운다.
+    이미 다른 요청이 바꿨으면 False(행 잠금 뒤 재판정)."""
     cur = conn.execute(
-        "update app.collections set status = 'PROCESSING', processing_started_at = now()"
-        " where id = %s and status = 'UPLOADED'",
+        "update app.collections set status = 'PROCESSING', processing_started_at = now(),"
+        " processed_at = null, failure_reason = null, extraction_model = null,"
+        " current_attempt_id = %s where id = %s and status = %s",
+        (attempt_id, collection_id, from_status),
+    )
+    return cur.rowcount == 1
+
+
+def revert(conn: Conn, collection_id: uuid.UUID) -> bool:
+    """FAILED(관문 차단) → UPLOADED. 처리 열·현재 시도를 비운다(시도 기록은 남는다)."""
+    cur = conn.execute(
+        "update app.collections set status = 'UPLOADED', processing_started_at = null,"
+        " processed_at = null, failure_reason = null, extraction_model = null,"
+        " current_attempt_id = null where id = %s and status = 'FAILED'",
         (collection_id,),
     )
     return cur.rowcount == 1
 
 
-def lock_processing(conn: Conn, collection_id: uuid.UUID) -> bool:
+def lock_current(conn: Conn, collection_id: uuid.UUID, attempt_id: uuid.UUID) -> bool:
+    """수집이 아직 이 시도로 처리 중인지(만료·새 시도면 False). 행을 잠근다."""
     row = conn.execute(
-        "select 1 from app.collections where id = %s and status = 'PROCESSING' for update",
-        (collection_id,),
+        "select 1 from app.collections where id = %s and status = 'PROCESSING'"
+        " and current_attempt_id = %s for update",
+        (collection_id, attempt_id),
+    ).fetchone()
+    return row is not None
+
+
+def mark_called(conn: Conn, attempt_id: uuid.UUID, fingerprint: str | None) -> None:
+    conn.execute(
+        "update app.extraction_attempts set called = true, key_fingerprint = %s where id = %s",
+        (fingerprint, attempt_id),
+    )
+
+
+def finish_attempt(
+    conn: Conn,
+    attempt_id: uuid.UUID,
+    outcome: str,
+    reason: str | None,
+    model: str | None,
+    at: datetime,
+) -> None:
+    conn.execute(
+        "update app.extraction_attempts set finished_at = %s, outcome = %s, failure_reason = %s,"
+        " extraction_model = %s where id = %s and outcome is null",
+        (at, outcome, reason, model, attempt_id),
+    )
+
+
+def expire(conn: Conn, collection_id: uuid.UUID | None, now: datetime | None) -> int:
+    """PROCESSING이 10분을 **넘은** 수집을 FAILED `expired`로(정확히 10분은 그대로). 조건부 갱신이라
+    여러 요청이 겹쳐도 한 번만 반영된다. `collection_id`가 None이면 전부(T14b 정리 실행용)."""
+    rows = conn.execute(
+        "update app.collections set status = 'FAILED', failure_reason = 'expired',"
+        " extraction_model = null, processed_at = coalesce(%(now)s::timestamptz, now())"
+        " where status = 'PROCESSING' and (%(id)s::uuid is null or id = %(id)s::uuid)"
+        f" and coalesce(%(now)s::timestamptz, now()) - processing_started_at > {EXPIRE_AFTER}"
+        " returning current_attempt_id, processed_at",
+        {"id": collection_id, "now": now},
+    ).fetchall()
+    for row in rows:
+        if row["current_attempt_id"] is not None:
+            finish_attempt(
+                conn, row["current_attempt_id"], "FAILED", "expired", None, row["processed_at"]
+            )
+    return len(rows)
+
+
+# ───────────────────────────── 비용 원장 ─────────────────────────────
+
+
+def lock_month(conn: Conn, month: date) -> Row:
+    """월 원장 행을 (없으면 만들고) 잠근다. 같은 달의 예약·정산은 이 잠금으로 줄을 선다."""
+    conn.execute(
+        "insert into app.ai_budget_months (month) values (%s) on conflict (month) do nothing",
+        (month,),
+    )
+    row = conn.execute(
+        "select reserved_micro, used_micro from app.ai_budget_months where month = %s for update",
+        (month,),
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def add_to_month(conn: Conn, month: date, reserved: int, used: int) -> None:
+    conn.execute(
+        "update app.ai_budget_months set reserved_micro = reserved_micro + %s,"
+        " used_micro = used_micro + %s where month = %s",
+        (reserved, used, month),
+    )
+
+
+def insert_reservation(
+    conn: Conn, attempt_id: uuid.UUID, call_no: int, month: date, model: str, amount: int
+) -> None:
+    conn.execute(
+        "insert into app.ai_usage_logs (attempt_id, call_no, budget_month, model, reserved_micro)"
+        " values (%s, %s, %s, %s, %s)",
+        (attempt_id, call_no, month, model, amount),
+    )
+
+
+def lock_reservation(conn: Conn, attempt_id: uuid.UUID, call_no: int) -> Row | None:
+    """아직 정산 전(RESERVED)인 예약. 이미 정산·해제됐으면 None(같은 정산을 두 번 하지 않는다)."""
+    return conn.execute(
+        "select budget_month, model, reserved_micro from app.ai_usage_logs"
+        " where attempt_id = %s and call_no = %s and status = 'RESERVED' for update",
+        (attempt_id, call_no),
+    ).fetchone()
+
+
+def settle_reservation(
+    conn: Conn,
+    attempt_id: uuid.UUID,
+    call_no: int,
+    status: str,
+    cost: int | None,
+    input_tokens: int | None,
+    output_tokens: int | None,
+) -> None:
+    conn.execute(
+        "update app.ai_usage_logs set status = %s, cost_micro = %s, input_tokens = %s,"
+        " output_tokens = %s, settled_at = now()"
+        " where attempt_id = %s and call_no = %s and status = 'RESERVED'",
+        (status, cost, input_tokens, output_tokens, attempt_id, call_no),
+    )
+
+
+def reservations_after(conn: Conn, attempt_id: uuid.UUID, made_calls: int) -> list[Row]:
+    """호출하지 않은 예약(call_no > 실제 호출 수)."""
+    return conn.execute(
+        "select call_no from app.ai_usage_logs where attempt_id = %s and call_no > %s"
+        " and status = 'RESERVED' order by call_no",
+        (attempt_id, made_calls),
+    ).fetchall()
+
+
+def current_usage(conn: Conn) -> Row:
+    row = conn.execute(
+        f"select to_char(m.month, 'YYYY-MM') as month,"
+        " coalesce(b.reserved_micro, 0) as reserved_micro, coalesce(b.used_micro, 0) as used_micro"
+        f" from (select {KST_MONTH} as month) m"
+        " left join app.ai_budget_months b on b.month = m.month"
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def is_current(conn: Conn, collection_id: uuid.UUID, attempt_id: uuid.UUID) -> bool:
+    row = conn.execute(
+        "select 1 from app.collections where id = %s and status = 'PROCESSING'"
+        " and current_attempt_id = %s",
+        (collection_id, attempt_id),
     ).fetchone()
     return row is not None
 
@@ -83,14 +283,19 @@ def insert_items(conn: Conn, collection_id: uuid.UUID, output: ExtractionOutput)
 
 
 def mark_pending_review(
-    conn: Conn, collection_id: uuid.UUID, output: ExtractionOutput, model: str
+    conn: Conn,
+    collection_id: uuid.UUID,
+    attempt_id: uuid.UUID,
+    output: ExtractionOutput,
+    model: str,
 ) -> None:
     doc = output.document
-    conn.execute(
+    row = conn.execute(
         "update app.collections set status = 'PENDING_REVIEW', processed_at = now(),"
         " extraction_model = %s, extracted_store_name = %s, extracted_observed_at = %s,"
         " extracted_promotion_start = %s, extracted_promotion_end = %s"
-        " where id = %s and status = 'PROCESSING'",
+        " where id = %s and status = 'PROCESSING' and current_attempt_id = %s"
+        " returning processed_at",
         (
             model,
             doc.store_name,
@@ -98,15 +303,25 @@ def mark_pending_review(
             doc.promotion_start,
             doc.promotion_end,
             collection_id,
+            attempt_id,
         ),
-    )
+    ).fetchone()
+    if row is not None:
+        finish_attempt(conn, attempt_id, "PENDING_REVIEW", None, model, row["processed_at"])
 
 
-def mark_failed(conn: Conn, collection_id: uuid.UUID, reason: str, model: str | None) -> bool:
-    """PROCESSING → FAILED. 처리 중이 아니면(다른 요청·만료가 이미 바꿈) 덮어쓰지 않고 False."""
-    cur = conn.execute(
+def mark_failed(
+    conn: Conn, collection_id: uuid.UUID, attempt_id: uuid.UUID, reason: str, model: str | None
+) -> bool:
+    """PROCESSING → FAILED. 이 시도로 처리 중이 아니면(만료·새 시도가 이미 바꿈) 덮어쓰지 않고
+    False."""
+    row = conn.execute(
         "update app.collections set status = 'FAILED', processed_at = now(), failure_reason = %s,"
-        " extraction_model = %s where id = %s and status = 'PROCESSING'",
-        (reason, model, collection_id),
-    )
-    return cur.rowcount == 1
+        " extraction_model = %s where id = %s and status = 'PROCESSING' and current_attempt_id = %s"
+        " returning processed_at",
+        (reason, model, collection_id, attempt_id),
+    ).fetchone()
+    if row is None:
+        return False
+    finish_attempt(conn, attempt_id, "FAILED", reason, model, row["processed_at"])
+    return True

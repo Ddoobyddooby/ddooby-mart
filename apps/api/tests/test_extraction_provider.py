@@ -1,4 +1,4 @@
-"""AI 추출 provider·대체 모델 규칙 (T13, docs/api/contract.md 5.7.2절, T13 테스트 전략 3·4절).
+"""AI 추출 provider·대체 모델 규칙 (T13·T14a, docs/api/contract.md 5.7.2·5.8.4절).
 
 실제 네트워크는 쓰지 않는다. OpenAI 구현은 httpx2 `MockTransport`로 요청을 캡처해
 실제 응답 해석기까지 통과시킨다(전송 횟수·`store=false`·이미지 바이트·키 위치·사유 구분).
@@ -9,6 +9,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 import httpx2
@@ -18,13 +19,17 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.modules.collection.ai_input import AiImage
 from app.modules.extraction import router as extraction_router
+from app.modules.extraction.budget import key_fingerprint
 from app.modules.extraction.output import parse_output
 from app.modules.extraction.provider import (
+    MOCK_USAGE,
     RESPONSES_URL,
     MockExtractor,
     MockFailure,
     OpenAIExtractor,
     ProviderFailure,
+    Reply,
+    Usage,
     mock_response,
 )
 from app.modules.extraction.service import Models, run_models
@@ -89,8 +94,9 @@ def answer(status: int = 200, body: object = None, text: str | None = None) -> C
 def test_request_sends_gateway_bytes_in_position_order_with_store_false() -> None:
     capture = answer()
     sent = images(3)
-    text = capture.extractor().request(sent, "model-a")
-    assert text == VALID
+    reply = capture.extractor().request(sent, "model-a")
+    assert reply.text == VALID
+    assert reply.usage == Usage(1234, 56)
     assert len(capture.requests) == 1
     request = capture.requests[0]
     assert str(request.url) == RESPONSES_URL and request.method == "POST"
@@ -160,20 +166,23 @@ def _raises(exc: Exception) -> Capture:
 
 
 @pytest.mark.parametrize(
-    ("exc", "reason"),
+    ("exc", "reason", "sent"),
     [
-        (httpx2.ReadTimeout("t"), "timeout"),
-        (httpx2.ConnectTimeout("t"), "timeout"),
-        (httpx2.ConnectError("c"), "network_error"),
-        (httpx2.RemoteProtocolError("server disconnected"), "network_error"),
-        (httpx2.ReadError("reset"), "network_error"),
+        (httpx2.ReadTimeout("t"), "timeout", True),
+        (httpx2.ConnectTimeout("t"), "timeout", False),
+        (httpx2.PoolTimeout("t"), "timeout", False),
+        (httpx2.ConnectError("c"), "network_error", False),
+        (httpx2.RemoteProtocolError("server disconnected"), "network_error", True),
+        (httpx2.ReadError("reset"), "network_error", True),
     ],
 )
-def test_transport_errors_map_to_reason(exc: Exception, reason: str) -> None:
+def test_transport_errors_map_to_reason(exc: Exception, reason: str, sent: bool) -> None:
+    """연결을 맺기 전 실패만 '보내지 않음'(정산에서 예약 해제). 그 밖은 보냈을 수 있다(T14a)."""
     capture = _raises(exc)
     with pytest.raises(ProviderFailure) as raised:
         capture.extractor().request(images(), "m")
     assert raised.value.reason == reason
+    assert raised.value.sent is sent and raised.value.usage is None
     assert len(capture.requests) == 1
 
 
@@ -232,6 +241,56 @@ def test_terminal_status_checked_before_parsing(body: object, reason: str) -> No
     assert raised.value.reason == reason
 
 
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ({"status": "incomplete", "output": completed(VALID)["output"]}, "incomplete"),
+        (
+            {
+                "status": "completed",
+                "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}],
+            },
+            "refusal",
+        ),
+        ({"status": "completed", "output": []}, "empty_response"),
+    ],
+)
+def test_failed_reply_keeps_usage_for_settlement(body: dict[str, Any], reason: str) -> None:
+    """거부·불완전·빈 응답도 과금된다: 사용량을 실패에 담는다(T14a 정산)."""
+    with pytest.raises(ProviderFailure) as raised:
+        answer(
+            200, {**body, "usage": {"input_tokens": 10, "output_tokens": 2}}
+        ).extractor().request(images(), "m")
+    assert raised.value.reason == reason
+    assert raised.value.usage == Usage(10, 2) and raised.value.sent is True
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        None,
+        {},
+        {"input_tokens": 1},
+        {"input_tokens": -1, "output_tokens": 2},
+        {"input_tokens": 1.5, "output_tokens": 2},
+        {"input_tokens": True, "output_tokens": 2},
+        {"input_tokens": "1", "output_tokens": 2},
+        [1, 2],
+    ],
+)
+def test_untrusted_usage_is_dropped(usage: object) -> None:
+    """사용량이 빠지거나 이상하면 None(정산은 예약액 — 0원으로 확정하지 않는다)."""
+    body = completed(VALID)
+    body["usage"] = usage
+    assert answer(200, body).extractor().request(images(), "m").usage is None
+
+
+def test_http_error_has_no_usage_but_was_sent() -> None:
+    with pytest.raises(ProviderFailure) as raised:
+        answer(500, {"error": {}}).extractor().request(images(), "m")
+    assert raised.value.usage is None and raised.value.sent is True
+
+
 def test_non_json_body_is_upstream_error() -> None:
     with pytest.raises(ProviderFailure) as raised:
         answer(200, text="<html>gateway</html>").extractor().request(images(), "m")
@@ -272,7 +331,8 @@ def test_mock_default_is_deterministic_and_offline() -> None:
     sent = images(3)
     first, second = MockExtractor(), MockExtractor()
     assert first.request(sent, "mock") == second.request(sent, "mock")
-    out = parse_output(first.request(sent, "mock"), 3)
+    assert first.request(sent, "mock").usage == MOCK_USAGE
+    out = parse_output(first.request(sent, "mock").text, 3)
     assert [i.evidence_images for i in out.items] == [[1], [2], [3]]
     assert all(i.product_name and i.product_name.startswith("[Mock]") for i in out.items)
 
@@ -281,7 +341,7 @@ def test_mock_script_replays_in_order_and_counts_calls() -> None:
     mock = MockExtractor([MockFailure("rate_limit"), VALID])
     with pytest.raises(ProviderFailure):
         mock.request(images(), "a")
-    assert mock.request(images(), "b") == VALID
+    assert mock.request(images(), "b") == Reply(VALID, MOCK_USAGE)
     assert [model for model, _ in mock.calls] == ["a", "b"]
     with pytest.raises(AssertionError):
         mock.request(images(), "c")
@@ -395,11 +455,13 @@ def test_block_reasons_match_failure_reasons_and_db_check() -> None:
     blocks = flat(BlockReason)
     assert len(blocks) == 14
     assert blocks <= flat(ExtractionFailure)
+    # 마지막으로 CHECK를 다시 만든 migration(T14a가 expired를 더했다)과 시도 기록의 CHECK
     sql = next(
-        Path(__file__).parents[3].glob("supabase/migrations/*_t13_extraction.sql")
+        Path(__file__).parents[3].glob("supabase/migrations/*_t14a_extraction_recovery.sql")
     ).read_text(encoding="utf-8")
-    check = sql.split("collections_failure_reason_known", 1)[1].split("),", 1)[0]
-    assert set(re.findall(r"'([a-z_]+)'", check)) == flat(ExtractionFailure)
+    for name in ("collections_failure_reason_known", "extraction_attempts_failure_reason_known"):
+        check = sql.split(f"constraint {name}", 1)[1].split("),", 1)[0]
+        assert set(re.findall(r"'([a-z_]+)'", check)) == flat(ExtractionFailure), name
 
 
 @pytest.mark.parametrize(
@@ -426,9 +488,52 @@ def test_openai_setup_uses_models_from_settings() -> None:
         _settings(
             ai_provider="openai",
             openai_api_key=SecretStr(KEY),
-            ai_extraction_model="cheap",
-            ai_fallback_model="better",
+            ai_extraction_model="gpt-6-luna",
+            ai_fallback_model="gpt-6.1-terra",
+            ai_monthly_budget_usd=Decimal("5"),
         )
     )
     assert isinstance(setup.extractor, OpenAIExtractor)
-    assert setup.models == Models("cheap", "better")
+    assert setup.models == Models("gpt-6-luna", "gpt-6.1-terra")
+    assert setup.budget is not None and setup.budget.limit_micro == 5_000_000
+    assert setup.key_fingerprint == key_fingerprint(KEY) and KEY not in repr(setup)
+
+
+@pytest.mark.parametrize(
+    ("budget", "primary", "fallback"),
+    [
+        (None, "gpt-6-luna", None),  # 미설정
+        (Decimal("0"), "gpt-6-luna", None),
+        (Decimal("-1"), "gpt-6-luna", None),
+        (Decimal("NaN"), "gpt-6-luna", None),
+        (Decimal("Infinity"), "gpt-6-luna", None),
+        (Decimal("0.0000001"), "gpt-6-luna", None),  # 1 micro 미만
+        (Decimal("5"), "unpriced-model", None),  # 단가 없는 기본 모델
+        (Decimal("5"), "gpt-6-luna", "unpriced-model"),  # 단가 없는 대체 모델
+    ],
+)
+def test_openai_without_valid_budget_or_price_is_unavailable(
+    budget: Decimal | None, primary: str, fallback: str | None
+) -> None:
+    """예산·단가가 없으면 실호출하지 않는다(무제한으로 처리하지 않음, T14a)."""
+    from pydantic import SecretStr
+
+    with pytest.raises(AppError) as raised:
+        extraction_router.get_setup(
+            _settings(
+                ai_provider="openai",
+                openai_api_key=SecretStr(KEY),
+                ai_extraction_model=primary,
+                ai_fallback_model=fallback,
+                ai_monthly_budget_usd=budget,
+            )
+        )
+    assert raised.value.status_code == 503 and raised.value.code == "AI_UNAVAILABLE"
+
+
+def test_invalid_budget_string_fails_settings() -> None:
+    """잘못된 문자열은 설정 읽기에서 실패한다(기동 거부)."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"ai_monthly_budget_usd": "five dollars"})

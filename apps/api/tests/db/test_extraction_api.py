@@ -22,6 +22,7 @@ from app.modules.collection import repository as collection_repository
 from app.modules.collection.ai_input import AiInputBlocked, BlockReason, load_ai_inputs
 from app.modules.collection.schemas import CollectionStatus
 from app.modules.extraction import repository as extraction_repository
+from app.modules.extraction.budget import Budget
 from app.modules.extraction.provider import MockExtractor, MockFailure, MockStep, mock_response
 from app.modules.extraction.router import Setup, get_setup
 from app.modules.extraction.service import Models
@@ -63,10 +64,17 @@ def response(*items: dict[str, Any]) -> str:
 
 
 @contextmanager
-def extractor(env: Env, *script: MockStep, fallback: str | None = "fb") -> Generator[MockExtractor]:
+def extractor(
+    env: Env,
+    *script: MockStep,
+    fallback: str | None = "fb",
+    budget: Budget | None = None,
+    fingerprint: str | None = None,
+) -> Generator[MockExtractor]:
     mock = MockExtractor(list(script) if script else None)
     app = cast(Any, env.client.app)
-    app.dependency_overrides[get_setup] = lambda: Setup(mock, Models("main", fallback))
+    setup = Setup(mock, Models("main", fallback), budget, fingerprint)
+    app.dependency_overrides[get_setup] = lambda: setup
     try:
         yield mock
     finally:
@@ -236,15 +244,16 @@ def test_unknown_transition_commit_calls_neither_gateway_nor_model(
     cid, _ = ready_flyer(env)
     gateway_calls: list[uuid.UUID] = []
 
-    def committed_then_lost(conn: Any, collection_id: uuid.UUID) -> bool:
-        to_processing(env, str(collection_id))  # 다른 연결로 커밋
+    def committed_then_lost(conn: Any, setup: Any, collection_id: uuid.UUID, retry: bool) -> Any:
+        # 전이 트랜잭션(행 잠금)을 통째로 바꿔 끼운다: 다른 연결로 커밋한 뒤 응답 전에 끊긴 것처럼
+        to_processing(env, str(collection_id))
         raise psycopg.OperationalError("server closed the connection unexpectedly")
 
     def spy(conn: Any, storage: Any, collection_id: uuid.UUID, **_: Any) -> Any:
         gateway_calls.append(collection_id)
         raise AssertionError("관문을 부르면 안 된다")
 
-    monkeypatch.setattr(extraction_repository, "begin_processing", committed_then_lost)
+    monkeypatch.setattr(service, "begin_attempt", committed_then_lost)
     monkeypatch.setattr(service, "load_ai_inputs", spy)
     with extractor(env) as mock:
         r = start(env, cid)
@@ -598,11 +607,17 @@ def test_status_transition_rules(env: Env) -> None:
             " failure_reason = 'timeout' where id = %s",
             (cid,),
         )
-        # FAILED는 끝(재시도는 T14)
+        # FAILED → UPLOADED(되돌리기)는 관문 차단 사유만(T14a). timeout은 재시도 대상
         with violates(cast(Any, conn), INTEGRITY, "collections_status_transition"):
             conn.execute(
-                "update app.collections set status = 'PROCESSING', processed_at = null,"
-                " failure_reason = null where id = %s",
+                "update app.collections set status = 'UPLOADED', processing_started_at = null,"
+                " processed_at = null, failure_reason = null where id = %s",
+                (cid,),
+            )
+        with violates(cast(Any, conn), INTEGRITY, "collections_status_transition"):
+            conn.execute(
+                "update app.collections set status = 'PENDING_REVIEW', failure_reason = null,"
+                " extraction_model = 'm' where id = %s",
                 (cid,),
             )
         # 처리 열은 전이와 함께만

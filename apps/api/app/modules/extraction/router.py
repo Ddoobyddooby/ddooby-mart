@@ -1,6 +1,6 @@
-"""AI 추출 API (T13, docs/api/contract.md 5.7절).
+"""AI 추출 API (T13·T14a, docs/api/contract.md 5.7·5.8절).
 
-관리자 전용: /api/v1/admin/collections/{id}/extraction.
+관리자 전용: /api/v1/admin/collections/{id}/extraction(·/retry·/revert), /api/v1/admin/ai-usage.
 """
 
 import logging
@@ -17,11 +17,13 @@ from app.core.errors import (
     error_responses,
     register_error_codes,
 )
-from app.db.connection import AutocommitDB
+from app.db.connection import AutocommitDB, ConnectorDep
 from app.modules.collection.storage import StorageDep
 from app.modules.extraction import service
-from app.modules.extraction.provider import DocumentExtractor, MockExtractor, OpenAIExtractor
-from app.modules.extraction.schemas import Extraction
+from app.modules.extraction.budget import budget_for, key_fingerprint
+from app.modules.extraction.provider import MockExtractor, OpenAIExtractor
+from app.modules.extraction.schemas import AiUsage, Extraction
+from app.modules.extraction.service import Setup
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +31,11 @@ register_error_codes("AI_UNAVAILABLE")
 
 public_router = APIRouter()
 admin_router = APIRouter(prefix="/collections", tags=["admin-extraction"])
+usage_router = APIRouter(prefix="/ai-usage", tags=["admin-extraction"])
 
 MOCK_MODEL = "mock"
 
-
-class Setup:
-    def __init__(self, extractor: DocumentExtractor, models: service.Models) -> None:
-        self.extractor = extractor
-        self.models = models
+__all__ = ["Setup", "get_setup"]
 
 
 def get_setup(settings: Annotated[Settings, Depends(get_settings)]) -> Setup:
@@ -44,8 +43,9 @@ def get_setup(settings: Annotated[Settings, Depends(get_settings)]) -> Setup:
 
     운영에서 설정을 빠뜨려도 가짜 후보가 생기지 않게 한다.
 
-    실제 OpenAI는 `AI_PROVIDER=openai` + 키 + 기본 모델이 모두 있을 때만.
-    꺼짐·설정 부족이면 수집 상태를 바꾸기 전에 503 `AI_UNAVAILABLE`(실호출 0회).
+    실제 OpenAI는 `AI_PROVIDER=openai` + 키 + 기본 모델 + 유효한 월 예산 + 모든 모델의 단가가 있을
+    때만(T14a — 예산 없이 무제한으로 부르지 않는다). 꺼짐·설정 부족이면 수집 상태를 바꾸기 전에 503
+    `AI_UNAVAILABLE`(실호출 0회). Mock은 비용 회계를 하지 않는다(테스트는 Setup에 예산을 넣는다).
     """
     if settings.ai_provider == "disabled":
         logger.warning("ai_disabled")
@@ -54,10 +54,13 @@ def get_setup(settings: Annotated[Settings, Depends(get_settings)]) -> Setup:
         if settings.openai_api_key is None or settings.ai_extraction_model is None:
             logger.warning("ai_not_configured")
             raise AppError(503, "AI_UNAVAILABLE", DEFAULT_MESSAGES[503])
-        return Setup(
-            OpenAIExtractor(settings.openai_api_key.get_secret_value()),
-            service.Models(settings.ai_extraction_model, settings.ai_fallback_model),
-        )
+        models = service.Models(settings.ai_extraction_model, settings.ai_fallback_model)
+        budget = budget_for(settings.ai_monthly_budget_usd, models.chain())
+        if budget is None:
+            logger.warning("ai_budget_invalid")
+            raise AppError(503, "AI_UNAVAILABLE", DEFAULT_MESSAGES[503])
+        key = settings.openai_api_key.get_secret_value()
+        return Setup(OpenAIExtractor(key), models, budget, key_fingerprint(key))
     return Setup(MockExtractor(), service.Models(MOCK_MODEL, None))
 
 
@@ -65,8 +68,15 @@ SetupDep = Annotated[Setup, Depends(get_setup)]
 
 START_409 = (
     "UPLOADED가 아님·이미 처리 중·처리 끝남·동시 시작에서 짐 (not_extractable), "
-    "가림 안 된 영수증 등 AI로 보낼 수 없음 (not_ai_ready), 동시 요청 충돌 (retry)"
+    "가림 안 된 영수증 등 AI로 보낼 수 없음 (not_ai_ready), 시도 3회 소진 (attempts_exhausted), "
+    "이번 달 비용 한도 (budget_exceeded), 동시 요청 충돌 (retry)"
 )
+RETRY_409 = (
+    "FAILED가 아님·재시도 불가 사유 (not_retryable), 관문 차단 사유 (revert_required), "
+    "auth_error인데 키가 그대로 (key_unchanged), 시도 3회 소진 (attempts_exhausted), "
+    "이번 달 비용 한도 (budget_exceeded), 동시 요청 충돌 (retry)"
+)
+AI_503 = "Storage·AI 설정 없음 (STORAGE_UNAVAILABLE·AI_UNAVAILABLE), DB 장애"
 
 
 @admin_router.post(
@@ -77,16 +87,41 @@ START_409 = (
         {
             404: NOT_FOUND,
             409: START_409,
-            503: "Storage·AI 설정 없음 (STORAGE_UNAVAILABLE·AI_UNAVAILABLE), DB 장애",
+            503: AI_503,
         }
     ),
 )
 def admin_start_extraction(
-    db: AutocommitDB, storage: StorageDep, setup: SetupDep, collection_id: uuid.UUID
+    connect: ConnectorDep, storage: StorageDep, setup: SetupDep, collection_id: uuid.UUID
 ) -> Extraction:
-    return Extraction.model_validate(
-        service.start(db, storage, setup.extractor, setup.models, collection_id)
-    )
+    return Extraction.model_validate(service.start(connect, storage, setup, collection_id))
+
+
+@admin_router.post(
+    "/{collection_id}/extraction/retry",
+    response_model=Extraction,
+    summary="AI 추출 재시도(FAILED → PROCESSING, 수동, T14a)",
+    responses=error_responses({404: NOT_FOUND, 409: RETRY_409, 503: AI_503}),
+)
+def admin_retry_extraction(
+    connect: ConnectorDep, storage: StorageDep, setup: SetupDep, collection_id: uuid.UUID
+) -> Extraction:
+    return Extraction.model_validate(service.retry(connect, storage, setup, collection_id))
+
+
+@admin_router.post(
+    "/{collection_id}/extraction/revert",
+    response_model=Extraction,
+    summary="관문 차단 실패 되돌리기(FAILED → UPLOADED, 시도 차감 없음, T14a)",
+    responses=error_responses(
+        {
+            404: NOT_FOUND,
+            409: "관문 차단 사유의 FAILED가 아님 (not_revertible), 동시 요청 충돌 (retry)",
+        }
+    ),
+)
+def admin_revert_extraction(connect: ConnectorDep, collection_id: uuid.UUID) -> Extraction:
+    return Extraction.model_validate(service.revert(connect, collection_id))
 
 
 @admin_router.get(
@@ -97,3 +132,22 @@ def admin_start_extraction(
 )
 def admin_get_extraction(db: AutocommitDB, collection_id: uuid.UUID) -> Extraction:
     return Extraction.model_validate(service.get(db, collection_id))
+
+
+@usage_router.get(
+    "",
+    response_model=AiUsage,
+    summary="이번 달(KST) AI 비용 예약·사용·한도(T14a)",
+)
+def admin_get_ai_usage(
+    db: AutocommitDB, settings: Annotated[Settings, Depends(get_settings)]
+) -> AiUsage:
+    budget = (
+        budget_for(
+            settings.ai_monthly_budget_usd,
+            service.Models(settings.ai_extraction_model, settings.ai_fallback_model).chain(),
+        )
+        if settings.ai_provider == "openai" and settings.ai_extraction_model
+        else None
+    )
+    return AiUsage.model_validate(service.usage(db, budget))
