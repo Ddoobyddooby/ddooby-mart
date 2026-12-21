@@ -722,32 +722,56 @@ def test_finalize_only_from_uploading_or_uploaded(env: Env, status: str) -> None
     assert (after["status"], after["uploaded_at"]) == (before["status"], before["uploaded_at"])
 
 
-def test_finalize_response_is_read_before_extraction_can_start(
-    env: Env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """확정 응답을 읽는 순간 다른 연결의 추출 전이는 행 잠금에 막혀야 한다(응답은 UPLOADED)."""
-    cid = uploading_ready_to_finalize(env)
+def probe_while_finalize_reads(
+    env: Env, monkeypatch: pytest.MonkeyPatch, cid: str, sql: typing.LiteralString
+) -> tuple[list[str], Any]:
+    """finalize가 응답(get_summary)을 읽는 순간 다른 연결에서 sql을 한 번 실행한다.
+    잠금에 막히면 "blocked", 실행되면 "ran:<행 수>"."""
     real = collection_repository.get_summary
     seen: list[str] = []
 
-    def racing(conn: Any, collection_id: uuid.UUID) -> Any:
+    def probing(conn: Any, collection_id: uuid.UUID) -> Any:
         if not seen:
             with env.migration_connect() as other:
                 other.execute("set lock_timeout = '300ms'")
                 try:
-                    other.execute(
-                        "update app.collections set status = 'PROCESSING',"
-                        " processing_started_at = now() where id = %s and status = 'UPLOADED'",
-                        (cid,),
-                    )
-                    seen.append("started")
+                    seen.append(f"ran:{other.execute(sql, (cid,)).rowcount}")
                 except psycopg.errors.LockNotAvailable:
                     seen.append("blocked")
         return real(conn, collection_id)
 
-    monkeypatch.setattr(collection_repository, "get_summary", racing)
+    monkeypatch.setattr(collection_repository, "get_summary", probing)
     r = env.client.post(f"{C}/{cid}/finalize")
     monkeypatch.undo()
+    return seen, r
+
+
+def test_first_finalize_reads_response_while_holding_row_lock(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """최초 확정: 다른 연결은 아직 UPLOADING을 보므로 조건부 UPDATE 대신 행 잠금 자체를 본다.
+    커밋 뒤에 읽던 코드면 NOWAIT 잠금이 성공해 "ran:1"이 된다."""
+    cid = uploading_ready_to_finalize(env)
+    seen, r = probe_while_finalize_reads(
+        env, monkeypatch, cid, "select 1 from app.collections where id = %s for update nowait"
+    )
+    assert seen == ["blocked"]
+    assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
+
+
+def test_repeated_finalize_holds_off_extraction_until_response_is_read(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """이미 커밋된 UPLOADED에 멱등 finalize: 응답을 읽는 동안 UPLOADED→PROCESSING 전이는 기다린다.
+    커밋 뒤에 읽던 코드면 전이가 먼저 성공해("ran:1") 응답이 PROCESSING이 된다."""
+    cid, _ = ready_flyer(env)
+    seen, r = probe_while_finalize_reads(
+        env,
+        monkeypatch,
+        cid,
+        "update app.collections set status = 'PROCESSING', processing_started_at = now()"
+        " where id = %s and status = 'UPLOADED'",
+    )
     assert seen == ["blocked"]
     assert r.status_code == 200 and r.json()["status"] == "UPLOADED", r.text
     assert env.client.get(f"{C}/{cid}").json()["status"] == "UPLOADED"
