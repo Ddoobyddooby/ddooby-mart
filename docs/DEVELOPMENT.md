@@ -247,3 +247,7 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 - 운영 Supabase의 JWT 서명 키(비대칭 키 전환 여부), `SUPABASE_JWT_ISSUER` 값, 공개 가입 끔·비밀번호 정책 적용(T05는 로컬 `config.jsonc`만 바꿨다)
 - 관리자 조회는 요청마다 DB 연결을 새로 연다(연결 풀 없음). 부하에서의 비용 미측정
 - 운영(cloud) Supabase의 기본 권한·`postgres` 속성이 로컬과 같은지, 운영 API 로그인 역할 생성·비밀번호 보관 절차(T04 미확인, [schema 8절](db/schema.md))
+
+## 7. 공부 노트
+
+실행 환경과 명령은 이 문서에서 관리한다. 기능별 시행착오·기술 선택·검증 사례와 실습은 [개발 회고 목록](learning/README.md)에서 찾는다.

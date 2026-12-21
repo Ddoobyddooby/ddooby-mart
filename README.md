@@ -2,7 +2,7 @@
 
 동네마트의 가격과 할인 정보를 비교하여 합리적인 장보기를 돕는 PWA. 초기 권역은 다산동 지금지구, 동네마트·식자재마트 3~5곳이다.
 
-상태: STEP 01~07 기획 확정, 구현 시작 전 문서 초안. 실제 저장소 코드 및 명령은 claude-main이 확인한다.
+상태: 구현 진행 중. 최신 완료 여부와 미확인 범위는 [TASKS](docs/TASKS.md)에서 확인한다.
 
 ## 기술
 Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI 문서 추출, Monorepo. Vercel 및 Render(후보). 최초 MVP v0.3.
@@ -13,6 +13,7 @@ Next.js/TypeScript + FastAPI/Python, Supabase PostgreSQL/Auth/Storage, OpenAI �
 - [TASKS](docs/TASKS.md): 실행 계획
 - [WORKFLOW](docs/WORKFLOW.md): 협업과 QA
 - [CLAUDE](CLAUDE.md), [AGENTS](AGENTS.md): 역할 지침
+- [개발 회고](docs/learning/README.md): 태스크별 구현 흐름·결함·기술 결정·실습
 - [ADR](docs/adr/0001-nextjs-fastapi.md): 아키텍처 결정
 - [DEVELOPMENT](docs/DEVELOPMENT.md): 개발 환경과 확정 명령
 - [research](docs/research/): 레퍼런스 분석 (동네마트 · Vivino)
