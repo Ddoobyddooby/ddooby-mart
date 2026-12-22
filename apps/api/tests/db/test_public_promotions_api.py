@@ -72,8 +72,8 @@ def test_shape_hides_private_fields(api: Api) -> None:
     (item,) = body["items"]
     assert set(item) == {
         "price_id", "price_type", "sale_price", "unit_price", "buy_count", "free_count",
-        "conditions", "valid_from", "valid_until", "observed_at", "source_type", "promotion",
-        "store", "product",
+        "conditions", "valid_from", "valid_until", "display_until", "observed_at", "source_type",
+        "promotion", "store", "product",
     }  # fmt: skip
     assert item["price_id"] == p["id"] and item["sale_price"] == "990"
     assert item["unit_price"] == {"value": "825.00", "base_quantity": "100", "base_unit": "g"}
@@ -122,6 +122,7 @@ def test_conditional_terms_are_all_shown(api: Api) -> None:
 def test_excludes_regular_unknown_period_and_out_of_period(api: Api) -> None:
     w = api.world()
     api.ok_price(w)  # 일반가
+    api.ok_price(w, **period())  # 기간이 있는 일반가(듀얼 리뷰 S3-1)
     api.ok_price(w, price_type="PROMOTION", promotion_id=api.promotion(w)["id"])  # 기간 불명
     half = api.promotion(w, valid_until=period()["valid_until"])
     api.ok_price(w, price_type="PROMOTION", promotion_id=half["id"])  # 시작 불명
@@ -237,13 +238,21 @@ def test_unconvertible_spec_has_no_unit_price(api: Api) -> None:
 # ── 시각 경계: 기준 시각을 직접 넘긴다 ──
 
 
-def at(migration_connect: Connect, code: str, now: datetime) -> list[str]:
+def rows_at(migration_connect: Connect, code: str, now: datetime) -> list[dict[str, Any]]:
     from psycopg.rows import dict_row
 
     with migration_connect() as conn:
         conn.row_factory = dict_row  # pyright: ignore[reportAttributeAccessIssue]
         rows, _ = service.list_public(conn, code, now, None, 100)  # pyright: ignore[reportArgumentType]
-    return [str(r["id"]) for r in rows]
+    return rows
+
+
+def at(migration_connect: Connect, code: str, now: datetime) -> list[str]:
+    return [str(r["id"]) for r in rows_at(migration_connect, code, now)]
+
+
+def display_until(migration_connect: Connect, code: str, now: datetime) -> dict[str, datetime]:
+    return {str(r["id"]): r["display_until"] for r in rows_at(migration_connect, code, now)}
 
 
 def test_period_start_inclusive_end_exclusive(api: Api, migration_connect: Connect) -> None:
@@ -274,5 +283,21 @@ def test_conditional_price_expires_168h_after_observation(
     )["id"]  # fmt: skip
     code, edge = region_code(api, w), seen + timedelta(hours=168)
     assert set(at(migration_connect, code, edge)) == {m, p}
+    # 화면이 숨길 시각도 같은 경계다(제외 경계라 168시간 정각은 아직 보인다)
+    shown = display_until(migration_connect, code, edge)
+    assert shown == {m: edge + timedelta(microseconds=1), p: seen + timedelta(90)}
     # 관측가는 168시간이 지나면 빠지고, 기간이 확정된 행사가는 남는다(D2)
     assert at(migration_connect, code, edge + timedelta(microseconds=1)) == [p]
+
+
+def test_display_until_is_period_end_when_it_comes_first(
+    api: Api, migration_connect: Connect
+) -> None:
+    w = api.world()
+    seen = datetime(2026, 12, 1, 3, tzinfo=UTC)
+    end = seen + timedelta(hours=167)
+    start = seen - timedelta(days=1)
+    m = member(
+        api, w, observed_at=iso(seen), valid_from=iso(start), valid_until=iso(end)
+    )["id"]  # fmt: skip
+    assert display_until(migration_connect, region_code(api, w), seen) == {m: end}

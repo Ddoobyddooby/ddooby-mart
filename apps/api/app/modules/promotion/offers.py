@@ -5,12 +5,13 @@
 """
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from app.db.connection import Row
 from app.modules.comparison.engine import (
+    STALE_AFTER,
     comparison_value,
     exclusion,
     kst_day,
@@ -104,6 +105,13 @@ def _deal_key(r: PriceRecord) -> tuple[object, ...]:
     )
 
 
+def _display_until(r: PriceRecord, valid_until: datetime) -> datetime:
+    """이 시각부터 내지 않는다(제외 경계). 관측 168시간은 포함이라 그다음 1µs가 경계다."""
+    if r.price_type == PriceType.PROMOTION:
+        return valid_until
+    return min(valid_until, r.observed_at + STALE_AFTER + timedelta(microseconds=1))
+
+
 def select(rows: Sequence[Row], now: datetime) -> list[Row]:
     """유효한 행사 가격을 거래마다 1건, 종료 임박순(valid_until, id)으로."""
     best: dict[tuple[object, ...], tuple[tuple[int, int, str], Row]] = {}
@@ -125,7 +133,8 @@ def select(rows: Sequence[Row], now: datetime) -> list[Row]:
                 "base_quantity": 1 if per_unit else product.base_quantity,
                 "base_unit": product.quantity_unit if per_unit else product.base_unit,
             }
-        best[key] = (rank, {**row, "unit_price": unit_price})
+        display_until = _display_until(record, row["valid_until"])
+        best[key] = (rank, {**row, "unit_price": unit_price, "display_until": display_until})
     return sorted((row for _, row in best.values()), key=sort_key)
 
 

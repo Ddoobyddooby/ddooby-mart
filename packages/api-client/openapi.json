@@ -3320,6 +3320,12 @@
           "conditions": {
             "$ref": "#/components/schemas/OfferConditions"
           },
+          "display_until": {
+            "description": "이 시각부터 보여 주지 않는다(제외). 행사 종료와 관측 168시간 초과 중 빠른 쪽",
+            "format": "date-time",
+            "title": "Display Until",
+            "type": "string"
+          },
           "free_count": {
             "anyOf": [
               {
@@ -3425,6 +3431,7 @@
           "conditions",
           "valid_from",
           "valid_until",
+          "display_until",
           "observed_at",
           "source_type",
           "promotion",

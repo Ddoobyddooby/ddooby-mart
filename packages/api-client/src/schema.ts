@@ -2329,6 +2329,12 @@ export interface components {
             /** Buy Count */
             buy_count: number | null;
             conditions: components["schemas"]["OfferConditions"];
+            /**
+             * Display Until
+             * Format: date-time
+             * @description 이 시각부터 보여 주지 않는다(제외). 행사 종료와 관측 168시간 초과 중 빠른 쪽
+             */
+            display_until: string;
             /** Free Count */
             free_count: number | null;
             /**

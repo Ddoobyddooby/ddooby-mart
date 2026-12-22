@@ -1419,6 +1419,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `unit_price` | `{value, base_quantity, base_unit}` — 서버가 T09 함수로 계산한 상품 실효 기준량당 금액(소수 2자리). 상품 단위가 단·망·팩이면 그 단위 1개당. 환산할 수 없으면 `null` |
 | `buy_count` · `free_count` · `conditions` | 조건. `conditions`는 `{description, card_issuer, bundle_quantity, purchase_limit}`, 없는 값은 `null` |
 | `valid_from` · `valid_until` | 시작 포함·종료 제외. 행사가는 행사 기간과 기록 기간의 교집합 |
+| `display_until` | 이 시각부터 보여 주지 않는다(제외). `valid_until`과, `PROMOTION`이 아닌 유형의 관측 168시간 초과 시점(168시간 정각은 포함이라 그 1µs 뒤) 중 빠른 쪽. 화면은 규칙을 다시 계산하지 않고 이 값으로 가격을 숨기고 다시 조회한다 |
 | `observed_at` · `source_type` · `store {id, name}` | 출처(BR-013) |
 | `promotion {id, title}` | `PROMOTION`만, 그 밖에는 `null` |
 | `product {id, name, brand, origin, category_code, quantity, quantity_unit, pack_count}` | 규격은 **가격 기록의 값** |

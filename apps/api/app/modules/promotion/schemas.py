@@ -133,6 +133,9 @@ class Offer(BaseModel):
     conditions: OfferConditions
     valid_from: UtcTimestamp = Field(description="시작(포함). 행사 기간과 기록 기간의 교집합")
     valid_until: UtcTimestamp = Field(description="종료(제외)")
+    display_until: UtcTimestamp = Field(
+        description="이 시각부터 보여 주지 않는다(제외). 행사 종료와 관측 168시간 초과 중 빠른 쪽"
+    )
     observed_at: UtcTimestamp
     source_type: SourceType
     promotion: OfferPromotion | None = Field(description="PROMOTION만 있다")
