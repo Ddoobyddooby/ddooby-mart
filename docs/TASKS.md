@@ -125,6 +125,8 @@
 
 ## v0.2 — AI 데이터 수집
 
+> 병렬 진행(2026-12-22 사용자 결정): **세트 A** = PM claude-main · 구현 claude-2 · 리뷰 codex-review, 순서 T15 → T16 → T17 → T20(T16도 claude-2). **세트 B** = PM codex-main · 구현 claude-1 · 리뷰 claude-review, 순서 T18 → T21. 각 PM은 자기 태스크 항목과 [HANDOFF](HANDOFF.md) 구역만 고친다. 세트 간 파일 범위가 겹치면 상대 PM에게 먼저 알린다. 어느 PC에서 이어가든 이 구성과 HANDOFF를 먼저 읽는다.
+
 - [x] **T11** claude-1/2 — 세 이미지 유형 업로드, private 권한, 크기/형식 검증
   - [개발 회고](learning/T11-image-upload.md) · [ADR-0004](adr/0004-image-boundary.md)
   - 선행: Q01; 담당 경로 후보: `collection UI/API, storage config`
