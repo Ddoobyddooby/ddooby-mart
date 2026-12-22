@@ -12,7 +12,7 @@ import pytest
 
 from app.cli import evaluate_extraction
 from app.evaluation import cases, runner, scoring
-from app.evaluation.workspace import EvalError, Workspace, dump_json
+from app.evaluation.workspace import EvalError, Workspace, dump_json, write_replace
 from app.modules.extraction.budget import PRICES, max_cost, usage_cost
 from app.modules.extraction.provider import (
     DocumentExtractor,
@@ -564,3 +564,113 @@ def test_cli_score_prints_summary_without_raw(
     assert evaluate_extraction.main(["--dir", str(ws.root), "score"]) == 0
     out = capsys.readouterr().out
     assert "# 추출 평가 요약" in out and SECRET_NAME not in out and SECRET_STORE not in out
+
+
+# ═════════════════════════════ 리뷰 전 수정 (claude-main 확인) ═════════════════════════════
+
+
+def test_repeated_case_id_is_sent_once(ws: Workspace) -> None:
+    make_case(ws, "c1")
+    mock = MockExtractor([extracted(item()), extracted(item())])
+    report = runner.run(ws, MODEL, ["c1", "c1"], True, factory(mock))
+    assert len(mock.calls) == 1 and report.sent == ["c1"] and report.pending == ["c1"]
+    assert report.skipped == []  # 중복은 계획 단계에서 없앤다(전송 직전 확인에 기대지 않음)
+    assert [e["type"] for e in ledger_lines(ws)] == ["reserve", "settle"]
+
+
+def test_record_created_after_planning_is_rechecked_before_send(ws: Workspace) -> None:
+    """계획 뒤 같은 사례·모델 결과가 생기면 전송 직전 확인에서 건너뛴다."""
+    make_case(ws, "c1")
+    make_case(ws, "c2")
+
+    class WritesOther:
+        calls = 0
+
+        def request(self, images: Any, model: str) -> Reply:
+            self.calls += 1
+            write_replace(ws.run_path(model, "c2"), b"{}\n")  # 다른 경로로 c2 결과가 생겼다
+            return Reply(extracted(item()), None)
+
+    other = WritesOther()
+    report = runner.run(ws, MODEL, [], True, lambda: other)
+    assert other.calls == 1 and report.sent == ["c1"]
+    assert report.skipped == ["c2"] and report.pending == ["c1"]
+
+
+def write_truth(ws: Workspace, case_id: str, truth: dict[str, Any]) -> None:
+    (ws.case_dir(case_id) / "truth.json").write_text(json.dumps(truth, ensure_ascii=False))
+
+
+def test_omitted_optional_keys_are_null(ws: Workspace) -> None:
+    make_case(ws, "c1")
+    minimal = {"product_name": "가상상품", "price_type": "REGULAR", "sale_price": 1000}
+    write_truth(ws, "c1", {"status": "complete", "items": [minimal]})  # document도 생략
+    case = cases.load_case(ws, "c1")
+    [got] = case.truth.items
+    assert got.brand is None and got.barcode is None and got.sale_price == 1000
+    assert case.truth.document.store_name is None
+    write_truth(
+        ws,
+        "c1",
+        {
+            "status": "complete",
+            "document": {"observed_at": "2026-12-22"},
+            "items": [{**minimal, "sale_price": None}],
+        },
+    )  # 값 null은 허용
+    assert cases.load_case(ws, "c1").truth.document.observed_at == "2026-12-22"
+
+
+@pytest.mark.parametrize("key", ["product_name", "price_type", "sale_price"])
+def test_required_item_keys_must_be_present(ws: Workspace, key: str) -> None:
+    make_case(ws, "c1")
+    minimal = {"product_name": "가상상품", "price_type": "REGULAR", "sale_price": 1000}
+    del minimal[key]
+    write_truth(ws, "c1", {"status": "complete", "items": [minimal]})
+    _, [error] = cases.check(ws, ["c1"])
+    assert f"items.0.{key}:missing" in error
+
+
+@pytest.mark.parametrize(
+    "truth",
+    [
+        {"status": "complete", "items": [{**item(), "sale_prcie": 1}]},  # 품목 키 오타
+        {"status": "complete", "document": {"store": "x"}, "items": [item()]},  # 문서 키 오타
+        {"status": "complete", "items": [item()], "note": "x"},  # 최상위 모르는 키
+    ],
+)
+def test_unknown_keys_are_still_rejected(ws: Workspace, truth: dict[str, Any]) -> None:
+    make_case(ws, "c1")
+    write_truth(ws, "c1", truth)
+    _, [error] = cases.check(ws, ["c1"])
+    assert "extra_forbidden" in error
+
+
+def test_complete_without_items_is_rejected(ws: Workspace) -> None:
+    make_case(ws, "c1", [])
+    _, [error] = cases.check(ws, ["c1"])
+    assert "품목이 없다" in error
+    make_case(ws, "c2", [], status="draft")  # 작성 중 빈 품목은 미완성으로만 거부
+    assert "정답 미완성" in cases.check(ws, ["c2"])[1][0]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX 권한")
+def test_existing_open_folder_is_refused_and_left_unchanged(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    os.chmod(shared, 0o755)
+    with pytest.raises(EvalError, match="chmod 700"):
+        Workspace.open(shared)
+    assert shared.stat().st_mode & 0o777 == 0o755  # 조용히 바꾸지 않는다
+    assert not (shared / "cases").exists()
+    os.chmod(shared, 0o700)
+    assert Workspace.open(shared).root == shared.resolve()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX 권한")
+def test_new_folders_are_private_including_parents(tmp_path: Path) -> None:
+    os.chmod(tmp_path, 0o755)
+    ws = Workspace.open(tmp_path / "a" / "b" / "eval")
+    for folder in (tmp_path / "a", tmp_path / "a" / "b", ws.root):
+        assert folder.stat().st_mode & 0o777 == 0o700
+    assert tmp_path.stat().st_mode & 0o777 == 0o755  # 이미 있던 상위 폴더는 그대로

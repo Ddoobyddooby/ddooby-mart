@@ -227,7 +227,49 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 | `run --model <모델> [--case-id …] [--real]` | `--real`이 없으면 **외부 호출 0회**(보낼 사례·예상 최대 비용만). 있으면 `OPENAI_API_KEY`(`.env`)로 기존 `OpenAIExtractor`를 사례당 1회 부른다. `AI_PROVIDER`는 보지 않는다. 고른 사례가 하나라도 검사에 실패하면 아무것도 보내지 않는다. 재시도·대체 모델 없음. 같은 사례·모델은 한 번만 |
 | `score` | 저장된 응답을 채점해 `scores/summary.md`(숫자·사례 ID만)와 `scores/details.json`(원문 포함)을 쓴다. 외부 호출 없음, 같은 입력이면 같은 바이트 |
 
-**정답 `cases/<사례>/truth.json`**: `document`(`store_name`·`observed_at`·`promotion_start`·`promotion_end`)와 `items[]`(`product_name`·`brand`·`quantity`·`quantity_unit`·`pack_count`·`barcode`·`price_type`·`sale_price`·`regular_price`·`buy_count`·`free_count`·`bundle_quantity`·`condition_description` — 모든 키 필수). 타입·표기는 [API 계약 5.7.3](api/contract.md)의 추출 출력과 같다(금액은 원 단위 정수, 문자열 숫자 금지). **null = 사진에 없음 또는 읽을 수 없음**. 다 채우면 `"status": "draft"`를 `"complete"`로 바꾼다 — 그 전에는 check·run·score가 받지 않는다. 모델 출력을 정답에 옮겨 적지 않는다.
+**정답 `cases/<사례>/truth.json`**: `document`(`store_name`·`observed_at`·`promotion_start`·`promotion_end`)와 `items[]`(`product_name`·`brand`·`quantity`·`quantity_unit`·`pack_count`·`barcode`·`price_type`·`sale_price`·`regular_price`·`buy_count`·`free_count`·`bundle_quantity`·`condition_description`). 품목의 `product_name`·`price_type`·`sale_price`는 **키 필수**(값 null 허용), 나머지 품목 필드와 문서 필드(`document` 자체 포함)는 **키를 생략하면 null**이다. 모르는 키(오타)는 거부한다. 타입·표기는 [API 계약 5.7.3](api/contract.md)의 추출 출력과 같다(금액은 원 단위 정수, 문자열 숫자 금지). **null = 사진에 없음 또는 읽을 수 없음**. 다 채우면 `"status": "draft"`를 `"complete"`로 바꾼다 — 그 전에는 check·run·score가 받지 않고, `complete`인데 품목이 비어도 거부한다. 모델 출력을 정답에 옮겨 적지 않는다.
+
+최소 예시(가상의 값):
+
+```json
+{
+  "status": "complete",
+  "items": [
+    { "product_name": "가상 우유 1L", "price_type": "REGULAR", "sale_price": 2500 }
+  ]
+}
+```
+
+전체 필드 예시(가상의 값, 보이지 않는 값은 null 또는 생략):
+
+```json
+{
+  "status": "complete",
+  "document": {
+    "store_name": "가상마트 예시점",
+    "observed_at": "2026-12-22T18:30",
+    "promotion_start": "2026-12-20",
+    "promotion_end": "2026-12-26"
+  },
+  "items": [
+    {
+      "product_name": "가상 라면 5입",
+      "brand": "가상식품",
+      "quantity": 120,
+      "quantity_unit": "g",
+      "pack_count": 5,
+      "barcode": "0000000000000",
+      "price_type": "MULTIBUY",
+      "sale_price": 4000,
+      "regular_price": 4800,
+      "buy_count": 1,
+      "free_count": 1,
+      "bundle_quantity": null,
+      "condition_description": null
+    }
+  ]
+}
+```
 
 **비용**: 상한은 코드 상수 $1.5, **모든 실행·모델 누적**(`runner.CAP_MICRO`). 호출마다 최대 예상액(계약 5.8.4)을 `ledger.jsonl`에 먼저 기록(fsync)하고 보낸다. 사용량이 오면 그 비용으로 정산, 없거나 결과 불명이면 최대액을 쓴 것으로 둔다. 연결을 맺지 못한 실패만 해제(다시 보낼 수 있다). 장부 한 줄이라도 손상되면 보내지 않는다 — 원인을 확인하고 사람이 고친다. 동시 실행은 폴더 잠금으로 막는다.
 

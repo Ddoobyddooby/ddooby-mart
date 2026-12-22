@@ -194,7 +194,8 @@ def run(
     with workspace.locked():
         ledger = read_ledger(workspace)
         report.spent_before_micro = report.spent_after_micro = ledger.spent_micro
-        selected = list(case_ids) or workspace.case_ids()
+        # 같은 ID를 두 번 줘도 한 번만(승인은 사례·모델당 1회)
+        selected = list(dict.fromkeys(case_ids)) or workspace.case_ids()
         if not selected:
             raise EvalError("사례가 없다")
         cases = [load_case(workspace, case_id) for case_id in selected]  # 하나라도 틀리면 중단
@@ -211,6 +212,12 @@ def run(
             return report
         extractor = factory()
         for index, case in enumerate(todo):
+            case_id = case.info.case_id
+            # 전송 직전에도 다시 본다(계획 뒤 같은 사례·모델 기록이 생겼으면 보내지 않는다)
+            if workspace.run_path(model, case_id).exists() or ledger.sent(case_id, model):
+                report.pending.remove(case_id)
+                report.skipped.append(case_id)
+                continue
             maximum = max_cost(price, len(case.images))
             if ledger.spent_micro + maximum > CAP_MICRO:
                 report.blocked = [c.info.case_id for c in todo[index:]]

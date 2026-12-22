@@ -60,9 +60,18 @@ class Workspace:
         root = (directory or DEFAULT_DIR).expanduser().resolve()
         if inside_git(root):
             raise EvalError(f"Git 작업 폴더 안에는 평가 폴더를 둘 수 없다: {root}")
-        if root.exists() and not root.is_dir():
-            raise EvalError(f"폴더가 아니다: {root}")
-        make_dir(root)
+        if root.exists():
+            if not root.is_dir():
+                raise EvalError(f"폴더가 아니다: {root}")
+            # 이미 있는 폴더의 권한은 조용히 바꾸지 않는다(예: --dir ~). 열려 있으면 거부
+            if os.name == "posix" and root.stat().st_mode & 0o077:
+                raise EvalError(
+                    f"평가 폴더가 그룹·다른 사용자에게 열려 있다: {root}\n"
+                    f"  본인 전용 폴더라면 `chmod 700 {root}` 뒤 다시 실행한다."
+                    " 홈 폴더처럼 다른 용도의 폴더라면 새 하위 폴더를 --dir로 준다"
+                )
+        else:
+            make_dir(root)
         return cls(root)
 
     def case_dir(self, case_id: str) -> Path:
@@ -114,8 +123,13 @@ def _lock(fd: int) -> None:
 
 
 def make_dir(path: Path) -> None:
-    path.mkdir(mode=DIR_MODE, parents=True, exist_ok=True)
-    os.chmod(path, DIR_MODE)  # umask·기존 폴더와 무관하게 좁힌다
+    """없는 폴더만 만든다(없는 상위 폴더 포함, 모두 0700).
+
+    이미 있는 폴더의 권한은 건드리지 않는다."""
+    missing = [p for p in (path, *path.parents) if not p.exists()]
+    for folder in reversed(missing):
+        folder.mkdir(mode=DIR_MODE, exist_ok=True)
+        os.chmod(folder, DIR_MODE)  # umask와 무관하게 좁힌다
 
 
 def fsync_dir(path: Path) -> None:

@@ -66,31 +66,35 @@ class CaseInfo(_Strict):
 
 
 class TruthDocument(_Strict):
-    store_name: Text | None
-    observed_at: Text | None
-    promotion_start: Text | None
-    promotion_end: Text | None
+    """손으로 쓰는 정답이라 문서 필드는 키를 생략하면 null이다(모르는 키는 거부 — 오타를 잡는다)."""
+
+    store_name: Text | None = None
+    observed_at: Text | None = None
+    promotion_start: Text | None = None
+    promotion_end: Text | None = None
 
 
 class TruthItem(_Strict):
+    """`product_name`·`price_type`·`sale_price`는 키 필수(값 null은 허용). 나머지는 생략 = null."""
+
     product_name: Text | None
-    brand: Text | None
-    quantity: Quantity | None
-    quantity_unit: Text | None
-    pack_count: Count | None
-    barcode: Text | None
+    brand: Text | None = None
+    quantity: Quantity | None = None
+    quantity_unit: Text | None = None
+    pack_count: Count | None = None
+    barcode: Text | None = None
     price_type: PriceType | None
     sale_price: Won | None
-    regular_price: Won | None
-    buy_count: Count | None
-    free_count: Count | None
-    bundle_quantity: Count | None
-    condition_description: Text | None
+    regular_price: Won | None = None
+    buy_count: Count | None = None
+    free_count: Count | None = None
+    bundle_quantity: Count | None = None
+    condition_description: Text | None = None
 
 
 class Truth(_Strict):
     status: Literal["draft", "complete"]
-    document: TruthDocument
+    document: TruthDocument = Field(default_factory=TruthDocument)
     items: list[TruthItem] = Field(max_length=MAX_ITEMS)
 
 
@@ -217,6 +221,8 @@ def load_case(workspace: Workspace, case_id: str) -> Case:
         raise EvalError(f"{case_id}: truth.json 형식 오류 ({_problems(exc)})") from None
     if truth.status != "complete":
         raise EvalError(f'{case_id}: 정답 미완성(다 채운 뒤 "status": "complete")')
+    if not truth.items:
+        raise EvalError(f"{case_id}: 완성 표시인데 품목이 없다")
     return Case(info, truth, truth_bytes, images)
 
 
