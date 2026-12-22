@@ -276,10 +276,10 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
   return (
     <div className="flex flex-1 flex-col gap-4">
       {document_ ? (
-        <section aria-label="문서 원문" className="flex flex-wrap items-center gap-x-8 gap-y-2 rounded-xl border bg-surface px-5 py-3 text-sm">
+        <section aria-label="AI가 읽은 문서 정보" className="flex flex-wrap items-center gap-x-8 gap-y-2 rounded-xl border bg-surface px-5 py-3 text-sm">
           <h2 className="inline-flex items-center gap-2 font-bold text-primary">
             <FileText aria-hidden className="size-4" />
-            문서 원문
+            AI가 읽은 문서 정보
           </h2>
           <dl className="flex flex-wrap gap-x-8 gap-y-1">
             {[
@@ -407,7 +407,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
       </div>
 
       {publishing.length > 0 ? (
-        <PublishPanel items={publishing} form={publishForm} fieldErrors={publishErrors} busy={busy} onForm={setPublishForm} onPublish={() => void publish()} onCancel={() => setAsking(null)} />
+        <PublishPanel originalDate={document_?.observed_at} items={publishing} form={publishForm} fieldErrors={publishErrors} busy={busy} onForm={setPublishForm} onPublish={() => void publish()} onCancel={() => setAsking(null)} />
       ) : null}
       {asking === "complete" ? (
         <ConfirmBox

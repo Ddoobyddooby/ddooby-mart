@@ -32,6 +32,8 @@ import {
   publishTargets,
   refsOf,
   specUnread,
+  specWarning,
+  publishWarnings,
   extractionFailureText,
   reviewCounts,
   rowKeyAction,
@@ -278,6 +280,28 @@ describe("공개", () => {
       return built.body;
     };
     expect([keyOf(body("2026-12-21T10:30")), keyOf(body("2026-12-21T10:30")), keyOf(body("2026-12-21T11:00"))]).toEqual(["key-1", "key-1", "key-2"]);
+  });
+
+  it("7일 초과와 마지막 날 다음 자정(KST)부터 알리고 정상가의 숨은 기간은 무시한다", () => {
+    const member = approved(2, { price_type: "MEMBER" });
+    const regular = approved(1);
+    const boundary = Date.parse("2026-12-28T10:30:00+09:00");
+    expect(publishWarnings([regular], form, boundary)).toEqual([]);
+    expect(publishWarnings([regular], form, boundary + 1)[0]).toContain("7일");
+    const mixed = [regular, member, approved(3, { price_type: "PROMOTION" })];
+    const midnight = Date.parse("2026-12-27T15:00:00Z");
+    expect(publishWarnings(mixed, form, midnight - 1)).toEqual([expect.stringContaining("2개 품목")]);
+    expect(publishWarnings(mixed, form, midnight)[0]).toContain("이미 끝난");
+    expect(buildPublish(mixed, form).ok).toBe(true);
+    expect(errorText({ field: "sale_price", type: "duplicate_in_batch" })).toContain("반려");
+  });
+
+  it("환산할 수 없는 단위와 양쪽 규격을 알리고 같은 단위나 환산 가능한 쌍은 제외한다", () => {
+    const pack = approved(1, { quantity_unit: "pack", matched_product: { ...product, quantity: "10", quantity_unit: "ea" } });
+    const bunch = approved(2, { quantity_unit: "bunch", matched_product: { ...product, quantity: "300", quantity_unit: "g" } });
+    expect([pack, bunch, approved(3, { quantity_unit: "mL" }), approved(4, { quantity_unit: "net", matched_product: { ...product, quantity_unit: "net" } })].map(specUnread)).toEqual([true, true, false, false]);
+    expect(specWarning(pack)).toMatch(/1 pack.*상품 10/);
+    expect(specWarning(bunch)).toMatch(/1 bunch.*상품 300/);
   });
 
   it("규격을 다 읽지 못한 품목을 알린다(규격 없는 상품은 제외)", () => {

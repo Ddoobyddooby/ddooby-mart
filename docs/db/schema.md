@@ -673,7 +673,7 @@ migration `20261225090000_t16_review.sql`. 계약은 [contract 5.12절](../api/c
 
 migration `20261226090000_t17_publish.sql`. 계약은 [contract 5.13절](../api/contract.md).
 
-**공개 여부**는 상태 열이 아니라 `price_records.collection_item_id`로 본다. 유일 인덱스 `price_records_collection_item_id_key`가 한 품목의 두 번째 공개를 막는다(정정본은 null, `supersedes_id`로 이어짐). INSERT 트리거 `price_records_published_item`(품목이 있을 때만): 수집 `PENDING_REVIEW`·품목 `APPROVED`(둘 다 `FOR SHARE`), 같은 마트, 확정 상품과 같은 마트별 상품, 그 수집의 출처, 금액·유형·구매/증정 수·묶음 수량이 품목과 같음. 이름순으로 `guard_insert` 뒤에 돈다.
+**공개 여부**는 상태 열이 아니라 `price_records.collection_item_id`로 본다. 유일 인덱스 `price_records_collection_item_id_key`가 한 품목의 두 번째 공개를 막는다(정정본은 null, `supersedes_id`로 이어짐). INSERT 트리거 `price_records_published_item`(품목이 있을 때만): 수집 `PENDING_REVIEW`·품목 `APPROVED`(둘 다 `FOR SHARE`), 같은 마트, 확정 상품과 같은 마트별 상품, 그 수집의 출처, 금액·유형·구매/증정 수·묶음 수량과 공백을 정리한 조건 설명이 품목과 같음. 무규격 상품의 내용량·단위·입수 복사는 API가 담당. 이름순으로 `guard_insert` 뒤에 돈다.
 
 **`collections`**: 상태 `COMPLETED`(`PENDING_REVIEW`에서만). 전이 트리거가 (1) 공개한 품목이 있으면 `REJECTED`를, 공개도 반려도 아닌 품목이 있으면 `COMPLETED`를 막고 (2) 두 상태가 될 때 `review_completed_at` = now(), `originals_delete_after` = +720시간을 쓴다. `collections_finished_has_retention`: 두 상태면 기한이 있다. 기존 `REJECTED`는 반려 이력 시각(없으면 migration 시각) 기준으로 채웠다.
 

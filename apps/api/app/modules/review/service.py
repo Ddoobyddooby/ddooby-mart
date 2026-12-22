@@ -321,11 +321,36 @@ _ITEM_FIELD = {"store_product_id": "matched_product_id", "description": "conditi
 
 
 def _publish_item(
-    conn: Conn, index: int, row: Row, price: PriceCreate, actor: uuid.UUID, now: datetime
+    conn: Conn,
+    index: int,
+    row: Row,
+    price: PriceCreate,
+    actor: uuid.UUID,
+    now: datetime,
+    inserted: dict[uuid.UUID, tuple[int, Row]],
 ) -> list[ErrorDetail]:
     try:
-        price_service.create(conn, price, actor, now, collection_item_id=row["id"])
+        record, created = price_service.create(
+            conn, price, actor, now, collection_item_id=row["id"]
+        )
+        # 정상 재시도는 publication 조회에서 끝난다. 선조회·유일 키 경합 모두 신규 행만 허용한다.
+        if not created:
+            raise price_service.idempotency_mismatch()
+        inserted[record["id"]] = (index, row)
     except AppError as exc:
+        for detail in exc.details:
+            if detail.existing_price_id is not None and detail.existing_price_id in inserted:
+                other_index, other = inserted[detail.existing_price_id]
+                # 두 행이 함께 롤백되므로 사라질 가격 id 대신 양쪽 품목을 표시한다.
+                return [
+                    _item_failure(
+                        ["items", pos, "sale_price"],
+                        current["id"],
+                        "duplicate_in_batch",
+                        f"{peer['item_no']}번 품목과 가격이 중복됩니다.",
+                    )
+                    for pos, current, peer in ((other_index, other, row), (index, row, other))
+                ]
         return [
             d.model_copy(
                 update={
@@ -399,6 +424,7 @@ def publish(
             promotion_id = repository.collection_promotion(
                 conn, source, body.promotion_title, valid_from, valid_until
             )
+        inserted: dict[uuid.UUID, tuple[int, Row]] = {}
         for index, item_id in enumerate(ids):
             row = rows[item_id]
             store_product_id = store_products[row["matched_product_id"]]
@@ -411,7 +437,7 @@ def publish(
                     where: list[str | int] = ["items", index, field]
                     failures.append(_item_failure(where, item_id, error["type"], message))
                 continue
-            failures += _publish_item(conn, index, row, price, actor, now)
+            failures += _publish_item(conn, index, row, price, actor, now, inserted)
         if failures:
             raise _conflict(*failures)
         for row in rows.values():  # item_no 순: 한 상품에 이름이 여럿이면 먼저 나온 이름

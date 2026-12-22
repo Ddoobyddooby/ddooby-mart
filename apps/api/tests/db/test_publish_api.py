@@ -190,6 +190,53 @@ def test_concurrent_publish_creates_one_price(env: Env, catalog: Catalog, same_k
         assert failures(loser) == [(it["id"], "item_id", "published")]
 
 
+def test_direct_price_key_cannot_substitute_for_publication(env: Env, catalog: Catalog) -> None:
+    product, other = catalog.ids["알파"], catalog.ids["델타"]
+    cid = reviewed(
+        env, item(sale_price=4600), item(regular_price=None), item(product_name="롤백라벨")
+    )
+    a, b, c = items(env, cid)
+    a, b = ok(approve(env, cid, a, b, product=product))["items"]
+    (c,) = ok(approve(env, cid, c, product=other))["items"]
+    (first,) = ok(publish(env, cid, a))["items"]
+    price = ok(env.client.get(f"{PRICES}/{first['price_id']}"))
+    direct_response = env.client.post(
+        PRICES,
+        json={
+            "source_id": price["source_id"],
+            "store_product_id": price["store_product_id"],
+            "observed_at": OBSERVED,
+            "sale_price": "4500",
+            "price_type": "REGULAR",
+            "idempotency_key": f"publish:{b['id']}",
+        },
+    )
+    assert direct_response.status_code == 201, direct_response.text
+    direct_price = direct_response.json()
+    key = f"t17:{secrets.token_hex(8)}"
+    for _ in range(2):
+        assert failures(publish(env, cid, c, b, key=key)) == [
+            (b["id"], "idempotency_key", "idempotency_mismatch")
+        ]
+    assert published_count(env) == 2
+    assert [i["price_id"] for i in items(env, cid)] == [first["price_id"], None, None]
+    assert rows(
+        env, "select collection_item_id from app.price_records where id = %s", direct_price["id"]
+    ) == [(None,)]
+    assert not rows(
+        env,
+        "select 1 from app.store_products where store_id = %s and product_id = %s",
+        env.store_id,
+        other,
+    )
+    assert not rows(
+        env, "select 1 from app.collection_publications where idempotency_key = %s", key
+    )
+    result = ok(publish(env, cid, c, key=key))
+    assert result == ok(publish(env, cid, c, key=key))
+    assert published_count(env) == 3
+
+
 def test_bulk_publish_is_all_or_nothing(env: Env, catalog: Catalog) -> None:
     product = catalog.ids["알파"]
     cid = reviewed(
@@ -216,8 +263,8 @@ def test_bulk_publish_is_all_or_nothing(env: Env, catalog: Catalog) -> None:
     # 가격을 하나 만든 뒤 막혀도(같은 날 같은 내용) 앞의 가격·출처·연결·라벨이 남지 않는다
     twin = ok(approve(env, cid, pending, product=product))["items"][0]
     r = publish(env, cid, good, twin)
-    assert failures(r) == [(twin["id"], "sale_price", "duplicate_price")]
-    assert r.json()["error"]["details"][0]["existing_price_id"]
+    assert failures(r) == [(it["id"], "sale_price", "duplicate_in_batch") for it in (good, twin)]
+    assert all("existing_price_id" not in d for d in r.json()["error"]["details"])
     for table in ("price_records", "price_sources", "store_products"):
         count = rows(
             env,
@@ -231,6 +278,12 @@ def test_bulk_publish_is_all_or_nothing(env: Env, catalog: Catalog) -> None:
     )
     ok(publish(env, cid, good, stale))
     assert published_count(env) == 2
+    duplicate = publish(env, cid, twin)
+    assert failures(duplicate) == [(twin["id"], "sale_price", "duplicate_price")]
+    assert (
+        duplicate.json()["error"]["details"][0]["existing_price_id"]
+        == items(env, cid)[0]["price_id"]
+    )
 
 
 def test_inactive_and_missing_targets(env: Env, catalog: Catalog) -> None:
@@ -332,6 +385,26 @@ def test_promotion_and_period(env: Env, catalog: Catalog) -> None:
 
 
 # ═════════════════════════════ 학습 ═════════════════════════════
+
+
+def test_conflicting_published_name_cannot_preselect_first_label(
+    env: Env, catalog: Catalog
+) -> None:
+    name = catalog.name("충돌라벨")
+    first, other = catalog.ids["알파"], catalog.ids["델타"]
+    for product, text in ((first, name), (other, f"{name[:3]} {name[3:]}")):
+        cid, its = approved(env, product, item(product_name=text))
+        ok(publish(env, cid, *its))
+        target = reviewed(
+            env, item(product_name=name, quantity=120, quantity_unit="g", pack_count=5)
+        )
+        (match,) = ok(env.client.get(f"{C}/{target}/matches"))["items"]
+        if product == first:
+            assert match["preselected_product_id"] == str(first)
+        else:
+            assert match["preselected_product_id"] is None
+    assert label_of(env, first) == name
+    assert label_of(env, other) is None
 
 
 def test_store_label_learning(env: Env, catalog: Catalog) -> None:
@@ -485,6 +558,24 @@ def direct(env: Env, cid: str, it: dict[str, Any], product: uuid.UUID) -> dict[s
         "admin": admin,
         "item": it["id"],
     }
+
+
+def test_db_checks_normalized_condition_description(env: Env, catalog: Catalog) -> None:
+    product = catalog.ids["알파"]
+    cid, [it] = approved(env, product, item(price_type="CARD", condition_description="  A   카드 "))
+    values = direct(env, cid, it, product)
+    insert: LiteralString = (
+        "insert into app.price_records (store_id, store_product_id, source_id,"
+        " price_type, sale_price,"
+        " quantity, quantity_unit, pack_count, observed_at, idempotency_key, created_by,"
+        " collection_item_id, conditions) values (%(store)s, %(sp)s, %(source)s, 'CARD', %(sale)s,"
+        " 120, 'g', 5, %(at)s, %(key)s, %(admin)s, %(item)s,"
+        " jsonb_build_object('description', %(description)s::text))"
+    )
+    with api_conn(env) as conn:
+        with violates(cast(Any, conn), INTEGRITY, "price_records_published_item"):
+            conn.execute(insert, {**values, "description": "B 카드"})
+        conn.execute(insert, {**values, "description": "A 카드"})
 
 
 def test_database_guards_published_price(env: Env, catalog: Catalog) -> None:

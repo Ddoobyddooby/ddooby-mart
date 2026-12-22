@@ -37,6 +37,13 @@ union all
 select i.item_id, sp.product_id, 'store_label'
   from i join app.store_products sp
     on sp.store_id = %(store_id)s and app.product_text_key(sp.store_label) = i.key
+  -- 이미 다른 상품으로 공개한 이름은 먼저 저장한 라벨만으로 미리 선택하지 않는다.
+  where not exists (
+    select 1 from app.price_records pr
+    join app.collection_items ci on ci.id = pr.collection_item_id
+    where pr.store_id = sp.store_id and ci.matched_product_id <> sp.product_id
+      and app.product_text_key(ci.product_name) = i.key
+  )
 union all
 select i.item_id, p.id, 'name' from i join p on p.key = i.key
 union all

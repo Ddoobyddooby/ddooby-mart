@@ -6,7 +6,7 @@ import type { Schema } from "@ddooby-mart/api-client";
 
 import type { ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
-import { isValidDate, kstLocalToOffset } from "@/lib/admin/kst";
+import { isValidDate, kstEndAfterLastDay, kstLocalToOffset } from "@/lib/admin/kst";
 import { cleanWon } from "@/lib/admin/prices";
 import { QUANTITY_UNITS, formatSpec, type Product, type QuantityUnit } from "@/lib/admin/products";
 
@@ -110,7 +110,9 @@ const ERROR_TEXT: Record<string, string> = {
   spec_mismatch: "확정한 상품의 규격과 달라요. 되돌린 뒤 규격이나 상품을 고쳐 주세요",
   incompatible_unit: "이 상품의 기준 단위와 맞지 않아요",
   ea_pack: "단위가 개일 때는 입수를 1로 적어 주세요",
-  duplicate_price: "같은 날 같은 내용의 가격이 이미 있어요",
+  duplicate_price: "같은 날 같은 가격이 있어요. 기존 기록과 중복이면 승인을 되돌린 뒤 반려해 주세요",
+  duplicate_in_batch: "이번에 함께 공개하려는 품목끼리 중복돼요. 중복된 쪽만 승인을 되돌린 뒤 반려해 주세요",
+  idempotency_mismatch: "다른 가격 기록이 같은 키를 사용 중이에요. 기존 기록을 확인해 주세요",
   open_item: "아직 검수하지 않았어요",
   unpublished_item: "승인했지만 공개하지 않았어요",
 };
@@ -266,9 +268,33 @@ export function publishTargets(items: ReviewItem[], refs: ItemRef[]): ReviewItem
 export const needsPromotion = (items: ReviewItem[]) => items.some((item) => item.price_type === "PROMOTION");
 /** 정상가는 기간이 없다 */
 export const needsPeriod = (items: ReviewItem[]) => items.some((item) => item.price_type !== "REGULAR");
-/** 규격 있는 상품인데 품목의 규격을 다 읽지 못해 비교할 수 없는 품목 */
-export const specUnread = (item: ReviewItem) =>
-  item.matched_product !== null && item.matched_product.quantity !== null && (item.quantity === null || item.quantity_unit === null || item.pack_count === null);
+/** 서버 compare_spec의 UNKNOWN 중 상품 규격으로 공개되는 경우. */
+export function specUnread(item: ReviewItem): boolean {
+  const product = item.matched_product;
+  if (!product || product.quantity === null) return false;
+  if (item.quantity === null || item.quantity_unit === null || item.pack_count === null || product.quantity_unit === null) return true;
+  const counted = ["bunch", "net", "pack"];
+  return item.quantity_unit !== product.quantity_unit && (counted.includes(item.quantity_unit) || counted.includes(product.quantity_unit));
+}
+
+export function specWarning(item: ReviewItem): string {
+  const unit = item.quantity_unit ?? "단위 미확인";
+  const pack = item.pack_count === null ? "입수 미확인" : `입수 ${item.pack_count}`;
+  return `${item.item_no}번 품목 ${item.quantity ?? "수량 미확인"} ${unit} (${pack}) → 상품 ${item.matched_product && productSpec(item.matched_product)}`;
+}
+
+export function publishWarnings(items: ReviewItem[], form: PublishForm, now: number): string[] {
+  const warnings: string[] = [];
+  const observed = kstLocalToOffset(form.observed_at);
+  if (observed && now - Date.parse(observed) > 7 * 86400000) warnings.push("관측한 지 7일이 넘었어요. 연도와 날짜를 확인해 주세요.");
+  const targets = items.filter((item) => item.price_type !== "REGULAR");
+  if (targets.length && (form.starts_on || form.ends_on)) {
+    const end = kstEndAfterLastDay(form.ends_on);
+    if (end && Date.parse(end) <= now) warnings.push("이미 끝난 기간이에요. 마지막 날을 확인해 주세요.");
+    warnings.push(`정상가를 제외한 ${targets.length}개 품목(회원가·카드가 등 포함)에 같은 기간이 적용돼요. 기간이 다르면 "이 품목 공개"로 나눠 주세요.`);
+  }
+  return warnings;
+}
 
 export type PublishForm = { observed_at: string; starts_on: string; ends_on: string; promotion_title: string };
 

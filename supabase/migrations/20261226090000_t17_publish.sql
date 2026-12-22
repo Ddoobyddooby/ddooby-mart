@@ -254,6 +254,10 @@ begin
      and new.buy_count is not distinct from i.buy_count
      and new.free_count is not distinct from i.free_count
      and (new.conditions ->> 'bundle_quantity')::integer is not distinct from i.bundle_quantity
+     -- 승인 시 원문을 보존하고 공개 시 clean_text가 공백을 한 칸으로 정리한다.
+     and (new.conditions ->> 'description') is not distinct from
+         nullif(btrim(regexp_replace(i.condition_description,
+           U&'[\0009-\000D\001C-\0020\0085\00A0\1680\2000-\200A\2028\2029\202F\205F\3000]+', ' ', 'g')), '')
    for share of c, i;
   if not found then
     raise exception 'a published price must match an approved item of a collection under review'
