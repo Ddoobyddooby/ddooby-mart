@@ -23,6 +23,7 @@ create table app.source_sync_logs (
   error_code text,
   started_at timestamptz not null default now(),
   finished_at timestamptz,
+  created_at timestamptz not null default now(),
   constraint source_sync_logs_pkey primary key (id),
   constraint source_sync_logs_source_type_format check (source_type ~ '^[A-Z][A-Z0-9_]{1,31}$'),
   constraint source_sync_logs_origin_allowed check (origin in ('live', 'mock')),
@@ -58,6 +59,8 @@ create unique index source_sync_logs_one_running
 create index source_sync_logs_started_idx on app.source_sync_logs (started_at desc, id desc);
 create index source_sync_logs_source_started_idx
   on app.source_sync_logs (source_type, started_at desc, id desc);
+-- FK 선두 인덱스(관리자 행 삭제 검사가 표 전체를 훑지 않게)
+create index source_sync_logs_requested_by_idx on app.source_sync_logs (requested_by);
 
 -- RUNNING → SUCCEEDED·FAILED로 한 번만 바뀐다. 끝난 기록은 다시 바꾸지 않는다
 create function app.source_sync_logs_guard()
@@ -123,6 +126,7 @@ create table app.reference_prices (
   plus_one boolean,
   sync_log_id uuid not null,
   collected_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
   constraint reference_prices_pkey primary key (id),
   constraint reference_prices_item_fkey foreign key (item_id, source, origin)
     references app.reference_items (id, source, origin) on delete restrict,

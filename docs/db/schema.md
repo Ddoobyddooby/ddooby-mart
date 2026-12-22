@@ -640,9 +640,9 @@ migration `20261224090000_t18_reference_prices.sql`. 계약은 [contract 5.10절
 
 | 표 | 열 | 규칙 |
 |---|---|---|
-| `source_sync_logs` | `source_type`(KAMIS·KCA, 일반 형식 `^[A-Z][A-Z0-9_]{1,31}$`만 검사 — 다른 영역 제약 없음), `origin`(live·mock), `status`(RUNNING·SUCCEEDED·FAILED), `requested_by`(→ admin_users), `observed_on`, `item_count`·`inserted_count`·`updated_count`·`unchanged_count`, `error_code`(소문자 코드만), `started_at`, `finished_at` | 상태↔열 일관성 CHECK(성공=건수 있음·합계 일치·오류 코드 없음, 실패=오류 코드 있음·건수 없음, RUNNING=끝난 시각 없음). **(source_type, origin)당 RUNNING은 하나**(부분 유일 인덱스 `source_sync_logs_one_running`). 트리거 `source_sync_logs_guard`: `RUNNING`에서만 바뀌고 식별 열은 불변. 키·URL·응답 원문 열 없음 |
+| `source_sync_logs` | `source_type`(KAMIS·KCA, 일반 형식 `^[A-Z][A-Z0-9_]{1,31}$`만 검사 — 다른 영역 제약 없음), `origin`(live·mock), `status`(RUNNING·SUCCEEDED·FAILED), `requested_by`(→ admin_users), `observed_on`, `item_count`·`inserted_count`·`updated_count`·`unchanged_count`, `error_code`(소문자 코드만), `started_at`, `finished_at`, `created_at` | 상태↔열 일관성 CHECK(성공=건수 있음·합계 일치·오류 코드 없음, 실패=오류 코드 있음·건수 없음, RUNNING=끝난 시각 없음). **(source_type, origin)당 RUNNING은 하나**(부분 유일 인덱스 `source_sync_logs_one_running`). FK 선두 인덱스 `source_sync_logs_requested_by_idx`. 트리거 `source_sync_logs_guard`: `RUNNING`에서만 바뀌고 식별 열은 불변. 키·URL·응답 원문 열 없음 |
 | `reference_items` | `source`, `origin`, `source_item_key`(KAMIS productno, KCA goodId), `name` | `(source, origin, source_item_key)` 유일. `name`만 갱신 가능. 표준 상품과 무관 |
-| `reference_prices` | `item_id`·`source`·`origin`(품목과 복합 FK로 일치 강제), `scope_code`·`scope_label`, `observed_on`(공공 API 조사일), `price`(원 정수 1~1억), `unit`, `on_discount`·`discount_start`·`discount_end`·`plus_one`(KCA), `sync_log_id`, `collected_at` | `(item_id, scope_code, observed_on)` 유일. 할인 기간은 `on_discount`일 때만·시작 ≤ 끝. 갱신 가능 열은 값·단위·할인 열·`sync_log_id`·`collected_at`뿐 |
+| `reference_prices` | `item_id`·`source`·`origin`(품목과 복합 FK로 일치 강제), `scope_code`·`scope_label`, `observed_on`(공공 API 조사일), `price`(원 정수 1~1억), `unit`, `on_discount`·`discount_start`·`discount_end`·`plus_one`(KCA), `sync_log_id`, `collected_at`(값을 마지막으로 저장한 시각), `created_at`(행을 처음 만든 시각) | `(item_id, scope_code, observed_on)` 유일. 할인 기간은 `on_discount`일 때만·시작 ≤ 끝. 갱신 가능 열은 값·단위·할인 열·`sync_log_id`·`collected_at`뿐 |
 
 권한: `app_api`만 읽기·쓰기(삭제·TRUNCATE 없음), `anon`·`authenticated`는 아무 권한도 없다(공개 조회는 T27이 열 단위로 연다). 세 표 모두 RLS를 켜고 `app_api` 전용 정책만 둔다.
 
