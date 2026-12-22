@@ -203,13 +203,17 @@
   - 확인(2026-12-22 claude-main): 추출 시작 버튼은 T16(계약 5.8.6). 승인은 요청이 관리자가 본 `{item_id, version, product_id}`를 싣고 한 트랜잭션에서 확정 → 승인(codex 권고 채택, ADR-0010). 수집 반려는 되돌릴 수 없고 이미지 중복 해시를 푼다(claude-2 결정, 두 리뷰어 타당). API·관리자 웹 동시 배포 필요(품목 status 4값).
   - QA: 사용자 결정으로 **듀얼 리뷰**. codex-review 1차 **반영 보류** S1-1(옛 추천을 새 버전으로 확정)·S1-2(바뀐 품목 체크 승계)·S2(승인 중 비활성화 422)·S3(계약 REJECTED) / claude-review 1차 지적 S2-1(불확실 품목 모두 선택)·S3 4건 → bba8954·2f221f2(이력 seq) → 재리뷰 1 **둘 다 통과**, 보류 해제. 원문 [codex](../.codex-out/T16-review.md)·[claude](../.codex-out/T16-review-claude.md). CI run 50988599784 4잡 통과(api-db 2582). 미확인: 실제 로그인·API와 이어진 화면, 500건 성능, 스크린리더, 동시 부하·교착 재현.
 
-- [ ] **T17** claude-1/2 — 개별/일괄 공개, 승인 조건·트랜잭션·멱등성 검증
+- [x] **T17** claude-2 — 개별/일괄 공개, 승인 조건·트랜잭션·멱등성 검증
   - 선행: T14,T15,T16; 담당 경로 후보: `review and pricing API/UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
-  - QA: 독립 리뷰: 공개 무결성.
+  - [개발 회고](learning/T17-publish.md) · [ADR-0011 공개 판정](adr/0011-published-item.md) · [ADR-0012 원본 보관 기한](adr/0012-review-retention.md)
+  - 2026-12-22 사용자 추가 결정 — 기간을 모르는 행사가 품목은 계속 공개를 막는다(BR-004, 계약 5.7.4). Claude 사용량 절약을 위해 리뷰 수정·회고 초안은 codex-main, 재리뷰는 양측 지적을 포함해 codex-review 단독으로 진행한다. PM·병합은 claude-main이 맡는다.
+  - 구현 152d878·a491ec1·0f90ce7. [codex-review](../.codex-out/T17-review.md) S1 직접 입력 가격 재사용으로 반영 보류, S2 조건 설명 불일치. [claude-review](../.codex-out/T17-review-claude.md) S2 두 건·S3 다섯 건. 3bae802 수정 후 재리뷰 1 통과, 보류 해제.
+  - 검증 — [CI 4잡 성공](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/51008872593), DB 포함 API 2,630건 통과, 경고 17건. Windows pnpm check 웹 568건 통과. 로컬 API 내보내기 4건 실패(SystemRoot 누락), DB 로컬·브라우저·배포 미검증.
+  - 후속 — T20에서 라벨 신호 제외 후 추천 변화·날짜 오독을 관찰하고 T20·R01에서 500건 공개와 프록시 15초 한도를 실측한다. COMPLETED 상태 때문에 API·웹 동시 배포가 필요하다.
   - 넘김(T10): 공개·일괄 공개 등 새 레코드를 만드는 관리자 POST의 idempotency를 정한다. 기본은 T08과 같은 본문 `idempotency_key`([계약](api/contract.md) 7절).
   - 넘김(T16, [계약](api/contract.md) 5.12.6): 반려 수집의 보관 기한 설정과 **기존 REJECTED 수집 소급**(개인정보 원본 무기한 보관 위험, 두 리뷰어 공통), 공개 뒤 품목 잠금, 승인 즉시 공개 여부(사용자 결정), 마트 라벨·별칭 학습, `review_completed_at`, 수집↔가격 출처 연결.
-  - 2026-12-22 PM claude-main(세트 A), 구현 claude-2, 리뷰 codex-review(+claude-review 듀얼 예정 — 가격 공개 무결성·DB 변경).
+  - 2026-12-22 PM claude-main(세트 A), 구현 claude-2, 초기 듀얼 리뷰 codex-review·claude-review(가격 공개 무결성·DB 변경).
   - 결정(2026-12-22 사용자): (1) **공개 버튼 따로** — 승인(검수 확정)과 공개를 나눈다. 승인 품목을 수집 단위 일괄 또는 품목별로 공개, 공개 전에는 되돌리기 가능, 공개 뒤에는 정정·철회 이력으로만(BR-008). (2) **모두 처리해야 검수 완료** — 승인 품목은 먼저 공개할 수 있지만 대기·보류 품목이 남으면 수집은 열린 상태. "남은 품목 반려하고 완료" 동작 제공. 완료 때 `review_completed_at`과 보관 기한(+30일) 기록. (3) **반려 수집 원본도 반려 후 30일**에 지운다(T14b 정리 그대로), 기존 `REJECTED` 수집 소급. (4) **마트 라벨만 자동 학습** — 공개한 품목의 마트 내 이름 → 확정 상품을 그 마트 라벨로 저장, 전체 별칭은 자동 저장하지 않는다.
   - claude-main 확인: 공개 POST 멱등성은 T10 기본(본문 `idempotency_key`, 계약 7절). 화면은 T16 검수 화면에 공개 동작을 더하는 정도라 별도 시안 요청은 생략(필요하면 구현 중 claude-main이 판단). 계약은 5.13절, ADR은 0011부터.
 
