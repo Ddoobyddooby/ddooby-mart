@@ -978,7 +978,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 구체 모델명 확정(공식 Models 페이지·실제 호출)·`.env.example` 기재, 실호출 스모크(합성 가격표 1장, 사용자 승인 뒤) | claude-main 지시 |
 | 처리 중 잠금·만료 복구(`PROCESSING` 고착), 재시도 제한·`FAILED` 이후 재시도·되돌리기(관문 차단 사유는 재시도 가능하게 — `ai_ready` 확인과 전이 사이에 가림이 해제되면 `FAILED redaction_required`가 될 수 있다, 리뷰 1차 S3-2), 비용 예약·사용량 기록(`ai_usage_logs`)·송신 뒤 끊김 정산, 지연 응답 무효화 | T14a에서 처리(5.8절) |
 | 후보 ↔ 상품 매칭 | T15 |
-| 검수 화면·승인·반려 상태(`collection_items.status` 확장), 추출 상태 화면(지금 웹은 배지 라벨만) | T16: 상태·API **처리**(5.12) |
+| 검수 화면·승인·반려 상태(`collection_items.status` 확장), 추출 상태 화면 | T16: **처리**(5.12) |
 | 공개(`price_records.collection_item_id` INSERT 권한, 행사 마지막 날 → 다음 날 00:00 KST) | T17 |
 | 실제 모델 정확도·지시 저항성·지연·실비 평가 | T20 |
 
@@ -1069,7 +1069,8 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 항목 | 담당 |
 |---|---|
 | 저장소 청소(만료 `UPLOADING`·고아·보관 기한), 정리 실행에서 `expire_stale(conn, None)` 호출 | T14b: **처리**(5.9) |
-| 추출·재시도·되돌리기 화면, 사용량 표시 | T16(화면)·F-10 |
+| 재시도·되돌리기 화면 | T16: **처리**. 웹 프록시는 응답 헤더를 15초만 기다리므로, 끊긴 재시도는 실패로 단정하지 않고 상태를 다시 읽는다 |
+| 추출 **시작** 버튼(웹에 아직 없다), 사용량 표시 | 담당 확인 필요 · F-10 |
 | 예상 토큰 상수·단가 실측 보정, 오류 응답 과금 여부 확인 | T20 |
 | 배포 프록시 요청 시간 제한 확인 | 배포(R01) |
 
@@ -1301,6 +1302,8 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 5.7.4의 품목 검수 오류 중 바코드를 뺀 전부 | 바코드 오류(`value_error`·`invalid_check_digit`·`restricted_barcode`): 매칭 신호일 뿐 가격에 쓰지 않는다. 저울 라벨처럼 정상인 경우도 있다 |
 | `matched_product_id` `missing`(확정 상품 없음)·`inactive` | 불확실 표시(`uncertain_fields`): 화면이 알린다 |
 | 확정 상품에 규격이 없으면(무게를 재서 파는 신선식품) `quantity`·`quantity_unit` `missing` | 문서 오류(관측 일시·행사 기간), `PROMOTION`의 행사 연결: 공개할 때 본다(T17) |
+
+검수 화면은 매칭 추천의 '미리 선택' 상품을 승인 직전에 `PATCH`로 확정한 뒤, 받은 `version`으로 승인한다. 관리자가 고른 품목만이고, 승인이 막히면 확정한 상품은 남고 승인된 품목은 없다.
 
 ### 5.12.5 이력
 
