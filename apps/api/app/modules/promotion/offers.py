@@ -105,11 +105,15 @@ def _deal_key(r: PriceRecord) -> tuple[object, ...]:
     )
 
 
-def _display_until(r: PriceRecord, valid_until: datetime) -> datetime:
-    """이 시각부터 내지 않는다(제외 경계). 관측 168시간은 포함이라 그다음 1µs가 경계다."""
+def display_until(r: PriceRecord, valid_until: datetime | None) -> datetime | None:
+    """이 시각부터 내지 않는다(제외 경계). 관측 168시간은 포함이라 그다음 1µs가 경계다.
+
+    `PROMOTION`은 관측 나이와 무관하다(D2). 종료가 없는 행사가는 None(T22 일반가도 같은 규칙).
+    """
     if r.price_type == PriceType.PROMOTION:
         return valid_until
-    return min(valid_until, r.observed_at + STALE_AFTER + timedelta(microseconds=1))
+    stale_at = r.observed_at + STALE_AFTER + timedelta(microseconds=1)
+    return stale_at if valid_until is None else min(valid_until, stale_at)
 
 
 def select(rows: Sequence[Row], now: datetime) -> list[Row]:
@@ -133,8 +137,8 @@ def select(rows: Sequence[Row], now: datetime) -> list[Row]:
                 "base_quantity": 1 if per_unit else product.base_quantity,
                 "base_unit": product.quantity_unit if per_unit else product.base_unit,
             }
-        display_until = _display_until(record, row["valid_until"])
-        best[key] = (rank, {**row, "unit_price": unit_price, "display_until": display_until})
+        until = display_until(record, row["valid_until"])
+        best[key] = (rank, {**row, "unit_price": unit_price, "display_until": until})
     return sorted((row for _, row in best.values()), key=sort_key)
 
 

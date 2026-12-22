@@ -7,14 +7,17 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 class NoStoreMiddleware:
-    def __init__(self, app: ASGIApp, prefixes: Sequence[str]) -> None:
+    """prefixes: 그 경로와 하위 경로 모두. exact: 그 경로만(하위 경로는 그대로, T22 `/products`)."""
+
+    def __init__(self, app: ASGIApp, prefixes: Sequence[str], exact: Sequence[str] = ()) -> None:
         self.app = app
         self.prefixes = tuple(prefixes)
+        self.exact = frozenset(exact)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] != "http" or not any(
-            path == p or path.startswith(p + "/") for p in self.prefixes
+        if scope["type"] != "http" or not (
+            path in self.exact or any(path == p or path.startswith(p + "/") for p in self.prefixes)
         ):
             await self.app(scope, receive, send)
             return
