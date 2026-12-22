@@ -77,6 +77,12 @@ class ExtractedItem(BaseModel):
     approval_errors: list[ReviewError] = Field(
         description="승인을 막는 오류. 비어 있어야 승인할 수 있다(확정 상품 없음·비활성 포함)"
     )
+    price_id: uuid.UUID | None = Field(
+        description=(
+            "공개한 가격 기록 id(T17). 있으면 이 품목은 잠겨 되돌릴 수 없고, 고치려면 그 가격을 "
+            "정정·철회한다. 정정·철회해도 처음 공개한 기록 그대로다"
+        )
+    )
 
 
 class ExtractionAttempt(BaseModel):
@@ -108,7 +114,9 @@ class Extraction(BaseModel):
     )
     attempts_limit: int = Field(description="수집당 시도 한도(3)")
     attempts: list[ExtractionAttempt] = Field(description="시도 기록(오래된 순). 이전 사유·모델")
-    document: ExtractedDocument | None = Field(description="PENDING_REVIEW·REJECTED일 때만")
+    document: ExtractedDocument | None = Field(
+        description="PENDING_REVIEW·REJECTED·COMPLETED일 때만"
+    )
     items: list[ExtractedItem]
 
 

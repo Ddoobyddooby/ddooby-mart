@@ -1,9 +1,21 @@
-"""검수 API 요청·응답 (T16, docs/api/contract.md 5.12절). 품목 응답은 추출 결과와 같은 모양이다."""
+"""검수·공개 API 요청·응답 (T16·T17, docs/api/contract.md 5.12·5.13절).
+
+품목 응답은 추출 결과와 같은 모양이다.
+"""
 
 import uuid
+from datetime import date
 from typing import Annotated, ClassVar
 
-from pydantic import AfterValidator, BaseModel, Field, StrictInt, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StrictInt,
+    ValidationInfo,
+    field_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from app.core.barcode import Barcode
 from app.core.fields import (
@@ -12,12 +24,20 @@ from app.core.fields import (
     ProductName,
     QuantityIn,
     ShortText,
+    TimestampIn,
     clean_text,
 )
 from app.modules.extraction.output import ITEM_FIELDS, MAX_INT32, MAX_ITEMS
 from app.modules.extraction.schemas import ExtractedItem
-from app.modules.price.schemas import CONDITION_DESCRIPTION_MAX, Count, PriceType, PriceWon
+from app.modules.price.schemas import (
+    CONDITION_DESCRIPTION_MAX,
+    Count,
+    IdempotencyKey,
+    PriceType,
+    PriceWon,
+)
 from app.modules.product.schemas import PackCount, QuantityUnit
+from app.modules.promotion.schemas import Title
 
 Version = Annotated[
     StrictInt, Field(ge=1, le=MAX_INT32, description="화면이 본 품목 version. 다르면 409")
@@ -57,23 +77,71 @@ class ItemVersion(CreateModel):
     version: Version
 
 
-class ApproveItem(ItemVersion):
+class ItemRef(ItemVersion):
     item_id: uuid.UUID
+
+
+def _unique_items[T: ItemRef](value: list[T]) -> list[T]:
+    if len({ref.item_id for ref in value}) != len(value):
+        raise ValueError("같은 품목을 두 번 보낼 수 없습니다")
+    return value
+
+
+class ApproveItem(ItemRef):
     product_id: uuid.UUID = Field(
         description="관리자가 화면에서 본 상품. 아직 확정 전이면 승인과 함께 확정한다"
     )
 
 
 class ItemsApprove(CreateModel):
-    items: list[ApproveItem] = Field(min_length=1, max_length=MAX_ITEMS)
+    items: Annotated[list[ApproveItem], AfterValidator(_unique_items)] = Field(
+        min_length=1, max_length=MAX_ITEMS
+    )
 
-    @field_validator("items")
+
+class ReviewedItems(BaseModel):
+    items: list[ExtractedItem] = Field(description="요청한 품목 전부(item_no 순)")
+
+
+# 다음 날 00:00 KST로 바꿔도 가격 기간의 허용 범위(2000~2099, UTC) 안이다
+Day = Annotated[date, Field(ge=date(2000, 1, 2), le=date(2099, 12, 30))]
+
+
+class ItemsPublish(CreateModel):
+    """관측 일시·행사 기간은 문서에서 읽은 값을 관리자가 확인해 보낸다(서버가 추측하지 않는다)."""
+
+    items: Annotated[list[ItemRef], AfterValidator(_unique_items)] = Field(
+        min_length=1, max_length=MAX_ITEMS, description="공개할 승인 품목"
+    )
+    observed_at: TimestampIn = Field(
+        description="관측 시각(오프셋 필수). 문서에 날짜만 있으면 그날 00:00+09:00"
+    )
+    starts_on: Day | None = Field(default=None, description="기간 첫날(KST)")
+    ends_on: Day | None = Field(
+        default=None,
+        description="기간 마지막 날(KST, 그날 포함). 저장은 다음 날 00:00+09:00(종료 제외)",
+    )
+    promotion_title: Title | None = Field(
+        default=None,
+        description="PROMOTION 품목이 있으면 starts_on·ends_on과 함께 필수(없으면 422 missing)",
+    )
+    idempotency_key: IdempotencyKey
+
+    @field_validator("ends_on")
     @classmethod
-    def _unique(cls, value: list[ApproveItem]) -> list[ApproveItem]:
-        if len({ref.item_id for ref in value}) != len(value):
-            raise ValueError("같은 품목을 두 번 보낼 수 없습니다")
+    def _not_before_start(cls, value: date | None, info: ValidationInfo) -> date | None:
+        start = info.data.get("starts_on")
+        if value is not None and start is not None and value < start:
+            raise PydanticCustomError("range", "마지막 날은 첫날보다 빠를 수 없습니다")
         return value
 
 
-class ApprovedItems(BaseModel):
-    items: list[ExtractedItem] = Field(description="요청한 품목 전부(item_no 순)")
+class CollectionComplete(CreateModel):
+    reject_items: Annotated[list[ItemRef], AfterValidator(_unique_items)] = Field(
+        default_factory=list[ItemRef],
+        max_length=MAX_ITEMS,
+        description=(
+            "완료와 함께 반려할 남은 품목(PENDING_REVIEW·HELD) 전부와 화면이 본 version. "
+            "빠진 품목이 있으면 409 open_item"
+        ),
+    )

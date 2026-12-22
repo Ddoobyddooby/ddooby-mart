@@ -42,6 +42,7 @@ DOMAIN_TABLES = (
     "reference_items",  # T18
     "reference_prices",  # T18
     "review_logs",  # T16
+    "collection_publications",  # T17
 )
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")

@@ -48,6 +48,8 @@ CHAIN = [
     MIGRATIONS / "20261224090000_t18_reference_prices.sql",
     # T16은 collection_items에 검수 열·규칙을, collections에 반려 상태를, review_logs를 더한다
     MIGRATIONS / "20261225090000_t16_review.sql",
+    # T17은 공개 규칙·COMPLETED 상태·출처의 수집 연결·공개 요청 표를 더한다(기존 가격 행은 그대로)
+    MIGRATIONS / "20261226090000_t17_publish.sql",
 ]
 TABLES = (
     "admin_users",

@@ -1,24 +1,32 @@
-"""검수: 품목 수정·보류·반려·되돌리기·승인, 수집 반려 (T16, docs/api/contract.md 5.12절).
+"""검수(T16, docs/api/contract.md 5.12절)와 공개·검수 완료(T17, 5.13절).
 
 모든 변경은 수집 행을 먼저 잠근다(FOR UPDATE, T14a 재시도·되돌리기·T11 취소와 같은 순서). 그래서
 같은 수집의 검수 요청은 줄을 서고, 잠금 뒤에 읽은 품목 버전으로 판정한다. 승인은 검수 확정일 뿐
-가격을 만들지 않는다(공개는 T17, BR-005).
+가격을 만들지 않는다(BR-005). 가격은 공개(`publish`)만 만든다.
 """
 
 import uuid
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
+from pydantic import ValidationError
+
 from app.core.errors import DEFAULT_MESSAGES, AppError, ErrorDetail
+from app.core.fields import LABEL_MAX, clean_text
 from app.db.connection import Conn, Row
 from app.db.integrity import integrity_errors, transient_errors
-from app.db.locks import lock_products
+from app.db.locks import lock_products, lock_store
 from app.modules.admin.actor import admin_id
 from app.modules.admin.repository import AdminUser
 from app.modules.extraction import repository as extraction
 from app.modules.extraction import review
 from app.modules.extraction.service import item_view, not_found, read_snapshot
+from app.modules.matching.rules import Spec, compare_spec
+from app.modules.price import service as price_service
+from app.modules.price.schemas import PriceCreate
 from app.modules.review import repository
-from app.modules.review.schemas import ApproveItem, ItemUpdate
+from app.modules.review.schemas import ApproveItem, ItemRef, ItemsPublish, ItemUpdate
 
 Action = Literal["hold", "reject", "reopen"]
 
@@ -31,6 +39,7 @@ TRANSITIONS: dict[Action, tuple[str, tuple[str, ...]]] = {
 }
 
 VERSION_MESSAGE = "그 사이 품목이 바뀌었습니다. 최신 내용을 다시 읽고 요청하세요."
+PUBLISHED_MESSAGE = "이미 공개한 품목입니다. 고치려면 그 가격을 정정하거나 철회하세요."
 
 
 def _conflict(*details: ErrorDetail) -> AppError:
@@ -47,6 +56,12 @@ def _invalid_transition(message: str) -> AppError:
     return _conflict(
         ErrorDetail(loc=["path", "item_id"], message=message, type="invalid_transition")
     )
+
+
+def _item_failure(
+    where: list[str | int], item_id: uuid.UUID, kind: str, message: str
+) -> ErrorDetail:
+    return ErrorDetail(loc=["body", *where], message=message, type=kind, item_id=item_id)
 
 
 def _lock(conn: Conn, collection_id: uuid.UUID) -> str:
@@ -79,6 +94,10 @@ def _locked_item(conn: Conn, collection_id: uuid.UUID, item_id: uuid.UUID, versi
     row = _item(conn, collection_id, item_id)
     if row["version"] != version:
         raise _version_mismatch()
+    if row["price_id"] is not None:
+        raise _conflict(
+            ErrorDetail(loc=["path", "item_id"], message=PUBLISHED_MESSAGE, type="published")
+        )
     return row
 
 
@@ -135,14 +154,8 @@ def approval_failures(
     failures: list[ErrorDetail] = []
 
     def fail(index: int, field: str, kind: str, message: str) -> None:
-        failures.append(
-            ErrorDetail(
-                loc=["body", "items", index, field],
-                message=message,
-                type=kind,
-                item_id=refs[index].item_id,
-            )
-        )
+        where: list[str | int] = ["items", index, field]
+        failures.append(_item_failure(where, refs[index].item_id, kind, message))
 
     for index, ref in enumerate(refs):
         row = rows.get(ref.item_id)
@@ -203,5 +216,262 @@ def reject_collection(conn: Conn, admin: AdminUser, collection_id: uuid.UUID) ->
         status = _lock(conn, collection_id)
         if status != "REJECTED":
             _require_reviewable(status)
-            repository.reject_collection(conn, collection_id, actor)
+            published = [
+                _item_failure(["items"], row["id"], "published", PUBLISHED_MESSAGE)
+                for row in extraction.items(conn, collection_id)
+                if row["price_id"] is not None
+            ]
+            if published:
+                raise _conflict(*published)
+            repository.finish_collection(
+                conn, collection_id, actor, "REJECTED", "COLLECTION_REJECT"
+            )
+        return read_snapshot(conn, collection_id)
+
+
+# ───────────────────────────── 공개 (T17) ─────────────────────────────
+
+
+def _midnight(day: date) -> datetime:
+    return datetime.combine(day, time(), price_service.KST)
+
+
+def period(starts_on: date | None, ends_on: date | None) -> tuple[datetime | None, datetime | None]:
+    """적힌 날짜 → [첫날 00:00, 마지막 날의 다음 날 00:00) KST. 모르는 쪽은 None."""
+    return (
+        None if starts_on is None else _midnight(starts_on),
+        None if ends_on is None else _midnight(ends_on + timedelta(days=1)),
+    )
+
+
+def publish_failures(refs: list[ItemRef], rows: Mapping[uuid.UUID, Row]) -> list[ErrorDetail]:
+    """가격을 만들어 보기 전에 아는 이유(품목마다 0~1개). 나머지는 가격 입력 규칙이 판정한다."""
+    failures: list[ErrorDetail] = []
+    for index, ref in enumerate(refs):
+        row = rows.get(ref.item_id)
+        if row is None:
+            field, kind = "item_id", "item_not_found"
+            message = "이 수집의 품목이 아닙니다."
+        elif row["price_id"] is not None:
+            field, kind, message = "item_id", "published", PUBLISHED_MESSAGE
+        elif row["version"] != ref.version:
+            field, kind, message = "version", "version_mismatch", VERSION_MESSAGE
+        elif row["status"] != "APPROVED":
+            field, kind = "item_id", "invalid_transition"
+            message = "승인한 품목만 공개할 수 있습니다."
+        elif (
+            compare_spec(
+                Spec(row["quantity"], row["quantity_unit"], row["pack_count"]),
+                Spec(
+                    row["matched_quantity"],
+                    row["matched_quantity_unit"],
+                    row["matched_pack_count"],
+                ),
+            )
+            == "MISMATCH"
+        ):
+            field, kind = "quantity", "spec_mismatch"
+            message = "상품 규격과 다릅니다. 되돌린 뒤 규격이나 상품을 고치세요."
+        else:
+            continue
+        failures.append(_item_failure(["items", index, field], ref.item_id, kind, message))
+    return failures
+
+
+def _price_body(
+    row: Row,
+    body: ItemsPublish,
+    store_product_id: uuid.UUID,
+    source_id: uuid.UUID,
+    promotion_id: uuid.UUID | None,
+) -> PriceCreate:
+    """승인한 품목 → 가격 입력. 직접 입력과 같은 검증을 거친다."""
+    promotion = row["price_type"] == "PROMOTION"
+    values: dict[str, object] = {
+        "store_product_id": store_product_id,
+        "source_id": source_id,
+        "price_type": row["price_type"],
+        "sale_price": str(int(row["sale_price"])),
+        "regular_price": None if row["regular_price"] is None else str(int(row["regular_price"])),
+        "buy_count": row["buy_count"],
+        "free_count": row["free_count"],
+        "conditions": {
+            "description": (row["condition_description"] or "").strip() or None,
+            "bundle_quantity": row["bundle_quantity"],
+        },
+        "observed_at": body.observed_at.isoformat(),
+        "promotion_id": promotion_id if promotion else None,
+        "idempotency_key": f"publish:{row['id']}",
+    }
+    # 행사가의 기간은 행사에서 복사된다. 정상가는 행사 기간과 무관하다
+    if row["price_type"] not in ("PROMOTION", "REGULAR"):
+        start, end = period(body.starts_on, body.ends_on)
+        values["valid_from"] = start and start.isoformat()
+        values["valid_until"] = end and end.isoformat()
+    # 규격 있는 상품은 상품 규격을 복사한다(위에서 불일치를 막았다)
+    if row["matched_quantity"] is None:
+        values["quantity"] = format(row["quantity"], "f")
+        values["quantity_unit"] = row["quantity_unit"]
+        values["pack_count"] = row["pack_count"]
+    return PriceCreate.model_validate(values)
+
+
+# 가격 입력의 필드 → 품목 필드. 나머지는 이름이 같다
+_ITEM_FIELD = {"store_product_id": "matched_product_id", "description": "condition_description"}
+
+
+def _publish_item(
+    conn: Conn, index: int, row: Row, price: PriceCreate, actor: uuid.UUID, now: datetime
+) -> list[ErrorDetail]:
+    try:
+        price_service.create(conn, price, actor, now, collection_item_id=row["id"])
+    except AppError as exc:
+        return [
+            d.model_copy(
+                update={
+                    "loc": ["body", "items", index, _ITEM_FIELD.get(str(d.loc[-1]), d.loc[-1])],
+                    "item_id": row["id"],
+                }
+            )
+            for d in exc.details
+        ]
+    return []
+
+
+def _request(body: ItemsPublish) -> dict[str, object]:
+    """멱등 비교용 요청 본문. 품목 순서와 관측 시각의 오프셋 표기는 내용이 아니다."""
+    ordered = sorted(body.items, key=lambda ref: ref.item_id)
+    return {
+        **body.model_dump(mode="json", exclude={"idempotency_key"}),
+        "items": [ref.model_dump(mode="json") for ref in ordered],
+        "observed_at": body.observed_at.astimezone(UTC).isoformat(),
+    }
+
+
+def publish(
+    conn: Conn, admin: AdminUser, collection_id: uuid.UUID, body: ItemsPublish, now: datetime
+) -> dict[str, object]:
+    """승인 품목을 가격 기록으로 만든다. 전부 하거나 하나도 만들지 않는다.
+
+    잠금: 수집 → 지역 → 마트 → 카테고리 → 상품군 → 상품 → 마트별 상품 → 행사(app/db/locks.py 순서).
+    """
+    ids = [ref.item_id for ref in body.items]
+    request = _request(body)
+    with transient_errors(), integrity_errors(), conn.transaction():
+        actor = admin_id(conn, admin)
+        status = _lock(conn, collection_id)
+        # 재요청은 상태보다 먼저 본다(응답을 잃은 사이 완료됐어도 같은 결과)
+        stored = repository.publication(conn, body.idempotency_key)
+        if stored is not None:
+            if stored["collection_id"] != collection_id or stored["request"] != request:
+                raise price_service.idempotency_mismatch()
+            return {"items": [item_view(r) for r in extraction.items(conn, collection_id, ids)]}
+        _require_reviewable(status)
+        errors = price_service.observed_errors(body.observed_at, now)
+        if errors:
+            raise price_service.invalid(errors)
+        rows = {row["id"]: row for row in extraction.items(conn, collection_id, ids)}
+        failures = publish_failures(body.items, rows)
+        if failures:
+            raise _conflict(*failures)
+        valid_from, valid_until = period(body.starts_on, body.ends_on)
+        promoted = any(row["price_type"] == "PROMOTION" for row in rows.values())
+        if promoted:
+            missing = [
+                field
+                for field in ("promotion_title", "starts_on", "ends_on")
+                if getattr(body, field) is None
+            ]
+            if missing:
+                message = "행사가 품목을 공개하려면 행사 이름과 기간이 필요합니다."
+                raise price_service.invalid(
+                    [price_service.detail(["body", f], message, "missing") for f in missing]
+                )
+
+        source = repository.collection_source(conn, collection_id, actor)
+        products = {row["matched_product_id"] for row in rows.values()}
+        lock_store(conn, source["store_id"])
+        lock_products(conn, products)
+        store_products = repository.lock_store_products(conn, source["store_id"], list(products))
+        promotion_id = None
+        if promoted:
+            assert body.promotion_title and valid_from and valid_until
+            promotion_id = repository.collection_promotion(
+                conn, source, body.promotion_title, valid_from, valid_until
+            )
+        for index, item_id in enumerate(ids):
+            row = rows[item_id]
+            store_product_id = store_products[row["matched_product_id"]]
+            try:
+                price = _price_body(row, body, store_product_id, source["id"], promotion_id)
+            except ValidationError as exc:
+                for error in exc.errors():
+                    field = _ITEM_FIELD.get(str(error["loc"][-1]), str(error["loc"][-1]))
+                    message = "가격 기록에 저장할 수 없는 값입니다. 되돌린 뒤 고치세요."
+                    where: list[str | int] = ["items", index, field]
+                    failures.append(_item_failure(where, item_id, error["type"], message))
+                continue
+            failures += _publish_item(conn, index, row, price, actor, now)
+        if failures:
+            raise _conflict(*failures)
+        for row in rows.values():  # item_no 순: 한 상품에 이름이 여럿이면 먼저 나온 이름
+            try:
+                label = clean_text(row["product_name"], "마트 표기", LABEL_MAX)
+            except ValueError:
+                continue  # 라벨로 저장할 수 없는 이름(200자 초과·제어 문자)은 학습하지 않는다
+            repository.learn_label(conn, store_products[row["matched_product_id"]], label)
+        repository.insert_publication(conn, collection_id, body.idempotency_key, request, actor)
+        return {"items": [item_view(r) for r in extraction.items(conn, collection_id, ids)]}
+
+
+# ───────────────────────────── 검수 완료 (T17) ─────────────────────────────
+
+
+def completion_failures(refs: list[ItemRef], rows: list[Row]) -> list[ErrorDetail]:
+    """완료할 수 없는 이유 전부. refs(함께 반려할 품목)를 뺀 모든 품목이 공개 또는 반려여야 한다."""
+    failures: list[ErrorDetail] = []
+    by_id = {row["id"]: row for row in rows}
+    for index, ref in enumerate(refs):
+        row = by_id.get(ref.item_id)
+        if row is None:
+            field, kind = "item_id", "item_not_found"
+            message = "이 수집의 품목이 아닙니다."
+        elif row["version"] != ref.version:
+            field, kind, message = "version", "version_mismatch", VERSION_MESSAGE
+        elif row["status"] not in EDITABLE:
+            field, kind = "item_id", "invalid_transition"
+            message = "검수 대기·보류 품목만 완료와 함께 반려합니다."
+        else:
+            continue
+        failures.append(_item_failure(["reject_items", index, field], ref.item_id, kind, message))
+    listed = {ref.item_id for ref in refs}
+    for row in rows:
+        if row["id"] in listed:
+            continue
+        if row["status"] in EDITABLE:
+            message = "아직 검수하지 않은 품목이 있습니다."
+            failures.append(_item_failure(["reject_items"], row["id"], "open_item", message))
+        elif row["status"] == "APPROVED" and row["price_id"] is None:
+            message = "승인했지만 공개하지 않은 품목이 있습니다. 공개하거나 되돌려 반려하세요."
+            failures.append(_item_failure(["reject_items"], row["id"], "unpublished_item", message))
+    return failures
+
+
+def complete(
+    conn: Conn, admin: AdminUser, collection_id: uuid.UUID, reject_items: list[ItemRef]
+) -> dict[str, object]:
+    with transient_errors(), conn.transaction():
+        actor = admin_id(conn, admin)
+        status = _lock(conn, collection_id)
+        if status != "COMPLETED":
+            _require_reviewable(status)
+            failures = completion_failures(reject_items, extraction.items(conn, collection_id))
+            if failures:
+                raise _conflict(*failures)
+            if reject_items:
+                ids = [ref.item_id for ref in reject_items]
+                repository.update_items(conn, ids, actor, {"status": "REJECTED"})
+            repository.finish_collection(
+                conn, collection_id, actor, "COMPLETED", "COLLECTION_COMPLETE"
+            )
         return read_snapshot(conn, collection_id)

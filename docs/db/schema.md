@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16, 5.7절), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16, 5.7절)·collection_publications(T17, 5.8절), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
 
 ## 3. 표
 
@@ -58,7 +58,7 @@ erDiagram
 | `product_barcodes` | `product_id`, `raw_code`, `gtin`(생성 열) | 5절 |
 | `product_aliases` | `product_id`, `alias` | 같은 상품 안 키 중복 금지(`product_aliases_product_id_alias_key` = `(product_id, app.product_text_key(alias))` 고유 인덱스, T04 원문 UNIQUE 교체), 정규형 1~200자(`product_aliases_alias_canonical`) (T07). 검색 인덱스는 T22 |
 | `store_products` | `store_id`, `product_id`, `store_label`, `active` | `(store_id, product_id)` UNIQUE, `(id, store_id)` UNIQUE(복합 FK 대상). **`store_id`·`product_id` 불변**(트리거 `store_products_immutable_columns`, 실행 역할은 `store_label`·`active`만 UPDATE). 다른 상품이면 새 매핑을 만들고 기존 매핑을 비활성화한다. `store_label` 정규형 1~200자(`store_products_store_label_canonical`, T07) |
-| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래. 라벨 정규형 1~200자(T08) |
+| `price_sources` | `source_type`, `label`, `store_id`, `created_by` | `source_type` MANUAL·BULK_IMPORT·FLYER·RECEIPT·PRICE_TAG. 공공 API 값은 넣지 않는다(BR-010, reference_prices로 분리). 출처-마트 규칙은 아래. 라벨 정규형 1~200자(T08). `collection_id`(T17, 5.8절): 수집에서 공개한 가격의 출처 |
 | `promotions` | `store_id`, `source_id`, `title`, `description`, `valid_from`, `valid_until`, `active` | 출처 필수, `valid_from < valid_until`(둘 다 있을 때), `(id, store_id)` UNIQUE. **`store_id`·`source_id`·`valid_from`·`valid_until` 항상 불변**(트리거 `promotions_immutable_columns`, 실행 역할은 `title`·`description`·`active`만 UPDATE). 기간·출처를 고치려면 새 행사를 만들고 기존 행사를 비활성화한다. 기간 확정 열 `replaces_id`·`confirm_key`와 정규형은 4절 "가격 규칙 (T08)" |
 | `price_records` | 4절 | 4절 |
 
@@ -194,7 +194,7 @@ rollback;
 | `conditions` | 회원·카드 등 조건. JSON 객체만. 허용 키·유형별 필수는 "가격 규칙 (T08)" |
 | `observed_at` | 관측 시각(필수) |
 | `valid_from`, `valid_until` | 유효 기간. 하나 또는 둘 다 NULL 허용(기간 불명) |
-| `published_at` | 공개 시각. NOT NULL. **서버가 정한다**(아래 "시각의 의미"). T04~T16은 공개 시점에만 가격 행을 만든다. 검수 흐름(T17)이 바뀌면 새 migration으로 완화한다 |
+| `published_at` | 공개 시각. NOT NULL. **서버가 정한다**(아래 "시각의 의미"). 가격 행은 공개 시점에만 만든다. 검수 흐름(T17)도 공개할 때 행을 만들므로 그대로다 |
 | `idempotency_key` | 필수, UNIQUE. `^[A-Za-z0-9._:-]{8,128}$`, **대소문자 구분**, 공백 불가 |
 | `supersedes_id` | 정정 대상. UNIQUE(한 기록은 한 번만 정정), 자기 자신 금지, 복합 FK `(supersedes_id, store_product_id)`로 **같은 마트별 상품만**. 대상은 이 행보다 **먼저 존재**해야 한다(같은 문장의 앞 행 포함). 없으면 23503 `price_records_supersedes_fkey` |
 | `superseded_at` | 이 기록을 정정한 새 기록의 `published_at`과 같은 값. 정정 INSERT의 AFTER 트리거가 원본에 설정한다. 직접 설정·변경 불가 |
@@ -438,7 +438,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `created_by` | uuid | FK `admin_users` RESTRICT, NOT NULL |
 | `uploaded_at` | timestamptz | `status = UPLOADED`(이후 상태 포함)면 NOT NULL |
 | `cancelled_at`, `cancelled_by` | timestamptz, uuid | 둘 다 있거나 둘 다 없음. `status = CANCELLED` ⇔ 있음(`collections_cancelled_consistent`). `cancelled_by` FK `admin_users` |
-| `review_completed_at` | timestamptz | 보관 판단. T11은 항상 null. T16·T17이 기록 |
+| `review_completed_at` | timestamptz | 검수가 끝난 시각(`COMPLETED`·`REJECTED`). 전이 트리거가 쓴다(T17, 5.8절) |
 | `originals_delete_after` | timestamptz | 보관 판단 = `review_completed_at` + 30일(30 × 24시간). `review_completed_at`과 둘 다 있거나 둘 다 없음, 있으면 `>` 검수 완료(`collections_retention_consistent`). 열로 저장하는 이유: 건별 보류·연장이 생겨도 T14 쿼리는 이 열만 본다 |
 | `created_at`, `updated_at` | timestamptz | `updated_at`은 `app.touch_updated_at` |
 
@@ -474,7 +474,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 - 행은 지우지 않는다(취소도 상태로 남긴다)
 
 **권한**(6절 표에 추가): `anon`·`authenticated`·`service_role`·PUBLIC 없음. `app_api`:
-- `collections`: SELECT, INSERT, UPDATE(`status`, `uploaded_at`, `cancelled_at`, `cancelled_by`). 보관 열 UPDATE는 T16·T17 migration이 준다
+- `collections`: SELECT, INSERT, UPDATE(`status`, `uploaded_at`, `cancelled_at`, `cancelled_by`). 보관 열은 전이 트리거만 쓰므로 UPDATE 권한을 주지 않는다(T17)
 - `collection_images`: SELECT, INSERT, UPDATE(`status`, `upload_id`, `original_path`, `display_path`, `format`, `byte_size`, `sha256`, `width`, `height`, `verified_at`, `last_rejection`, `released_at`). DELETE 없음
 - RLS 켬, 정책 `app_api_all`. 새 트리거 함수는 `revoke all … from public`
 
@@ -553,7 +553,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 - **삽입 규칙**(`collection_items_insert_rules`): 수집이 `PROCESSING`일 때만(수집 행 `FOR SHARE` — 결과 저장과 상태 전이의 순서를 맞춤), `status = 'PENDING_REVIEW'`, 근거 번호 ≤ `image_count`
 - `app_api`: SELECT + INSERT(위 열, `status`·`created_at` 제외). DELETE 없음(UPDATE는 T16이 열 단위로 줬다, 5.7절). RLS·정책 `app_api_all`
 
-**`price_records.collection_item_id`**(1절 약속): uuid null, FK `collection_items` RESTRICT, 인덱스 `price_records_collection_item_id_idx`. 기존 행은 null. `app_api` INSERT 권한은 주지 않는다(공개 T17이 준다). `price_records_guard_update`가 `to_jsonb` 비교라 새 열도 불변이다.
+**`price_records.collection_item_id`**(1절 약속): uuid null, FK `collection_items` RESTRICT, 인덱스 `price_records_collection_item_id_idx`(T17에서 유일 인덱스 `price_records_collection_item_id_key`로 교체). 기존 행은 null. `app_api` INSERT 권한은 공개(T17, 5.8절)가 준다. `price_records_guard_update`가 `to_jsonb` 비교라 새 열도 불변이다.
 
 **권한**: `collections` UPDATE 열 8개 추가. 새 함수 `collection_items_insert_rules`·`collections_extraction_columns`는 `revoke all … from public`.
 
@@ -669,6 +669,24 @@ migration `20261225090000_t16_review.sql`. 계약은 [contract 5.12절](../api/c
 
 **권한**: `collection_items` UPDATE(`status`, 추출 필드 13개, `uncertain_fields`, `matched_product_id`, `reviewed_by` — 근거·버전·시각 없음, DELETE 없음). `review_logs` SELECT, INSERT(`id`·`seq`·`created_at` 제외). RLS·정책 `app_api_all`.
 
+## 5.8 공개·검수 완료: 가격 ↔ 품목, 출처 ↔ 수집, 보관 기한 (T17, 2026-12-22)
+
+migration `20261226090000_t17_publish.sql`. 계약은 [contract 5.13절](../api/contract.md).
+
+**공개 여부**는 상태 열이 아니라 `price_records.collection_item_id`로 본다. 유일 인덱스 `price_records_collection_item_id_key`가 한 품목의 두 번째 공개를 막는다(정정본은 null, `supersedes_id`로 이어짐). INSERT 트리거 `price_records_published_item`(품목이 있을 때만): 수집 `PENDING_REVIEW`·품목 `APPROVED`(둘 다 `FOR SHARE`), 같은 마트, 확정 상품과 같은 마트별 상품, 그 수집의 출처, 금액·유형·구매/증정 수·묶음 수량이 품목과 같음. 이름순으로 `guard_insert` 뒤에 돈다.
+
+**`collections`**: 상태 `COMPLETED`(`PENDING_REVIEW`에서만). 전이 트리거가 (1) 공개한 품목이 있으면 `REJECTED`를, 공개도 반려도 아닌 품목이 있으면 `COMPLETED`를 막고 (2) 두 상태가 될 때 `review_completed_at` = now(), `originals_delete_after` = +720시간을 쓴다. `collections_finished_has_retention`: 두 상태면 기한이 있다. 기존 `REJECTED`는 반려 이력 시각(없으면 migration 시각) 기준으로 채웠다.
+
+**`collection_items`**: 공개한 품목의 UPDATE를 `collection_items_review_rules`가 막는다(소유자 포함).
+
+**`price_sources.collection_id`**: null 가능, 유일(수집마다 1개), 불변. 복합 FK `(collection_id, store_id, source_type)` → `collections(id, store_id, collection_type)`가 마트·유형 일치를 보장한다(`price_sources_collection_has_store`: 수집이 있으면 마트도 있다).
+
+**`collection_publications`**(새 표, 성공한 공개 요청): `collection_id`, `idempotency_key`(유일), `request`(jsonb, 키를 뺀 본문), `created_by`, `created_at`. 같은 키의 재요청·다른 본문을 가른다.
+
+**`review_logs`**: 동작 `COLLECTION_COMPLETE`(`item_id` null) 추가.
+
+**권한**: `price_records` INSERT에 `collection_item_id` 추가. `collection_publications` SELECT, INSERT(`id`·`created_at` 제외), UPDATE·DELETE 없음, RLS·정책 `app_api_all`.
+
 ## 6. 역할과 권한
 
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
@@ -688,6 +706,7 @@ migration `20261225090000_t16_review.sql`. 계약은 [contract 5.12절](../api/c
 | `collection_images` 가린 본 열 (T12) | 없음 | UPDATE(7열, 5.2절 "권한") |
 | `collections.cancel_reason`, `collection_images` 삭제 기록 3열 (T14b) | 없음 | UPDATE(5.5절 "권한") |
 | `collection_items` 검수 열, `review_logs` (T16) | 없음 | 5.7절 "권한" |
+| `price_records.collection_item_id`, `collection_publications` (T17) | 없음 | 5.8절 "권한" |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |

@@ -339,6 +339,24 @@ def client_for(settings: Settings, user_id: uuid.UUID) -> TestClient:
     return TestClient(app)
 
 
+def delete_published(conn: psycopg.Connection[tuple[object, ...]], stores: list[str]) -> None:
+    """공개(T17)가 만든 것: 가격 → 행사 → 출처 → 마트별 상품, 공개 요청."""
+    while conn.execute(  # 정정 체인은 RESTRICT라 끝부터
+        "delete from app.price_records p where p.store_id = any(%s::uuid[]) and not exists"
+        " (select 1 from app.price_records c where c.supersedes_id = p.id)",
+        (stores,),
+    ).rowcount:
+        pass
+    for statement in (
+        "delete from app.promotions where store_id = any(%s::uuid[])",
+        "delete from app.price_sources where store_id = any(%s::uuid[])",
+        "delete from app.store_products where store_id = any(%s::uuid[])",
+        "delete from app.collection_publications where collection_id in"
+        " (select id from app.collections where store_id = any(%s::uuid[]))",
+    ):
+        conn.execute(statement, (stores,))
+
+
 def _cleanup(conn: psycopg.Connection[tuple[object, ...]], store_id: str, region_id: str) -> None:
     ids = [
         str(r[0])
@@ -350,6 +368,7 @@ def _cleanup(conn: psycopg.Connection[tuple[object, ...]], store_id: str, region
     for cid in ids:
         paths += collection_objects(cid)
     real_storage().delete(paths)
+    delete_published(conn, [store_id])
     # T13 추출 후보·T14a 사용 기록·시도(FK restrict)부터 지운다. 수집 → 시도 FK는 지연 검사라
     # 같은 트랜잭션에서 수집까지 지우면 된다
     conn.execute("delete from app.review_logs where collection_id = any(%s::uuid[])", (ids,))

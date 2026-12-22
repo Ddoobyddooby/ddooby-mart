@@ -128,6 +128,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/collections/{collection_id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 검수 완료(PENDING_REVIEW → COMPLETED, 남은 품목 반려 포함, 되돌릴 수 없음, T17) */
+        post: operations["admin_complete_collection_api_v1_admin_collections__collection_id__complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/collections/{collection_id}/extraction": {
         parameters: {
             query?: never;
@@ -277,6 +294,23 @@ export interface paths {
         put?: never;
         /** 품목 상품 확정·승인(부분·일괄, 전부 아니면 전무. 공개가 아니다, T16) */
         post: operations["admin_approve_items_api_v1_admin_collections__collection_id__items_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/items/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 승인 품목 공개(가격 기록 생성, 부분·일괄, 전부 아니면 전무, T17) */
+        post: operations["admin_publish_items_api_v1_admin_collections__collection_id__items_publish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1103,14 +1137,6 @@ export interface components {
              */
             version: number;
         };
-        /** ApprovedItems */
-        ApprovedItems: {
-            /**
-             * Items
-             * @description 요청한 품목 전부(item_no 순)
-             */
-            items: components["schemas"]["ExtractedItem"][];
-        };
         /** AttemptRef */
         AttemptRef: {
             /**
@@ -1203,7 +1229,7 @@ export interface components {
             objects_deleted: boolean;
             /**
              * Originals Delete After
-             * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
+             * @description 원본·보기용 파생본 삭제 기한 = review_completed_at + 30일(T14·T17)
              */
             originals_delete_after: string | null;
             /**
@@ -1213,14 +1239,14 @@ export interface components {
             redaction_required: boolean;
             /**
              * Review Completed At
-             * @description 검수 완료(T16·T17). T11은 null
+             * @description 검수가 끝난 시각: COMPLETED 완료 또는 REJECTED 반려(T17). 그 전에는 null
              */
             review_completed_at: string | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED" | "COMPLETED";
             /**
              * Store Id
              * Format: uuid
@@ -1395,7 +1421,7 @@ export interface components {
             images: components["schemas"]["CollectionImage"][];
             /**
              * Originals Delete After
-             * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
+             * @description 원본·보기용 파생본 삭제 기한 = review_completed_at + 30일(T14·T17)
              */
             originals_delete_after: string | null;
             /**
@@ -1405,14 +1431,14 @@ export interface components {
             redaction_required: boolean;
             /**
              * Review Completed At
-             * @description 검수 완료(T16·T17). T11은 null
+             * @description 검수가 끝난 시각: COMPLETED 완료 또는 REJECTED 반려(T17). 그 전에는 null
              */
             review_completed_at: string | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED" | "COMPLETED";
             /**
              * Store Id
              * Format: uuid
@@ -1429,6 +1455,14 @@ export interface components {
             uploaded_at: string | null;
             /** Verified Count */
             verified_count: number;
+        };
+        /** CollectionComplete */
+        CollectionComplete: {
+            /**
+             * Reject Items
+             * @description 완료와 함께 반려할 남은 품목(PENDING_REVIEW·HELD) 전부와 화면이 본 version. 빠진 품목이 있으면 409 open_item
+             */
+            reject_items?: components["schemas"]["ItemRef"][];
         };
         /** CollectionCreate */
         CollectionCreate: {
@@ -1546,7 +1580,7 @@ export interface components {
             image_count: number;
             /**
              * Originals Delete After
-             * @description 원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)
+             * @description 원본·보기용 파생본 삭제 기한 = review_completed_at + 30일(T14·T17)
              */
             originals_delete_after: string | null;
             /**
@@ -1556,14 +1590,14 @@ export interface components {
             redaction_required: boolean;
             /**
              * Review Completed At
-             * @description 검수 완료(T16·T17). T11은 null
+             * @description 검수가 끝난 시각: COMPLETED 완료 또는 REJECTED 반려(T17). 그 전에는 null
              */
             review_completed_at: string | null;
             /**
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED" | "COMPLETED";
             /**
              * Store Id
              * Format: uuid
@@ -1920,6 +1954,11 @@ export interface components {
             matched_product: components["schemas"]["MatchedProduct"] | null;
             /** Pack Count */
             pack_count: number | null;
+            /**
+             * Price Id
+             * @description 공개한 가격 기록 id(T17). 있으면 이 품목은 잠겨 되돌릴 수 없고, 고치려면 그 가격을 정정·철회한다. 정정·철회해도 처음 공개한 기록 그대로다
+             */
+            price_id: string | null;
             /** Price Type */
             price_type: ("REGULAR" | "PROMOTION" | "MEMBER" | "CARD" | "BULK" | "MULTIBUY" | "CLEARANCE") | null;
             /**
@@ -1984,7 +2023,7 @@ export interface components {
              * @description 현재(또는 마지막) 시도. 재시도·되돌리기 요청의 attempt_id로 그대로 보낸다
              */
             current_attempt_id: string | null;
-            /** @description PENDING_REVIEW·REJECTED일 때만 */
+            /** @description PENDING_REVIEW·REJECTED·COMPLETED일 때만 */
             document: components["schemas"]["ExtractedDocument"] | null;
             /**
              * Extraction Model
@@ -2006,7 +2045,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED" | "COMPLETED";
         };
         /** ExtractionAttempt */
         ExtractionAttempt: {
@@ -2077,6 +2116,19 @@ export interface components {
              */
             preselected_product_id: string | null;
         };
+        /** ItemRef */
+        ItemRef: {
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /**
+             * Version
+             * @description 화면이 본 품목 version. 다르면 409
+             */
+            version: number;
+        };
         /**
          * ItemUpdate
          * @description 보낸 필드만 바꾼다(null = 비움). 보낸 필드는 불확실 표시(uncertain_fields)에서 빠진다.
@@ -2131,6 +2183,45 @@ export interface components {
         ItemsApprove: {
             /** Items */
             items: components["schemas"]["ApproveItem"][];
+        };
+        /**
+         * ItemsPublish
+         * @description 관측 일시·행사 기간은 문서에서 읽은 값을 관리자가 확인해 보낸다(서버가 추측하지 않는다).
+         */
+        ItemsPublish: {
+            /**
+             * Ends On
+             * @description 기간 마지막 날(KST, 그날 포함). 저장은 다음 날 00:00+09:00(종료 제외)
+             */
+            ends_on?: string | null;
+            /**
+             * Idempotency Key
+             * @description 제출마다 웹이 만드는 키. 8~128자 [A-Za-z0-9._:-]
+             * @example web:01JF6Q4Z9V7K3M2N8P5R
+             */
+            idempotency_key: string;
+            /**
+             * Items
+             * @description 공개할 승인 품목
+             */
+            items: components["schemas"]["ItemRef"][];
+            /**
+             * Observed At
+             * Format: date-time
+             * @description 관측 시각(오프셋 필수). 문서에 날짜만 있으면 그날 00:00+09:00
+             * @example 2026-12-13T00:00:00+09:00
+             */
+            observed_at: string;
+            /**
+             * Promotion Title
+             * @description PROMOTION 품목이 있으면 starts_on·ends_on과 함께 필수(없으면 422 missing)
+             */
+            promotion_title?: string | null;
+            /**
+             * Starts On
+             * @description 기간 첫날(KST)
+             */
+            starts_on?: string | null;
         };
         /** LiveResponse */
         LiveResponse: {
@@ -3337,6 +3428,14 @@ export interface components {
              */
             type: string;
         };
+        /** ReviewedItems */
+        ReviewedItems: {
+            /**
+             * Items
+             * @description 요청한 품목 전부(item_no 순)
+             */
+            items: components["schemas"]["ExtractedItem"][];
+        };
         /** StoreAdmin */
         StoreAdmin: {
             /** Active */
@@ -3940,7 +4039,7 @@ export interface operations {
                 /** @description 마트 id */
                 store_id?: string | null;
                 /** @description 상태 */
-                status?: ("UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED") | null;
+                status?: ("UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED" | "COMPLETED") | null;
                 /** @description 한 번에 받을 개수 (1~100) */
                 limit?: number;
                 /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
@@ -4329,6 +4428,95 @@ export interface operations {
                 };
             };
             /** @description Storage 설정 없음 (STORAGE_UNAVAILABLE). 객체 삭제 실패는 200(취소 유지) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_complete_collection_api_v1_admin_collections__collection_id__complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollectionComplete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Extraction"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 동시 요청 충돌 (retry), 또는 완료할 수 없음 — details에 품목마다 item_id와 이유 (open_item·unpublished_item·item_not_found·version_mismatch·invalid_transition) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -5262,7 +5450,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApprovedItems"];
+                    "application/json": components["schemas"]["ReviewedItems"];
                 };
             };
             /** @description 인증 실패 (UNAUTHORIZED) */
@@ -5293,6 +5481,95 @@ export interface operations {
                 };
             };
             /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 동시 요청 충돌 (retry), 또는 승인할 수 없는 품목이 있음 — details에 품목마다 item_id와 이유 (item_not_found·version_mismatch·invalid_transition·승인을 막는 오류 type) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_publish_items_api_v1_admin_collections__collection_id__items_publish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemsPublish"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewedItems"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 같은 멱등 키의 다른 본문 (idempotency_mismatch), 동시 요청 충돌 (retry), 또는 공개할 수 없는 품목이 있음 — details에 품목마다 item_id와 이유 (item_not_found·published·version_mismatch·invalid_transition·spec_mismatch·inactive·incompatible_unit·ea_pack·duplicate_price 등) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5382,7 +5659,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 동시 요청 충돌 (retry) */
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 이미 공개한 품목 (published), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5472,7 +5749,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 동시 요청 충돌 (retry) */
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 이미 공개한 품목 (published), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5562,7 +5839,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 동시 요청 충돌 (retry) */
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 이미 공개한 품목 (published), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5652,7 +5929,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 동시 요청 충돌 (retry) */
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 이미 공개한 품목 (published), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5822,7 +6099,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 동시 요청 충돌 (retry) */
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 공개한 품목이 있음 (published, details에 item_id), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;

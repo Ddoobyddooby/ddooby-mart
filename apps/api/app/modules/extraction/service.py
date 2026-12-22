@@ -42,7 +42,7 @@ logger = logging.getLogger(__name__)
 PROCESSING = "PROCESSING"
 MAX_ATTEMPTS = 3
 # 문서 값·후보를 보여 주는 상태(REJECTED는 읽기만, T16)
-REVIEWED = ("PENDING_REVIEW", "REJECTED")
+REVIEWED = ("PENDING_REVIEW", "REJECTED", "COMPLETED")
 # 관문 차단 사유: 재시도가 아니라 되돌리기(FAILED → UPLOADED, 횟수 차감 없음)
 GATE_REASONS = frozenset(get_args(BlockReason))
 # 재시도 가능(FAILED → PROCESSING). auth_error는 키가 바뀌었을 때만(_check_retry)
