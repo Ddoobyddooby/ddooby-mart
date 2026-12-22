@@ -4,12 +4,11 @@
 
 진행 중인 태스크별로 아래 구역을 한 개씩 유지한다. 비어 있는 값은 `확인 필요`, 해당 사항이 없으면 `없음`으로 구분한다. 이 문서만으로 다른 PC의 작업 중단이나 Git 전송을 판단하지 않는다.
 
-## T21 · 세트 B 홈 디자인 종료
+## T21 · 구현과 재검증 종료, 사용자 병합 승인 대기
 
-- 2026-12-23 KST · PM codex-main · 디자인 codex-design · 구현 claude-1 · 검증 claude-review와 codex-review.
-- macOS · 기준 main `3c339c3`. [시안 PR #47](https://github.com/Ddoobyddooby/ddooby-mart/pull/47)에서 [두 후보](../assets/T21-home-src/compare.png)를 비교했고, 2026-12-22 사용자가 구매 조건과 출처를 구분한 [B안](../assets/T21-home-src/B.png)을 선택했다.
-- [구현 PR #48](https://github.com/Ddoobyddooby/ddooby-mart/pull/48) · ddooby-mart-claude-1 · `feat/T21-consumer-home`. 구현 `06fa4f9`, 재검증 수정 `133e061`·`bca671e`. 구현을 다시 배정하지 않는다. 시안 원본은 모두 #47에 포함했다.
-- 구현 결과·회고·ADR은 #48에서 관리한다. 다음 세션은 두 PR의 실제 상태와 CI를 확인한다. 시안 선택과 병합·배포 승인은 별도다.
+- 2026-12-23 06:14 KST · PM codex-main → claude-main(사용자 요청, codex-main 사용량 한도). 구현 claude-1, 리뷰 codex-review·claude-review 모두 통과. 구현을 다시 배정하지 않는다.
+- [시안 PR #47](https://github.com/Ddoobyddooby/ddooby-mart/pull/47)을 먼저, [구현 PR #48](https://github.com/Ddoobyddooby/ddooby-mart/pull/48)을 그다음에 병합한다. #48에 #47과 최신 main을 합쳐 두었다. 실제 상태와 CI는 PR에서 확인한다.
+- 결과·미확인·후속은 [TASKS T21](TASKS.md)과 [회고](learning/T21-consumer-home.md)에 있다. 병합 뒤 이 구역을 제거한다. T18-F 이후 세트 B의 PM은 사용자 확인 필요.
 
 ## T18-F · 세트 B 기관별 실통신 확인 대기
 
