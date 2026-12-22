@@ -12,14 +12,21 @@ import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 from app.core.barcode import BarcodeError, clean_barcode, to_gtin
 from app.db.connection import Row
-from app.modules.comparison.engine import compare, value_kind
+from app.modules.comparison.engine import (
+    compare,
+    comparison_value,
+    exclusion,
+    to_utc,
+    valid_amount,
+    value_kind,
+)
 from app.modules.comparison.model import (
     Bucket,
     ComparisonInput,
@@ -155,6 +162,23 @@ def price_record(row: Row) -> PriceRecord:
     )
 
 
+def has_regular(product: ProductInfo, records: Iterable[PriceRecord], now: datetime) -> bool:
+    """EXACT·REGULAR 통계 후보가 하나라도 있는가(= `regular_summary`가 None이 아닌가).
+
+    정렬에는 일반가 유무만 필요하다. 모든 상품에 `compare`를 돌리지 않고, `compare`가 기록마다 쓰는
+    판정(금액 → 비교 값 → 제외 사유)을 그대로 써서 첫 후보에서 멈춘다. 요약 값은 응답에 실을
+    상품에만 `regular_summary`로 계산한다.
+    """
+    now = now.astimezone(UTC)
+    for raw in records:
+        record = to_utc(raw)
+        priced = valid_amount(record.sale_price)
+        value = comparison_value(record, product, ComparisonType.EXACT, product) if priced else None
+        if exclusion(record, product, value, now) is None:
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Regular:
     summary: dict[str, Any]
@@ -207,7 +231,7 @@ def regular_summary(
 
 def sort_key(row: dict[str, Any]) -> tuple[int, int, str, UUID]:
     """가격 있는 상품(일반가 또는 행사 중) → 일치 정도 → 이름 → id."""
-    priced = row["regular"] is not None or row["on_deal"]
+    priced = row["has_regular"] or row["on_deal"]
     return (0 if priced else 1, row["match_rank"], row["name"], row["id"])
 
 

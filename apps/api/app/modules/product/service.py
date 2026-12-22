@@ -17,7 +17,6 @@ from app.core.listing import page
 from app.db.connection import Conn, Row
 from app.db.integrity import RULES, integrity_errors
 from app.modules.comparison.engine import FUTURE_SKEW, STALE_AFTER
-from app.modules.comparison.model import PriceRecord
 from app.modules.product import repository, search
 from app.modules.product.schemas import (
     AliasCreate,
@@ -296,10 +295,11 @@ def search_public(
         utc_now - STALE_AFTER,
         utc_now + FUTURE_SKEW,
     )
-    by_product: dict[uuid.UUID, list[PriceRecord]] = defaultdict(list)
+    # 기록 객체는 필요할 때 만든다(정렬용 유무 확인은 첫 후보에서 멈춘다)
+    by_product: dict[uuid.UUID, list[Row]] = defaultdict(list)
     sources: dict[uuid.UUID, str] = {}
     for r in records:
-        by_product[r["product_id"]].append(search.price_record(r))
+        by_product[r["product_id"]].append(r)
         sources[r["id"]] = r["source_type"]
     deals: dict[uuid.UUID, list[datetime]] = defaultdict(list)
     for offer in offers.select(promotion_repository.current_offers(conn, region, now), now):
@@ -307,14 +307,13 @@ def search_public(
 
     rows: list[dict[str, Any]] = []
     for c in candidates:
-        regular = search.regular_summary(
-            search.product_info(c), by_product.get(c["id"], []), sources, now
-        )
+        product = search.product_info(c)
+        own = (search.price_record(r) for r in by_product.get(c["id"], []))
         rows.append(
             {
                 **c,
-                "regular": None if regular is None else regular.summary,
-                "regular_refresh_at": None if regular is None else regular.refresh_at,
+                "product": product,
+                "has_regular": search.has_regular(product, own, now),
                 "on_deal": c["id"] in deals,
             }
         )
@@ -322,6 +321,13 @@ def search_public(
     if after is not None:
         rows = [r for r in rows if search.sort_key(r) > after]
     items, next_cursor = page(rows, limit, PUBLIC_CURSOR, lambda r: [expected, *search.sort_key(r)])
+    # 요약 값(T09 compare)은 응답에 싣는 상품에만 계산한다. 유무는 위 has_regular와 같다
+    for item in items:
+        own = [search.price_record(r) for r in by_product.get(item["id"], [])]
+        regular = search.regular_summary(item["product"], own, sources, now)
+        assert (regular is not None) == item["has_regular"]
+        item["regular"] = None if regular is None else regular.summary
+        item["regular_refresh_at"] = None if regular is None else regular.refresh_at
     refresh_at = search.earliest(
         until
         for item in items
