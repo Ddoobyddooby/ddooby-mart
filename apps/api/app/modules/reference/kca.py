@@ -21,6 +21,7 @@ goodDcStartDay·goodDcEndDay 형식(YYYYMMDD·YYYY-MM-DD만 인정), 상품명(�
 이중 인코딩된다).
 """
 
+import re
 import xml.etree.ElementTree as ET
 from datetime import date
 
@@ -46,6 +47,9 @@ AUTH_CODES = frozenset({"90"})  # 문서의 응답 90 "invalid authentication ke
 # 한도, 29 차단 IP
 GATEWAY_AUTH = frozenset({"20", "29"})
 GATEWAY_LIMIT = frozenset({"22", "23"})
+# 요청 검사(SyncRequest)와 같은 규칙: ASCII 숫자 1~20자리
+# (str.isdigit은 전각·위첨자 숫자도 참으로 본다)
+ID_RE = re.compile(r"[0-9]{1,20}")
 
 
 class KcaSource:
@@ -111,7 +115,7 @@ def parse(body: bytes, requested: date) -> list[Observation]:
     for vo in root.iter(VO_TAG):
         entp = clean_text("KCA", _text(vo, "entpId"), 20)
         good = clean_text("KCA", _text(vo, "goodId"), 20)
-        if not entp.isdigit() or not good.isdigit():
+        if ID_RE.fullmatch(entp) is None or ID_RE.fullmatch(good) is None:
             raise fail("KCA", "invalid_response")
         observed_on = parse_date(
             "KCA", clean_text("KCA", _text(vo, "goodInspectDay"), 8), compact=True

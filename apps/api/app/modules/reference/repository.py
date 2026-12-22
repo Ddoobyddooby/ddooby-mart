@@ -41,13 +41,15 @@ def insert_log(conn: Conn, source: str, origin: str, requested_by: uuid.UUID) ->
 
 def finish_ok(
     conn: Conn, log_id: uuid.UUID, observed_on: date, total: int, inserted: int, updated: int
-) -> None:
-    conn.execute(
+) -> bool:
+    """이 기록이 아직 RUNNING일 때만 SUCCEEDED로. 바꾸지 못하면(만료로 이미 FAILED 등) False."""
+    cur = conn.execute(
         "update app.source_sync_logs set status = 'SUCCEEDED', observed_on = %s, item_count = %s,"
         " inserted_count = %s, updated_count = %s, unchanged_count = %s, finished_at = now()"
         " where id = %s and status = 'RUNNING'",
         (observed_on, total, inserted, updated, total - inserted - updated, log_id),
     )
+    return cur.rowcount == 1
 
 
 def finish_failed(conn: Conn, log_id: uuid.UUID, error_code: str) -> None:

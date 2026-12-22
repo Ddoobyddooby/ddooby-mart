@@ -236,6 +236,32 @@ def test_save_failure_keeps_previous_values(
 # ───────────────────────────── 동시 실행·만료 ─────────────────────────────
 
 
+def test_late_finish_after_expiry_does_not_overwrite_prices(
+    make_client: MakeClient, migration_connect: Connect
+) -> None:
+    # 외부 호출이 끝나기 전에 다른 수집이 이 기록을 FAILED expired로 바꾼 상황(10분 만료 경합).
+    # 늦게 끝난 저장은 전부 롤백되고, 만료 판정과 기존 값이 그대로 남아야 한다
+    class ExpiredMeanwhile(MockSource):
+        def fetch(self, params: Any) -> list[Observation]:
+            with migration_connect() as conn:
+                conn.execute(
+                    "update app.source_sync_logs set status = 'FAILED', error_code = 'expired',"
+                    " finished_at = now() where origin = 'mock' and status = 'RUNNING'"
+                )
+            return super().fetch(params)
+
+    sync(make_client(sources=kamis([obs("a", price=1000)])))
+    late = ExpiredMeanwhile("KAMIS", [[obs("a", price=2000), obs("b", price=3000)]])
+
+    log = sync(make_client(sources={"KAMIS": late}))
+
+    assert (log["status"], log["error_code"]) == ("FAILED", "expired")
+    with migration_connect() as conn:
+        prices = conn.execute("select price from app.reference_prices").fetchall()
+    assert prices == [(1000,)]  # 갱신·새 품목 모두 롤백
+    assert count(migration_connect, "reference_items") == 1
+
+
 def running_log(
     migration_connect: Connect, ref_admin: uuid.UUID, age: str = "0 seconds"
 ) -> uuid.UUID:

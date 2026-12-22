@@ -47,6 +47,10 @@ SOURCES: dict[str, Source] = {"kamis": "KAMIS", "kca": "KCA"}
 RUNNING_INDEX = "source_sync_logs_one_running"
 
 
+class Superseded(Exception):
+    """저장하려는 수집 기록이 더는 RUNNING이 아니다(10분 만료로 FAILED expired가 됨)."""
+
+
 @dataclass(frozen=True)
 class Registry:
     """설정에서 만든 출처 목록. `origin`은 이 서버가 읽고 쓰는 자료의 종류(live·mock)."""
@@ -120,9 +124,12 @@ def _save(
             )
             inserted += outcome == "inserted"
             updated += outcome == "updated"
-        repository.finish_ok(
+        # 기록을 SUCCEEDED로 바꾸지 못하면(이미 만료) 이 트랜잭션의 upsert를 모두 롤백한다.
+        # 늦게 끝난 수집이 값을 덮지 못하게 하고, 만료 판정(FAILED expired)은 그대로 둔다
+        if not repository.finish_ok(
             conn, log_id, max(o.observed_on for o in ordered), len(ordered), inserted, updated
-        )
+        ):
+            raise Superseded
 
 
 def sync(
@@ -150,6 +157,8 @@ def sync(
     if failure is None:
         try:
             _save(connect, source, registry.origin, log_id, found)
+        except Superseded:
+            logger.warning("reference_sync_superseded source=%s", source)
         except AppError:
             raise  # DB 연결 불가 등: RUNNING이 남으면 10분 뒤 만료된다
         except psycopg.Error as exc:

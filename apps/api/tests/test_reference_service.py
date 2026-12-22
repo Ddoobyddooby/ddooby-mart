@@ -49,6 +49,7 @@ class Store:
         default_factory=dict[tuple[str, str, str, date], int]
     )
     fail_save: Exception | None = None
+    superseded: bool = False  # finish_ok가 0행(기록이 이미 만료됨)
     calls: list[str] = field(default_factory=list[str])
 
 
@@ -92,7 +93,10 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Store:
 
     def finish_ok(
         conn: Any, log_id: uuid.UUID, on: date, total: int, inserted: int, updated: int
-    ) -> None:
+    ) -> bool:
+        if s.superseded:
+            s.logs[log_id].update(status="FAILED", error_code="expired")
+            return False
         s.logs[log_id].update(
             status="SUCCEEDED",
             observed_on=on,
@@ -102,8 +106,10 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Store:
             unchanged_count=total - inserted - updated,
             finished_at=datetime.now(UTC),
         )
+        return True
 
     def finish_failed(conn: Any, log_id: uuid.UUID, code: str) -> None:
+        s.calls.append("finish_failed")
         s.logs[log_id].update(status="FAILED", error_code=code, finished_at=datetime.now(UTC))
 
     def expire_stale(*args: object) -> None:
@@ -225,6 +231,17 @@ def test_save_failure_marks_log_failed_with_save_failed(store: Store) -> None:
     log = run("kamis", MockSource("KAMIS", [[obs("a")]]))
 
     assert (log["status"], log["error_code"]) == ("FAILED", "save_failed")
+
+
+def test_expired_log_keeps_expired_verdict_and_is_not_overwritten(store: Store) -> None:
+    # 저장 트랜잭션이 끝나기 전에 다른 수집이 이 기록을 FAILED expired로 바꿨다(10분 만료).
+    # 저장은 롤백(실제 롤백은 tests/db가 확인)하고, save_failed로 덮어쓰지 않는다
+    store.superseded = True
+
+    log = run("kamis", MockSource("KAMIS", [[obs("a")]]))
+
+    assert (log["status"], log["error_code"]) == ("FAILED", "expired")
+    assert "finish_failed" not in store.calls
 
 
 def test_db_unavailable_during_save_propagates(

@@ -1143,7 +1143,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `mock`(로컬·테스트에서 명시) | 외부 호출 없는 결정적 응답(`[Mock]` 이름, `origin=mock`). 조회도 mock 자료만 |
 | `live` + 출처별 키 | KAMIS는 `KAMIS_API_KEY`·`KAMIS_API_ID` **둘 다**, KCA는 `KCA_API_KEY`가 있어야 그 출처가 켜진다. 없으면 그 출처만 503(**mock으로 대신하지 않는다**) |
 
-키는 서버 환경변수로만 읽고(`SecretStr`) 요청 URL 쿼리로만 보낸다(웹 번들·`NEXT_PUBLIC_*`·응답·로그·기록에 없음). 요청은 **HTTPS만**, 리다이렉트를 따르지 않고, 자동 재시도 없음(읽기 20초·연결 5초). KCA 키는 포털의 **Decoding 키**를 쓴다(Encoding 키는 이중 인코딩된다).
+키는 서버 환경변수로만 읽고(`SecretStr`) 요청 URL 쿼리로만 보낸다(웹 번들·`NEXT_PUBLIC_*`·응답·로그·기록에 없음). 요청은 **HTTPS만**, 리다이렉트를 따르지 않고, 자동 재시도 없음(읽기 20초·연결 5초, 요청 전체 30초 — 청크 사이에서 검사해 최악 약 50초). 본문은 스트림으로 읽고 5MB를 넘는 순간 끊는다(`invalid_response`), 전체 시간을 넘으면 `timeout`. KCA 키는 포털의 **Decoding 키**를 쓴다(Encoding 키는 이중 인코딩된다).
 
 ### 5.10.3 엔드포인트(모두 관리자)
 
@@ -1156,7 +1156,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 - 수집 요청 검사(422, 외부 호출·상태 변경 전): **KAMIS**는 본문 값을 받지 않는다. **KCA**는 `inspect_day`(필수, **금요일**, 오늘(KST) 이전)와 `entp_id`·`good_id` 중 하나 이상(숫자)
 - **수집이 실패해도 HTTP는 200**이고 `SyncLog.status = FAILED`·`error_code`가 결과다(관리자 화면이 사유를 본다). `error_code`: `timeout`·`network_error`·`auth_error`·`rate_limit`·`upstream_error`·`invalid_response`·`empty_response`·`save_failed`·`expired`. 응답 원문·키·URL은 어디에도 없다
-- 같은 출처를 동시에 수집하면 두 번째는 409 `sync_in_progress`(외부 호출 없음). 비정상 종료로 `RUNNING`이 남아도 10분이 지나면 다음 수집이 `FAILED expired`로 정리한다
+- 같은 출처를 동시에 수집하면 두 번째는 409 `sync_in_progress`(외부 호출 없음). 비정상 종료로 `RUNNING`이 남아도 10분이 지나면 다음 수집이 `FAILED expired`로 정리한다. 만료된 수집이 늦게 저장을 끝내면 그 저장은 **전부 롤백**되고 기록은 `FAILED expired` 그대로다(기존 값 보존)
 - 아직 수집된 적이 없으면 목록은 빈 배열이다(빈 상태). 외부 실패는 저장값을 지우거나 덮어쓰지 않아 **마지막으로 성공한 기준일 값이 그대로 조회된다**
 
 ### 5.10.4 수집 순서
@@ -1170,7 +1170,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 | | KAMIS `dailySalesList`(최근일자 도·소매가격, 문서 boardno=6) | KCA `getProductPriceInfoSvc`(생필품 가격 정보 조회, data.go.kr 15158701) |
 |---|---|---|
-| 요청 | `p_cert_key`·`p_cert_id`·`p_returntype=json` | `serviceKey`·`goodInspectDay`(YYYYMMDD, 매주 금요일)·`entpId`/`goodId` 중 하나 이상 |
+| 요청 | `p_cert_key`·`p_cert_id`·`p_returntype=json` | `serviceKey`·`goodInspectDay`(YYYYMMDD, 매주 금요일)·`entpId`/`goodId` 중 하나 이상(응답의 두 ID도 ASCII 숫자 1~20자리만 인정) |
 | 응답 | JSON, 행: `product_cls_code`(01 소매·02 도매)·`productno`·`productName`·`unit`·`lastest_date`·`dpr1`·`result_code`(000 성공) | XML: `resultCode`·`resultMsg`·`result/iros.openapi.service.vo.goodPriceVO`(`goodInspectDay`·`entpId`·`goodId`·`goodPrice`·`plusoneYn`·`goodDcYn`·`goodDcStartDay`·`goodDcEndDay`) |
 | 범위 | 소매·도매(`retail`·`wholesale`) | **점포별**(`store-<entpId>`), 점포 값을 합치지 않는다 |
 | 기준일 | `lastest_date`(`YYYY-MM-DD`만 인정, 오늘(KST) 이후 거부) | `goodInspectDay`(요청한 날짜와 다르면 거부) |

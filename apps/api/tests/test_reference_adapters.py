@@ -4,15 +4,17 @@
 실제 공공 API 응답으로 검증한 것이 아니다: 응답 형태는 공식 문서의 필드 목록에서 만든 모의 본문이다.
 """
 
+import itertools
 import json
 import logging
+from collections.abc import Iterable, Iterator
 from datetime import date, timedelta
 from typing import Any
 
 import httpx2
 import pytest
 
-from app.modules.reference import kamis, kca
+from app.modules.reference import kamis, kca, provider
 from app.modules.reference.kamis import KamisSource
 from app.modules.reference.kca import KcaSource
 from app.modules.reference.provider import (
@@ -210,6 +212,71 @@ def test_source_repr_hides_keys() -> None:
     assert KEY not in repr(KcaSource(KEY))
 
 
+class Stream(httpx2.SyncByteStream):
+    """보낸 청크 수와 닫힘을 기록하는 응답 본문."""
+
+    def __init__(self, chunks: Iterable[bytes]) -> None:
+        self.chunks = chunks
+        self.sent = 0
+        self.closed = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self.chunks:
+            self.sent += 1
+            yield chunk
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def streaming(stream: Stream) -> httpx2.MockTransport:
+    return httpx2.MockTransport(lambda request: httpx2.Response(200, stream=stream))
+
+
+def test_endless_body_is_cut_at_the_size_limit_without_reading_it_all(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stream = Stream(itertools.repeat(b"x" * 1_000_000))  # 끝없이 오는 본문
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(ReferenceFailure) as info:
+        KamisSource(KEY, ID, streaming(stream)).fetch(FetchParams())
+
+    assert info.value.code == "invalid_response"
+    assert stream.sent == 6 and stream.closed  # 5MB를 넘긴 청크에서 끊고 스트림을 닫는다
+    assert KEY not in caplog.text and info.value.__cause__ is None
+
+
+def test_slow_trickle_hits_the_total_deadline(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    ticks = itertools.count(0.0, 7.0)  # 청크마다 7초가 지나는 것처럼(단계별 read 20초는 안 넘음)
+    monkeypatch.setattr(provider.time, "monotonic", lambda: next(ticks))
+    stream = Stream(itertools.repeat(b"{"))
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(ReferenceFailure) as info:
+        KcaSource(KEY, streaming(stream)).fetch(FetchParams(DAY, "1"))
+
+    assert info.value.code == "timeout"
+    assert stream.closed and stream.sent < 10  # 전체 30초에서 끊는다
+    assert KEY not in caplog.text and "serviceKey" not in caplog.text
+
+
+def test_body_in_many_chunks_under_limits_is_read_whole() -> None:
+    raw = body([row()])
+    stream = Stream([raw[i : i + 7] for i in range(0, len(raw), 7)])
+
+    got = KamisSource(KEY, ID, streaming(stream)).fetch(FetchParams())
+
+    assert len(got) == 1 and stream.closed
+
+
+def test_total_deadline_is_well_under_the_running_expiry() -> None:
+    worst = provider.TOTAL_SECONDS + (provider.TIMEOUT.read or 0)
+    assert worst <= 60 < 10 * 60
+
+
 def test_oversized_body_is_rejected() -> None:
     _, transport = capture(content=b" " * 5_000_001)
 
@@ -281,6 +348,11 @@ def test_kca_parses_per_store_prices_and_keeps_flags_separate() -> None:
         (xml(vo(goodPrice="12.5")), "invalid_response"),
         (xml(vo(goodPrice=None)), "invalid_response"),
         (xml(vo(entpId="abc")), "invalid_response"),
+        (xml(vo(goodId="\uff11\uff12\uff13")), "invalid_response"),  # 전각 숫자
+        (xml(vo(entpId="\u00b2")), "invalid_response"),  # 위첨자 숫자
+        (xml(vo(goodId="\u0661\u0662\u0663")), "invalid_response"),  # 아랍 숫자
+        (xml(vo(goodId="1" * 21)), "invalid_response"),  # 21자리
+        (xml(vo(entpId="1" * 21)), "invalid_response"),
         (xml(vo(goodDcYn="y")), "invalid_response"),
         (xml(vo(goodDcYn=None)), "invalid_response"),
         (xml(vo(plusoneYn="")), "invalid_response"),
@@ -316,6 +388,12 @@ def test_kca_parses_per_store_prices_and_keeps_flags_separate() -> None:
 )
 def test_kca_rejects_unknown_or_unclear_responses(raw: bytes, code: str) -> None:
     assert failed(lambda: kca.parse(raw, DAY)) == code
+
+
+def test_kca_accepts_ascii_ids_up_to_20_digits() -> None:
+    got = kca.parse(xml(vo(entpId="1" * 20, goodId="9" * 20)), DAY)
+
+    assert got[0].item_key == "9" * 20 and got[0].scope_code == "store-" + "1" * 20
 
 
 def test_kca_one_bad_row_rejects_all() -> None:

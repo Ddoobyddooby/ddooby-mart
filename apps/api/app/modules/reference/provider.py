@@ -15,6 +15,7 @@ provider는 **한 번의 수집 호출**만 한다: 요청 → `Observation` 목
 
 import logging
 import re
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -40,6 +41,10 @@ FailureCode = Literal[
 ]
 
 TIMEOUT = httpx2.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)
+# 단계별 제한(TIMEOUT)만으로는 조금씩 계속 흘리는 응답의 전체 시간에 상한이 없다.
+# 요청 전체 상한을 따로 둔다(RUNNING 만료 10분·배포 프록시 제한보다 충분히 짧게).
+# 청크 사이에서 검사하므로 최악은 TOTAL_SECONDS + read(20초)
+TOTAL_SECONDS = 30.0
 MAX_BODY_BYTES = 5_000_000
 MAX_PRICE_WON = 100_000_000
 
@@ -105,12 +110,18 @@ def fail(source: Source, code: FailureCode, status: int | None = None) -> Refere
 def http_get(
     source: Source, url: str, params: dict[str, str], transport: httpx2.BaseTransport | None
 ) -> bytes:
-    """GET 한 번. 200이 아니거나 너무 크면 실패. 예외에 요청 URL이 들어 있을 수 있어 잇지 않는다."""
+    """GET 한 번. 200이 아니면 실패. 본문은 스트림으로 읽으며 크기(`MAX_BODY_BYTES`)·전체 시간
+    (`TOTAL_SECONDS`)을 넘는 순간 끊는다(넘친 본문을 메모리에 다 올리지 않는다). 예외에 요청 URL이
+    들어 있을 수 있어 잇지 않는다."""
     if not url.startswith("https://"):
         raise fail(source, "upstream_error")
+    deadline = time.monotonic() + TOTAL_SECONDS
+    body = bytearray()
     try:
-        with httpx2.Client(timeout=TIMEOUT, transport=transport, follow_redirects=False) as client:
-            response = client.get(url, params=params)
+        with (
+            httpx2.Client(timeout=TIMEOUT, transport=transport, follow_redirects=False) as client,
+            client.stream("GET", url, params=params) as response,
+        ):
             status = response.status_code
             if status in (401, 403):
                 raise fail(source, "auth_error", status)
@@ -118,16 +129,19 @@ def http_get(
                 raise fail(source, "rate_limit", status)
             if status != 200:
                 raise fail(source, "upstream_error", status)
-            body = response.content
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_BODY_BYTES:
+                    raise fail(source, "invalid_response")
+                if time.monotonic() > deadline:
+                    raise fail(source, "timeout")
     except ReferenceFailure:
         raise
     except httpx2.TimeoutException:
         raise fail(source, "timeout") from None
     except httpx2.HTTPError:
         raise fail(source, "network_error") from None
-    if len(body) > MAX_BODY_BYTES:
-        raise fail(source, "invalid_response")
-    return body
+    return bytes(body)
 
 
 _PRICE_RE = re.compile(r"[0-9]{1,3}(,[0-9]{3})+|[0-9]+")
