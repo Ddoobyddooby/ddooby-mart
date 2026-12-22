@@ -21,6 +21,8 @@ const isTextOrNull = (v: unknown) => v === null || isText(v);
 const isCount = (v: unknown, min: number) => Number.isInteger(v) && (v as number) >= min;
 const isPositive = (v: unknown) => typeof v === "string" && v.length <= 40 && /^\d+(\.\d+)?$/.test(v) && /[1-9]/.test(v);
 const isWon = (v: unknown) => isPositive(v) && !(v as string).includes(".");
+/** 서버가 소수 두 자리로 반올림한 단가. 양수도 0.00이 될 수 있어 0을 허용한다(contract 1.1, 재리뷰 S2-R1-1). */
+const isUnitValue = (v: unknown) => typeof v === "string" && v.length <= 40 && /^\d+\.\d{2}$/.test(v);
 const isTime = (v: unknown): v is string =>
   typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/.test(v) && !Number.isNaN(Date.parse(v));
 const isKeyOf = (labels: object, v: unknown) => typeof v === "string" && Object.hasOwn(labels, v);
@@ -47,7 +49,7 @@ function validOffer(o: unknown, asOf: number): o is Offer {
   const { unit_price: unit, store, product: p } = o;
   return (
     isText(o.price_id) && isKeyOf(TYPES, o.price_type) && isWon(o.sale_price) && validTerms(o) &&
-    (unit === null || (isObj(unit) && isPositive(unit.value) && isPositive(unit.base_quantity) && isKeyOf(UNIT_LABELS, unit.base_unit))) &&
+    (unit === null || (isObj(unit) && isUnitValue(unit.value) && isPositive(unit.base_quantity) && isKeyOf(UNIT_LABELS, unit.base_unit))) &&
     isTime(o.valid_from) && isTime(o.valid_until) && isTime(o.display_until) && isTime(o.observed_at) &&
     Date.parse(o.valid_from) < Date.parse(o.valid_until) &&
     // 이미 지난 가격을 유효하다고 준 응답은 믿지 않는다(같은 밀리초는 허용)

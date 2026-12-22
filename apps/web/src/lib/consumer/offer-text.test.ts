@@ -21,6 +21,8 @@ describe("규격·단위가격", () => {
   it("단위가격은 서버 값을 그대로, 없으면 null", () => {
     expect(unitPriceText({ value: "249.00", base_quantity: "100", base_unit: "g" })).toBe("100g당 249원");
     expect(unitPriceText({ value: "1833.33", base_quantity: "1", base_unit: "ea" })).toBe("1개당 1,833.33원");
+    expect(unitPriceText({ value: "0.01", base_quantity: "100", base_unit: "g" })).toBe("100g당 0.01원");
+    expect(unitPriceText({ value: "0.00", base_quantity: "100", base_unit: "g" })).toBe("100g당 0.01원 미만"); // 0원이 아니다
     expect(unitPriceText(null)).toBeNull();
     expect(unitPriceText({ value: "NaN", base_quantity: "1", base_unit: "ea" })).toBeNull();
   });

@@ -30,10 +30,11 @@ export function productText(product: Offer["product"]): string {
   return [product.brand, product.origin, specText(product)].filter(Boolean).join(" · ");
 }
 
-/** "100g당 249원". 소수부가 0뿐이면 뗀다. 단위가격이 없으면 null */
+/** "100g당 249원". 소수부가 0뿐이면 뗀다. 0.00은 반올림된 양수라 "0.01원 미만"으로 적는다. 단위가격이 없으면 null */
 export function unitPriceText(unit: Offer["unit_price"]): string | null {
   const value = unit && formatDecimal(unit.value.replace(/\.0+$/, ""));
-  return unit && value ? `${amount(unit.base_quantity, unit.base_unit)}당 ${value}원` : null;
+  if (!unit || !value) return null;
+  return `${amount(unit.base_quantity, unit.base_unit)}당 ${value === "0" ? "0.01원 미만" : `${value}원`}`;
 }
 
 export type ConditionText = {

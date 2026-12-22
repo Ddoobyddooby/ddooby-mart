@@ -38,12 +38,23 @@ describe("응답 검사", () => {
     expect(parseOfferPage(page(ok))?.items).toHaveLength(ok.length);
   });
 
+  it("0.01원에 못 미쳐 0.00으로 반올림된 단가도 정상이다(재리뷰 S2-R1-1)", () => {
+    const unit = (value: string) => ({ value, base_quantity: "100", base_unit: "g" as const });
+    const items = [offer({ price_type: "CLEARANCE", sale_price: "1", unit_price: unit("0.00") }), offer({ unit_price: unit("0.01") }), offer()];
+    expect(parseOfferPage(page(items))?.items).toHaveLength(3);
+  });
+
   const { store, product } = offer();
   it.each<[string, Record<string, unknown>]>([
     ["빈 단위가격", { unit_price: {} }],
     ["숫자 아닌 단위가격", { unit_price: { value: "NaN", base_quantity: "1", base_unit: "g" } }],
     ["단위가격 누락", { unit_price: undefined }],
-    ["모르는 단위", { unit_price: { value: "1", base_quantity: "1", base_unit: "constructor" } }],
+    ["음수 단위가격", { unit_price: { value: "-0.01", base_quantity: "1", base_unit: "g" } }],
+    ["소수 두 자리가 아닌 단위가격", { unit_price: { value: "0", base_quantity: "1", base_unit: "g" } }],
+    ["숫자형 단위가격", { unit_price: { value: 0, base_quantity: "1", base_unit: "g" } }],
+    ["기준 수량 0", { unit_price: { value: "0.00", base_quantity: "0", base_unit: "g" } }],
+    ["단가 0.00에 판매가 0원", { sale_price: "0", unit_price: { value: "0.00", base_quantity: "100", base_unit: "g" } }],
+    ["모르는 단위", { unit_price: { value: "1.00", base_quantity: "1", base_unit: "constructor" } }],
     ["숫자형 금액", { sale_price: 990 }],
     ["0원", { sale_price: "0" }],
     ["음수", { sale_price: "-1" }],
