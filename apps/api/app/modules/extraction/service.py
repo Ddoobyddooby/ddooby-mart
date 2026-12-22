@@ -26,7 +26,9 @@ from typing import get_args
 
 import psycopg
 
+from app.core.cursor import decode_cursor
 from app.core.errors import DEFAULT_MESSAGES, AppError, ErrorDetail
+from app.core.listing import page
 from app.db.connection import Conn, Row
 from app.db.integrity import transient_errors
 from app.modules.collection import repository as collections
@@ -508,6 +510,50 @@ def read_snapshot(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
     }
 
 
-def usage(conn: Conn, budget: Budget | None) -> dict[str, object]:
-    row = repository.current_usage(conn, clock())
-    return {**row, "budget_micro": None if budget is None else budget.limit_micro}
+ATTEMPT_CURSOR = "admin-extraction-attempts"
+
+
+def _future_month() -> AppError:
+    detail = ErrorDetail(
+        loc=["query", "month"],
+        message="아직 오지 않은 달은 조회할 수 없습니다.",
+        type="future_month",
+    )
+    return AppError(422, "VALIDATION_ERROR", "입력값이 올바르지 않습니다.", [detail])
+
+
+def usage(conn: Conn, budget: Budget | None, month: str | None = None) -> dict[str, object]:
+    """월 비용 요약(5.15). 한 스냅샷(repeatable read)에서 원장·모델별·시도 수를 읽는다.
+
+    `month`는 `YYYY-MM`(라우터가 형식 검사). 생략하면 이번 KST 달, 미래 달은 422. 지난달은 그때의
+    한도를 저장하지 않으므로 `budget_micro`가 null이다."""
+    with transient_errors(), conn.transaction():
+        conn.execute("set transaction isolation level repeatable read, read only")
+        current = repository.kst_month(conn, clock())
+        target = current if month is None else date(int(month[:4]), int(month[5:]), 1)
+        if target > current:
+            raise _future_month()
+        ledger = repository.month_usage(conn, target)
+        models = repository.model_usage(conn, target)
+        attempts = repository.attempt_counts(conn, target)
+    is_current = target == current
+    return {
+        "month": target.strftime("%Y-%m"),
+        "is_current": is_current,
+        "budget_micro": budget.limit_micro if budget is not None and is_current else None,
+        **ledger,
+        "models": models,
+        "attempts": attempts,
+    }
+
+
+def list_attempts(
+    conn: Conn, outcome: str | None, cursor: str | None, limit: int
+) -> tuple[list[Row], str | None]:
+    after = None
+    if cursor:
+        at, attempt_id = decode_cursor(cursor, ATTEMPT_CURSOR, ["timestamp", "uuid"])
+        assert isinstance(at, datetime) and isinstance(attempt_id, uuid.UUID)
+        after = (at, attempt_id)
+    rows = repository.list_attempts(conn, outcome, after, limit + 1)
+    return page(rows, limit, ATTEMPT_CURSOR, lambda r: [r["started_at"], r["id"]])

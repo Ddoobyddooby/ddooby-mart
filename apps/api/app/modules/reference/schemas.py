@@ -57,6 +57,20 @@ class SyncLog(BaseModel):
     finished_at: UtcTimestamp | None
 
 
+class SourceStatus(BaseModel):
+    source: Literal["KAMIS", "KCA"]
+    attribution: str = Field(description="출처 표시")
+    enabled: bool = Field(description="서버 설정상 수집 가능 여부(키·REFERENCE_PROVIDER)")
+    last_success: SyncLog | None = Field(description="지금 origin의 마지막 성공. 없으면 null")
+    last_attempt: SyncLog | None = Field(
+        description="지금 origin의 마지막 시도(진행 중·실패 포함). 없으면 null"
+    )
+
+
+class SourceStatusList(BaseModel):
+    items: list[SourceStatus] = Field(description="KAMIS·KCA 항상 2건")
+
+
 class ReferenceItem(BaseModel):
     id: uuid.UUID
     source: Literal["KAMIS", "KCA"]

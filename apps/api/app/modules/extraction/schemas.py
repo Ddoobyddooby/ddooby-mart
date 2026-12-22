@@ -129,10 +129,59 @@ class AttemptRef(BaseModel):
     )
 
 
+class ModelUsage(BaseModel):
+    model: str
+    settled_calls: int = Field(description="정산한 호출 수(결과 불명 포함)")
+    pending_calls: int = Field(description="정산 전 호출 수(진행 중·승인한 대체 호출)")
+    released_calls: int = Field(description="보내지 않아 예약을 해제한 호출 수")
+    input_tokens: int = Field(description="실제 토큰을 아는 호출만 더한 입력 토큰")
+    output_tokens: int = Field(description="실제 토큰을 아는 호출만 더한 출력 토큰")
+    used_micro: int = Field(description="정산한 사용액. 모델 합계 = 원장 used_micro")
+    reserved_micro: int = Field(description="정산 전 예약. 모델 합계 = 원장 reserved_micro")
+
+
+class AttemptCounts(BaseModel):
+    total: int = Field(description="그 달에 귀속된 시도 수(Mock 포함)")
+    called: int = Field(description="외부 호출까지 간 시도")
+    succeeded: int = Field(description="검수 대기까지 간 시도")
+    failed: int
+    running: int = Field(description="끝나지 않은 시도(처리 중·결과 불명)")
+
+
 class AiUsage(BaseModel):
     month: str = Field(description="KST 달력 월 YYYY-MM")
+    is_current: bool = Field(description="이번 KST 달인지")
     budget_micro: int | None = Field(
-        description="월 한도(micro-USD). OpenAI 경로의 유효한 설정이 없으면 null(그때 실호출 503)"
+        description=(
+            "월 한도(micro-USD). OpenAI 경로의 유효한 설정이 없으면 null(그때 실호출 503). "
+            "지난달은 그때의 한도를 저장하지 않으므로 null"
+        )
     )
     reserved_micro: int = Field(description="정산 전 예약 합계(결과 불명·만료 시도 포함)")
     used_micro: int = Field(description="정산한 사용액")
+    unknown_micro: int = Field(
+        description="정산했지만 실제 토큰을 몰라 예약액을 사용으로 본 금액(used_micro에 포함)"
+    )
+    models: list[ModelUsage] = Field(description="모델 이름순")
+    attempts: AttemptCounts
+
+
+class AttemptLog(BaseModel):
+    id: uuid.UUID
+    collection_id: uuid.UUID
+    collection_type: Literal["FLYER", "RECEIPT", "PRICE_TAG"]
+    store_name: str = Field(description="수집 마트의 현재 이름")
+    collection_status: CollectionStatus
+    is_current: bool = Field(description="수집의 현재(또는 마지막) 시도인지")
+    started_at: UtcTimestamp
+    finished_at: UtcTimestamp | None
+    called: bool
+    outcome: Literal["PENDING_REVIEW", "FAILED"] | None = Field(description="처리 중이면 null")
+    failure_reason: ExtractionFailure | None
+    extraction_model: str | None
+    cost_micro: int | None = Field(
+        description="정산한 호출의 합(대체 호출 포함). 정산한 호출이 없으면 null(0원이 아니다)"
+    )
+
+
+AttemptOutcomeFilter = Literal["PENDING_REVIEW", "FAILED", "RUNNING"]

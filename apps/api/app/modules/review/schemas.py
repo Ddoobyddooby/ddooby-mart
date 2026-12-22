@@ -1,11 +1,11 @@
-"""검수·공개 API 요청·응답 (T16·T17, docs/api/contract.md 5.12·5.13절).
+"""검수·공개 API 요청·응답 (T16·T17, docs/api/contract.md 5.12·5.13절)와 검수 이력(T19, 5.15).
 
 품목 응답은 추출 결과와 같은 모양이다.
 """
 
 import uuid
 from datetime import date
-from typing import Annotated, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -25,6 +25,7 @@ from app.core.fields import (
     QuantityIn,
     ShortText,
     TimestampIn,
+    UtcTimestamp,
     clean_text,
 )
 from app.modules.extraction.output import ITEM_FIELDS, MAX_INT32, MAX_ITEMS
@@ -145,3 +146,24 @@ class CollectionComplete(CreateModel):
             "빠진 품목이 있으면 409 open_item"
         ),
     )
+
+
+ReviewAction = Literal[
+    "EDIT", "SELECT_PRODUCT", "HOLD", "REJECT", "APPROVE", "REOPEN", "COLLECTION_REJECT"
+]
+
+
+class ReviewLog(BaseModel):
+    id: uuid.UUID
+    seq: int = Field(description="일어난 순서(같은 시각의 이력도 구분). 목록은 seq 최신순")
+    item_id: uuid.UUID | None = Field(description="수집 반려(COLLECTION_REJECT)는 null")
+    item_no: int | None
+    item_name: str | None = Field(description="품목의 현재 product_name")
+    admin_name: str
+    action: ReviewAction
+    before_values: dict[str, Any] = Field(description="바뀐 열의 이전 값(처음 고칠 때는 AI 원값)")
+    after_values: dict[str, Any]
+    product_names: dict[str, str | None] = Field(
+        description="전/후 값의 matched_product_id에 나온 상품 id → 현재 이름(없으면 null)"
+    )
+    created_at: UtcTimestamp
