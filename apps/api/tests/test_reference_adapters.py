@@ -1,4 +1,4 @@
-"""참고 시세 어댑터 (T18, docs/api/contract.md 5.10절). 실제 네트워크 없이 httpx2 MockTransport로
+"""참고 시세 어댑터 (T18, docs/api/contract.md 5.11절). 실제 네트워크 없이 httpx2 MockTransport로
 요청을 캡처하고 실제 파서까지 통과시킨다. 문서에 없는 구조·값은 거부(기존 값 보존)한다.
 
 실제 공공 API 응답으로 검증한 것이 아니다: 응답 형태는 공식 문서의 필드 목록에서 만든 모의 본문이다.

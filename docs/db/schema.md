@@ -636,7 +636,7 @@ migration `20261223090000_t14b_storage_cleanup.sql`. 동작은 [API 계약 5.9�
 
 ## 5.6 참고 시세: 수집 기록·참고 품목·참고 가격 (T18, 2026-12-22)
 
-migration `20261224090000_t18_reference_prices.sql`. 계약은 [contract 5.10절](../api/contract.md). 공공 값(참가격·KAMIS)은 지역 실판매가와 **섞지 않는다(BR-010)**: 세 표는 `price_records`·`price_sources`·`stores`·`store_products`·`products`와 FK가 없고 그쪽도 이 표를 참조하지 않는다(테스트 `test_reference_tables_have_no_link_to_regional_price_tables`). 표준 상품과의 매핑 열도 만들지 않는다(자동 매칭 금지, T27).
+migration `20261224090000_t18_reference_prices.sql`. 계약은 [contract 5.11절](../api/contract.md). 공공 값(참가격·KAMIS)은 지역 실판매가와 **섞지 않는다(BR-010)**: 세 표는 `price_records`·`price_sources`·`stores`·`store_products`·`products`와 FK가 없고 그쪽도 이 표를 참조하지 않는다(테스트 `test_reference_tables_have_no_link_to_regional_price_tables`). 표준 상품과의 매핑 열도 만들지 않는다(자동 매칭 금지, T27).
 
 | 표 | 열 | 규칙 |
 |---|---|---|

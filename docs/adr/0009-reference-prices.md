@@ -1,4 +1,4 @@
-# ADR-0008 · 공공 참고 시세의 저장과 조회 경계
+# ADR-0009 · 공공 참고 시세의 저장과 조회 경계
 
 - 상태 — 채택
 - 2026-12-22 · 제안 claude-1 · 기술 결정 codex-main · [T18](../TASKS.md) · [회고](../learning/T18-reference-prices.md)

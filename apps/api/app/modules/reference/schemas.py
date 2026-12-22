@@ -1,4 +1,4 @@
-"""참고 시세 스키마 (T18, docs/api/contract.md 5.10절). 공공 값은 지역 실판매가와 섞지
+"""참고 시세 스키마 (T18, docs/api/contract.md 5.11절). 공공 값은 지역 실판매가와 섞지
 않는다(BR-010)."""
 
 import uuid

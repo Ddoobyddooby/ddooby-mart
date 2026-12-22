@@ -27,7 +27,7 @@ pnpm db:start          # Docker 실행 중이어야 함. 처음엔 이미지 내
 `pnpm db:start` 출력의 키를 [.env.example](../.env.example)에 맞춰 `apps/web/.env.local`, `apps/api/.env`로 복사한다.
 AI 추출(T13)을 로컬에서 눌러 보려면 `apps/api/.env`에 `AI_PROVIDER=mock`을 명시한다(비우면 꺼짐 — 추출 요청이 503 `AI_UNAVAILABLE`). `openai`는 비용 예약(T14)·사용자 승인 전에는 쓰지 않는다.
 
-참고 시세 수집(T18)을 로컬에서 눌러 보려면 `apps/api/.env`에 `REFERENCE_PROVIDER=mock`을 명시한다(비우면 꺼짐 — 수집 요청이 503 `REFERENCE_UNAVAILABLE`). `live`는 `KAMIS_API_KEY`·`KAMIS_API_ID`·`KCA_API_KEY`와 사용자 승인이 있을 때만 쓴다. 실호출로 확인하지 못한 항목은 [contract 5.10.5](api/contract.md)에 있다.
+참고 시세 수집(T18)을 로컬에서 눌러 보려면 `apps/api/.env`에 `REFERENCE_PROVIDER=mock`을 명시한다(비우면 꺼짐 — 수집 요청이 503 `REFERENCE_UNAVAILABLE`). `live`는 `KAMIS_API_KEY`·`KAMIS_API_ID`·`KCA_API_KEY`와 사용자 승인이 있을 때만 쓴다. 실호출로 확인하지 못한 항목은 [contract 5.11.5](api/contract.md)에 있다.
 `apps/api/.env`의 `DATABASE_URL`은 API 로그인 역할을 먼저 만들어야 쓸 수 있다(3절 "DB 스키마·역할"). 만들기 전에는 `/health/ready`가 503이다.
 
 ## 3. 루트 명령 — 확인 결과

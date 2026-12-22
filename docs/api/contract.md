@@ -67,7 +67,7 @@
 | `SERVICE_UNAVAILABLE` | 503 기본 | 일시 장애 |
 | `DATABASE_UNAVAILABLE` | 503 | DB 장애를 모듈 경계에서 바꾼 것 |
 | `STORAGE_UNAVAILABLE` | 503 | Supabase Storage 장애·시간 초과·설정 없음을 모듈 경계에서 바꾼 것 (T11, 5.5절) |
-| `REFERENCE_UNAVAILABLE` | 503 | 참고 시세 수집이 꺼져 있거나 그 출처의 설정(키)이 없음. **상태를 바꾸기 전에** 낸다 (T18, 5.10절) |
+| `REFERENCE_UNAVAILABLE` | 503 | 참고 시세 수집이 꺼져 있거나 그 출처의 설정(키)이 없음. **상태를 바꾸기 전에** 낸다 (T18, 5.11절) |
 | `VERIFY_BUSY` | 503 | 이미지 처리(검증·가리기) 차례를 기다리다 시간 초과. `Retry-After: 5` (T11 리뷰 1차 5.5절, T12 5.6절) |
 
 새 5xx 코드는 이 표에 적고 `app.core.errors.register_error_codes()`로 등록한다.
@@ -97,7 +97,7 @@
 | 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
 | 429 | `RATE_LIMITED` | 빈도 제한 (PLAN 3.3, 구현 시점 미정) |
 | 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
-| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 5.7)·`REFERENCE_UNAVAILABLE`(참고 시세 수집 꺼짐·설정 부족, 5.10) |
+| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 5.7)·`REFERENCE_UNAVAILABLE`(참고 시세 수집 꺼짐·설정 부족, 5.11) |
 
 - 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다. 예외: T07 바코드·별칭 삭제(`DELETE /admin/products/{id}/barcodes/{barcode_id}`·`/aliases/{alias_id}`)는 204(5.2절).
 - 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
@@ -1124,18 +1124,83 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 보관 단계의 Storage 호출 중 행 잠금(5.9.1): 배포 Storage 지연 측정, 정리 실행이 겹칠 때 503 빈도 확인. 필요하면 잠금 조회에 `skip locked`(건너뛴 행은 `has_more`)를 더하거나 실행 단위 advisory lock으로 정리 실행끼리 직렬화 | R01 |
 | 기한 연장·검수 완료처럼 수집 행을 쓰는 새 경로가 보관 단계 잠금과 겹칠 때 503 대신 재시도할지, 기한 기록 뒤 가린 본 변경을 막을지(삭제 기록이 있으면 가린 본 변경 거부 등) 정하기 | T16·T17 |
 
-## 5.10 참고 시세: 참가격(KCA)·KAMIS 수동 수집 (T18, 2026-12-22 사용자 지정 + codex-main 기술 판단 A~E)
+## 5.10 매칭 추천 (T15, 2026-12-22 사용자 결정 + claude-main 확정)
+
+> 상태: 구현(2026-12-22, claude-2). 사용자 결정(TASKS T15): 규칙 기반만(AI 호출·비용 없음, 같은 입력이면 같은 결과), 확실할 때만 미리 선택(확정은 T16 관리자, BR-005), 충돌은 보류로 표시, 학습(라벨·별칭 등록)은 T17. claude-main 확정: 저장 없이 조회 때 계산, migration 없음, `pg_trgm` 미사용. 구현 `app/modules/matching/`(`rules.py` 순수 판정), 테스트 `tests/test_matching_rules.py`·`tests/db/test_matching_api.py`
+
+### 5.10.1 엔드포인트
+
+| 요청 | 성공 | 오류 |
+|---|---|---|
+| `GET /admin/collections/{id}/matches` | 200 `{collection_id, items}` | 401·403(관리자 공통) · 404 · 409 `not_reviewable`(`PENDING_REVIEW`가 아님 — UPLOADING·UPLOADED·PROCESSING·FAILED 등) · 503 `DATABASE_UNAVAILABLE` |
+
+- 읽기만 한다(행 잠금·쓰기 없음). 한 스냅샷(REPEATABLE READ, READ ONLY)에서 수집·품목·신호·상품을 읽는다. 쿼리는 4개로 품목 수와 무관하다(품목은 배열로 한 번에 넘긴다)
+- `items`: 품목(`collection_items`)마다 1개, `item_no` 순
+
+| 필드 | 뜻 |
+|---|---|
+| `item_id`, `item_no` | 품목 |
+| `decision` | `PRESELECTED` · `CANDIDATES` · `HOLD` · `NO_MATCH` |
+| `preselected_product_id` | `PRESELECTED`일 때만, 그 밖 null |
+| `hold_reasons` | `HOLD`일 때만(그 밖 빈 배열): `barcode_conflict` · `spec_mismatch_only` · `inactive_only` (이 순서) |
+| `barcode_excluded` | 품목 바코드를 신호에서 뺀 이유: `barcode_invalid`(형식·체크 숫자) · `barcode_restricted`(매장 내·쿠폰 번호). 바코드가 비었거나 신호로 쓴 경우 null(유효하지만 등록 상품이 없는 바코드도 null) |
+| `candidates` | 최대 5개. `product_id`·`name`·`brand`·`quantity`(숫자 문자열)·`quantity_unit`·`pack_count`·`active`(상품 실효 활성)·`store_product`(수집 마트의 마트별 상품 `{id, active}` — active는 매핑·상품 실효·마트·지역, 없으면 null)·`signals`·`spec` |
+
+### 5.10.2 신호
+
+강한 순(계층): ① `barcode` ② `store_label` ③ `name`·`alias`(같은 계층) ④ `partial`. 키는 모두 DB `app.product_text_key`(공백·대소문자·전각 무시, 5.2).
+
+1. `barcode`: 품목 바코드를 `clean_barcode` → `to_gtin`(형식·체크 숫자·매장 내 번호 검사, 5.2)으로 통과한 것만 `product_barcodes.gtin`과 비교. 실패하면 신호에서 빼고 `barcode_excluded`에 이유
+2. `store_label`: **그 수집의 마트**의 `store_products.store_label` 키 = 품목명 키(다른 마트 라벨은 신호가 아니다)
+3. `name`·`alias`: `products.name` 키 또는 `product_aliases.alias` 키 = 품목명 키
+4. `partial`: 품목명 키 ⊂ 상품명 키 또는 상품명 키 ⊂ 품목명 키(`strpos`, 같은 키는 `name`이라 제외). 별칭·라벨은 부분 일치를 보지 않는다
+
+- 품목명이 없거나 키가 빈 문자열이면 이름 신호(②~④)가 없다. 비활성 상품·매핑도 신호로 찾는다(후보에 `active: false`로 표시)
+- `signals`는 그 상품에 일치한 신호 전부(위 순서)
+
+### 5.10.3 규격(`spec`)
+
+- 품목과 상품 모두 수량·단위·입수가 있고 품목 수량·입수가 0보다 클 때만 비교, 아니면 `UNKNOWN`
+- 같은 단위면 수량 그대로, 다르면 g·kg / mL·L 환산(5.4 `CONVERTIBLE`). 환산된 수량과 입수가 모두 같으면 `MATCH`, 다르면 `MISMATCH`. 둘 다 환산할 수 있는데 차원이 다르면(g ↔ mL ↔ ea) `MISMATCH`. 단·망·팩·모르는 단위(예 `봉`)가 다른 단위와 만나면 비교할 수 없어 `UNKNOWN`
+- 입수는 따로 비교한다(120 g × 5 ≠ 600 g × 1)
+- 품목 `uncertain_fields`의 규격 필드는 **축별로** 반영한다(재리뷰 1 S2). 축 = 환산 수량(`quantity`·`quantity_unit`)과 입수(`pack_count`)이고, 그 축의 필드가 하나라도 불확실하면 그 축이 불확실하다. 확실한 축이 하나라도 다르면 `MISMATCH`(보류 판정에도 그대로 쓴다), 확실한 차이가 없고 불확실한 축이 있으면 `UNKNOWN`, 둘 다 확실하고 같으면 `MATCH`. 그래서 규격 필드가 하나라도 불확실하면 `MATCH`가 될 수 없고 미리 선택하지 않는다. 예(상품 500 g × 1): 500 g × 5에서 `quantity`만 불확실 → `MISMATCH`, 100 g × 1에서 `pack_count`만 불확실 → `MISMATCH`, 500 g × 5에서 `pack_count`만 불확실 → `UNKNOWN`. 값이 비었거나 단위를 비교할 수 없으면 불확실 표시와 관계없이 위 규칙대로 `UNKNOWN`
+
+### 5.10.4 순서와 판정
+
+- 후보 순서(결정적, BR-015 정신): 신호 계층 → 규격(MATCH > UNKNOWN > MISMATCH) → 상품 실효 활성 우선 → id. 보류 판정은 5개로 자르기 전 **모든** 후보로 한다
+- 후보 없음 → `NO_MATCH`
+- 보류(하나라도 있으면 `HOLD`, 미리 선택 없음):
+  - `barcode_conflict`: 바코드 상품이 있는데 그 상품에 `store_label`·`name`·`alias` 신호가 없거나(품목명이 있을 때 — **부분 일치만 있어도 불일치**로 본다: 부분 일치는 맛·용량이 다른 다른 상품일 때가 많다), 그 상품 규격이 `MISMATCH`
+  - `spec_mismatch_only`: 후보가 모두 `MISMATCH`
+  - `inactive_only`: 후보가 모두 상품 실효 비활성
+- 미리 선택(`PRESELECTED`): 1순위가 `barcode` 또는 `store_label` 계층, 규격 `MATCH`(UNKNOWN 안 됨), 상품 실효 활성, 수집 마트 매핑이 있으면 그 매핑도 실효 활성, 1순위 계층에 다른 상품이 없음(비활성 상품 포함), 품목명이 있음(바코드만으로는 이름 대조를 못 한다), 보류 아님, 그리고
+  - **불확실 표시 없음**(리뷰 1차 S1): `uncertain_fields`에 `product_name`이 있으면(라벨·이름 대조 근거) 미리 선택하지 않는다. 1순위가 `barcode` 계층인데 `barcode`가 있으면 미리 선택하지 않는다. 규격 필드가 불확실하면 규격이 `MATCH`가 될 수 없어 미리 선택하지 않는다(5.10.3). 판매가 등 매칭과 무관한 필드만 불확실하면 영향 없다
+  - **경쟁 라벨 없음**(리뷰 1차 S2): 1순위가 아닌 다른 상품이 상품 실효 활성이고, 수집 마트 매핑이 실효 활성이며, `store_label` 신호와 규격 `MATCH`를 함께 가지면 미리 선택하지 않는다(`CANDIDATES`, 보류 아님). 비활성 매핑·비활성 상품·규격 불일치 라벨은 막지 않는다. `name`·`alias`·`partial`만 있는 경쟁 상품도 막지 않는다(기존 순위 유지)
+- 그 밖 → `CANDIDATES`. 원산지·등급만 다른 동점 상품(같은 라벨 등)은 보류가 아니라 `CANDIDATES`
+- 결과는 추천일 뿐이다. 매칭 확정·저장은 T16(검수)·T17(공개·학습)
+
+### 5.10.5 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| 추천 화면, 관리자 확정·변경 | T16 |
+| 확정 매칭의 학습(마트 라벨·별칭 등록), 공개 때 마트별 상품 매핑 생성 | T17 |
+| 유사 검색(`pg_trgm` 등, 한글 로캘 확인), 짧은 품목명(1~2자)의 부분 일치 과다 — 전체 후보를 가져온 뒤 5개로 자르므로 조회 비용이 후보 수에 따라 늘 수 있다. 정밀도·성능 재검토 | T22 |
+| 이름 키 인덱스(지금은 상품·별칭·라벨 순차 비교 — 품목 500개 × 상품 수가 커지면 `EXPLAIN`으로 확인) | 운영 데이터 규모 확인 때 |
+| 실제 추출 결과로 정확도·오매칭 비율 측정 | T20 |
+
+## 5.11 참고 시세: 참가격(KCA)·KAMIS 수동 수집 (T18, 2026-12-22 사용자 지정 + codex-main 기술 판단 A~E)
 
 > 상태: 구현(2026-12-22, claude-1, 조율 codex-main). 범위: 관리자 수동 수집 → 전용 표 저장 → 관리자 조회. **공개 조회(`GET /products/{id}/reference`)·표준 상품 연결·UI·스케줄은 T27·T38 등 후속**이다. 구현 `app/modules/reference/`, migration `20261224090000_t18_reference_prices.sql`(schema 5.6), 테스트 `tests/test_reference_adapters.py`·`test_reference_service.py`·`tests/db/test_reference_api.py`
 
-### 5.10.1 원칙
+### 5.11.1 원칙
 
 - **공공 값은 지역 실판매가와 섞지 않는다(BR-010)**: 별도 표(`reference_items`·`reference_prices`)·별도 경로다. 가격 체크·비교·대표가·지역 통계는 이 표를 읽지 않고, 이 표는 `price_records`·`price_sources`·`stores`·`products`와 FK가 없다. 표준 상품 **자동 매칭 금지**(연결은 T27이 설계)
 - 응답마다 **출처(`attribution`)·관측 기준일(`observed_on`, 공공 API의 조사일)·범위(`scope_label`)**를 싣는다. 수집 시각(`collected_at`)과 다르다. 가격은 원 단위 정수 **문자열**(1.1절)
 - **실자료(`origin=live`)와 모의(`origin=mock`)는 섞지 않는다**: 같은 표에 두되 키·조회에 `origin`이 있어 `REFERENCE_PROVIDER=mock`일 때만 mock 자료가 보인다
 - 단위·기준일·범위·가격이 불명확하면 **임의 해석하지 않고 응답 전체를 거부**하고 기존 값을 그대로 둔다. HTTP 200을 정상으로 보지 않는다(본문의 결과 코드·구조를 검사)
 
-### 5.10.2 설정
+### 5.11.2 설정
 
 | 값 | 동작 |
 |---|---|
@@ -1143,9 +1208,9 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `mock`(로컬·테스트에서 명시) | 외부 호출 없는 결정적 응답(`[Mock]` 이름, `origin=mock`). 조회도 mock 자료만 |
 | `live` + 출처별 키 | KAMIS는 `KAMIS_API_KEY`·`KAMIS_API_ID` **둘 다**, KCA는 `KCA_API_KEY`가 있어야 그 출처가 켜진다. 없으면 그 출처만 503(**mock으로 대신하지 않는다**) |
 
-키는 서버 환경변수로만 읽고(`SecretStr`) 요청 URL 쿼리로만 보낸다(웹 번들·`NEXT_PUBLIC_*`·응답·로그·기록에 없음). 요청은 **HTTPS만**, 리다이렉트를 따르지 않고, 자동 재시도 없음(연결 5초·쓰기 5초·읽기 20초 — 읽기는 소켓 읽기 한 번 사이의 제한). 본문은 스트림으로 읽고 5MB를 넘는 순간 끊는다(`invalid_response`). 또 **본문 청크를 받을 때마다** 요청 시작부터 30초가 지났는지 보고 넘으면 끊는다(`timeout`). 이 30초는 **요청 전체 상한이 아니다**: DNS 조회와 응답 헤더 수신 단계에는 적용되지 않아(헤더를 조금씩 흘리는 응답은 더 오래 걸릴 수 있다) 전체 시간을 보장하지 않는다. 요청 전체 하드 타임아웃은 후속(T38·R01, 5.10.6). KCA 키는 포털의 **Decoding 키**를 쓴다(Encoding 키는 이중 인코딩된다).
+키는 서버 환경변수로만 읽고(`SecretStr`) 요청 URL 쿼리로만 보낸다(웹 번들·`NEXT_PUBLIC_*`·응답·로그·기록에 없음). 요청은 **HTTPS만**, 리다이렉트를 따르지 않고, 자동 재시도 없음(연결 5초·쓰기 5초·읽기 20초 — 읽기는 소켓 읽기 한 번 사이의 제한). 본문은 스트림으로 읽고 5MB를 넘는 순간 끊는다(`invalid_response`). 또 **본문 청크를 받을 때마다** 요청 시작부터 30초가 지났는지 보고 넘으면 끊는다(`timeout`). 이 30초는 **요청 전체 상한이 아니다**: DNS 조회와 응답 헤더 수신 단계에는 적용되지 않아(헤더를 조금씩 흘리는 응답은 더 오래 걸릴 수 있다) 전체 시간을 보장하지 않는다. 요청 전체 하드 타임아웃은 후속(T38·R01, 5.11.6). KCA 키는 포털의 **Decoding 키**를 쓴다(Encoding 키는 이중 인코딩된다).
 
-### 5.10.3 엔드포인트(모두 관리자)
+### 5.11.3 엔드포인트(모두 관리자)
 
 | 요청 | 성공 | 오류 |
 |---|---|---|
@@ -1159,12 +1224,12 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - 같은 출처를 동시에 수집하면 두 번째는 409 `sync_in_progress`(외부 호출 없음). 비정상 종료로 `RUNNING`이 남아도 10분이 지나면 다음 수집이 `FAILED expired`로 정리한다. 만료된 수집이 늦게 저장을 끝내면 그 저장은 **전부 롤백**되고 기록은 `FAILED expired` 그대로다(기존 값 보존)
 - 아직 수집된 적이 없으면 목록은 빈 배열이다(빈 상태). 외부 실패는 저장값을 지우거나 덮어쓰지 않아 **마지막으로 성공한 기준일 값이 그대로 조회된다**
 
-### 5.10.4 수집 순서
+### 5.11.4 수집 순서
 
 1. 설정·요청 검사(503·422 — 상태 변경 없음) → 2. 한 트랜잭션: 오래된 `RUNNING` 만료 + `RUNNING` 기록 삽입(동시 수집은 부분 유일 인덱스로 409) → 3. **DB 연결을 닫고** 외부 호출 1회 → 4. 새 연결·한 트랜잭션: 품목·가격 upsert + 기록 `SUCCEEDED`. 한 행이라도 저장하지 못하면 전체 롤백하고 기록만 `FAILED save_failed` → 5. 외부 실패는 저장 없이 기록만 `FAILED`
 - 저장 단위 `(품목, 범위, 기준일)`은 한 행(유일). 재수집은 같은 값이면 행을 건드리지 않고(`unchanged`), 값이 다르면 그 행을 갱신(`updated`), 새 기준일이면 새 행(`inserted`). 건수는 `item_count = inserted + updated + unchanged`
 
-### 5.10.5 출처별 계약과 **미확인** 항목
+### 5.11.5 출처별 계약과 **미확인** 항목
 
 관찰(공식 문서 열람 2026-12-22)과 추정을 구분한다. **실제 키로 호출해 확인한 것은 없다**(실권한·이용 조건·실응답은 미확인).
 
@@ -1180,15 +1245,15 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 **미확인(위반하면 거부 + 기존 값 보존, 실호출 전 확인 필요)**: KAMIS — 응답 JSON 최상위 구조(문서에 샘플 없음, 행 목록을 `price` 키로 가정), `lastest_date` 형식, 가격 단위(원으로 가정)와 `unit` 의미, 소매·도매의 지역 범위(문서에 지역 필드 없음 → "소매"·"도매"만 표시), 오류 응답 구조, 호출 한도·이용 약관, `https` 지원(문서 URL은 http, 키 평문 전송을 피하려 https만 쓴다 — 안 되면 `network_error`로 실패). KCA — 성공 `resultCode` 값(`00`으로 가정), 가격 단위(원으로 가정), 할인 기간 날짜 형식, 상품명(가격 응답에 없어 "상품 <goodId>", 상품 조회 `getProductInfoSvc.do`는 후속), 게이트웨이 오류 응답 구조, 일일 호출 한도(개발 계정 2,000건으로 전해지나 문서 확인 못 함).
 
-### 5.10.6 이 절이 남긴 것
+### 5.11.6 이 절이 남긴 것
 
 | 항목 | 담당 |
 |---|---|
 | 공개 `GET /products/{id}/reference`, 표준 상품 연결(자동 매칭 금지), 상품명 조회 | T27 |
 | 주기 수집(스케줄), 수집 실패 알림 | T38 |
-| 실제 키 발급·실호출로 위 미확인 항목 확인, 호출 한도·이용 약관 확인 | 사용자 승인 뒤(R01 전) |
+| 실제 키 발급·실호출로 위 미확인 항목 확인, 호출 한도·이용 약관 확인 | T18-F · T27 착수 전 |
 | 수집 실패를 HTTP 200으로 알리는 방식의 재검토(스케줄러가 상태 코드로 판단하려면) | T38 |
-| 외부 호출의 요청 전체 하드 타임아웃(DNS·헤더 수신 포함, 지금은 본문 청크마다 30초 점검뿐 — 5.10.2) | T38·R01 |
+| 외부 호출의 요청 전체 하드 타임아웃(DNS·헤더 수신 포함, 지금은 본문 청크마다 30초 점검뿐 — 5.11.2) | T38·R01 |
 
 ## 6. 상태 확인
 

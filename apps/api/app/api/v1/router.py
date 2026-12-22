@@ -6,6 +6,7 @@ from app.modules.admin.router import admin_api
 from app.modules.category import router as category
 from app.modules.collection import router as collection
 from app.modules.extraction import router as extraction
+from app.modules.matching import router as matching
 from app.modules.price import router as price
 from app.modules.price_source import router as price_source
 from app.modules.product import router as product
@@ -32,6 +33,7 @@ for module in (
     price,
     collection,
     extraction,
+    matching,
     reference,
 ):
     admin_api.include_router(module.admin_router)

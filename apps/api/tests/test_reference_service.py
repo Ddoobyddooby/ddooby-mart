@@ -1,4 +1,4 @@
-"""참고 시세 수집 흐름·설정·요청 검사 (T18, docs/api/contract.md 5.10절).
+"""참고 시세 수집 흐름·설정·요청 검사 (T18, docs/api/contract.md 5.11절).
 
 DB 없이 서비스 순서를 확인한다: 저장소는 메모리 대역(upsert 의미만 같게)이라 롤백·제약·동시성은
 검증하지 못한다 — 그쪽은 tests/db/test_reference_api.py(실제 DB)가 맡는다.

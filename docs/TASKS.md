@@ -125,6 +125,8 @@
 
 ## v0.2 — AI 데이터 수집
 
+> 병렬 진행(2026-12-22 사용자 결정): **세트 A** = PM claude-main · 구현 claude-2 · 리뷰 codex-review, 순서 T15 → T16 → T17 → T20(T16도 claude-2). **세트 B** = PM codex-main · 구현 claude-1 · 리뷰 claude-review, 순서 T18 → T21. 각 PM은 자기 태스크 항목과 [HANDOFF](HANDOFF.md) 구역만 고친다. 세트 간 파일 범위가 겹치면 상대 PM에게 먼저 알린다. 어느 PC에서 이어가든 이 구성과 HANDOFF를 먼저 읽는다.
+
 - [x] **T11** claude-1/2 — 세 이미지 유형 업로드, private 권한, 크기/형식 검증
   - [개발 회고](learning/T11-image-upload.md) · [ADR-0004](adr/0004-image-boundary.md)
   - 선행: Q01; 담당 경로 후보: `collection UI/API, storage config`
@@ -177,10 +179,16 @@
   - T12 넘김([계약](api/contract.md) 5.6.6·5.6.8): `originals_delete_after` 뒤 영수증은 가린 본(`redacted/`)만 남기고, 전단지·가격표 가린 본은 원본·보기용 사본과 함께 삭제. 가린 본 없이 끝난 영수증은 이미지가 남지 않음(의도). 고아 규칙 (2)·취소 prefix 삭제에 `redacted/` 포함(교체·해제 뒤 옛 가린 본 삭제 실패, COMMIT 결과 불명으로 보존된 객체 포함).
   - T11 넘김(청소, [계약](api/contract.md) 5.5.5·5.5.7): (1) UPLOADING 24시간 초과 수집 만료·객체 삭제 (2) DB 현재 경로가 아닌 버킷 객체는 만든 지 24시간 뒤 삭제(서명 수명 2시간 + 여유 — 취소 뒤 옛 서명 URL로 늦게 올라온 객체 포함) (3) 취소된 수집 객체 삭제 (4) `originals_delete_after`(검수 완료 + 30일) 지나면 원본·보기용 파생본 삭제(영수증은 T12 가린 본만 남김), 행은 남겨 sha256 중복 판정 유지 (5) 삭제 뒤 content 응답(지금 404, 410 여부 판단).
 
-- [ ] **T15** claude-2 — 바코드·문자열·속성 기반 추천, 충돌 보류
+- [x] **T15** claude-2 — 바코드·문자열·속성 기반 추천, 충돌 보류
+  - [개발 회고](learning/T15-product-matching.md) · [ADR-0008](adr/0008-matching-recommendation.md)
   - 선행: T07,T13; 담당 경로 후보: `product matching`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 오매칭.
+  - 2026-12-22 PM claude-main(사용자가 claude-main 탭에서 요청), 구현 claude-2, 브랜치 `feat/T15-product-matching`.
+  - 결정(2026-12-22 사용자): (1) **규칙 기반만**(AI 호출 없음, 비용 0, 같은 입력이면 같은 결과). (2) **확실할 때만 미리 선택** — 그 밖은 후보 목록만, 확정은 T16 관리자(BR-005). (3) **충돌 보류**로 표시: 바코드 상품과 추출 이름·규격 불일치, 규격이 다른 후보만 있음, 비활성 상품에만 일치. 원산지·등급만 다른 동점 후보는 보류로 표시하지 않는다(1순위가 하나가 아니므로 미리 선택도 하지 않음). (4) 확정 매칭의 학습(마트별 상품 라벨·별칭 등록)은 **T17 공개 때** — T15는 기존 바코드·라벨·별칭을 읽기만 한다.
+  - claude-main 확정: 저장 없이 조회 때 계산하는 `GET /admin/collections/{id}/matches`(수집 `PENDING_REVIEW`만, 그 밖 409), migration 없음. 신호 순서 = 바코드(GTIN, 형식 오류·매장 내 번호는 신호에서 제외) → 그 수집 마트의 `store_label` 키 일치 → 상품 이름·별칭 키 일치 → 이름 키 부분 일치(strpos, 기존 상품 검색과 같은 `app.product_text_key`). `pg_trgm`은 쓰지 않는다(한글 처리 로캘 의존 확인 필요, 유사 검색은 T22에서 재검토). 미리 선택 조건 = 1순위가 바코드 또는 마트 라벨 일치, 규격(환산 총량·입수) 일치가 **확인됨**, 실효 활성, 1순위 상품이 하나, 보류 아님. 항목당 후보 최대 5개, 순서는 결정적(동률은 id). 조회는 한 스냅샷, 쿼리 수는 품목 수에 비례하지 않게. QA: TASKS대로 codex-review 독립 리뷰(오매칭), 사전 테스트 전략은 생략(DB 변경 없음·읽기 전용 — 리뷰에서 경계 사례 대조).
+  - 확인 메모(2026-12-22, claude-2 구현, 브랜치 `feat/T15-product-matching` 291715d): 새 모듈 `modules/matching`(`rules.py` 순수 판정·`repository.py` 신호 UNION·`service.py` REPEATABLE READ 한 스냅샷, SELECT 4회), `GET /admin/collections/{id}/matches`(409 `not_reviewable`) → [계약](api/contract.md) 5.10절. migration 없음. 리뷰 반영으로 추가된 미리 선택 조건: 근거 필드(규격 3필드·대조 상품명·1순위 바코드)에 `uncertain_fields` 표시 없음, 다른 활성 상품의 같은 마트 실효 활성 라벨 + 규격 MATCH 없음(있으면 `CANDIDATES`, claude-main 결정 — 보류로 넓히지 않음). 규격은 축별(환산 수량·입수) 비교: 확실한 축이 다르면 MISMATCH, 불확실 축만 다르면 UNKNOWN, 빈 값·비교 불가 단위는 UNKNOWN. CI 수동 실행 run 50946320581 4잡 성공·api-db 2359 passed·skip 0, 로컬(Windows) ruff·pyright·pytest 784 passed(DB 테스트는 CI로만)·순수 65건·contract:check.
+  - QA: codex-review 독립 리뷰(오매칭). 1차 **반영 보류** S1(불확실 표시 무시 미리 선택)·S2(경쟁 마트 라벨) → 37f57fe. 재리뷰 1: 보류 해제, 새 S2(규격 일괄 UNKNOWN이 확실한 불일치를 가림) → 291715d. 재리뷰 2 **통과**. 원문 [codex-review](../.codex-out/T15-review.md). 미확인: 실제 자료 추천 정확도(T20), 대량 카탈로그 성능, 로컬 DB 테스트. 넘김: T16(세트 A, claude-2) 화면은 `decision`·`hold_reasons`·`spec`·`barcode_excluded` 표시와 확정, 구현 전 codex-design 시안·사용자 선택 필요. T17 확정 매칭을 마트 라벨·별칭으로 저장. T22 짧은 품목명 부분 일치 정밀도·조회 비용·이름 키 인덱스·유사 검색.
 
 - [ ] **T16** claude-1 — 원본 대조·수정·보류·반려·부분 승인 UI
   - 선행: T11,T13,T15; 담당 경로 후보: `web/admin/reviews`
@@ -193,17 +201,24 @@
   - QA: 독립 리뷰: 공개 무결성.
   - 넘김(T10): 공개·일괄 공개 등 새 레코드를 만드는 관리자 POST의 idempotency를 정한다. 기본은 T08과 같은 본문 `idempotency_key`([계약](api/contract.md) 7절).
 
-- [ ] **T18** claude-1 — 실제 권한 확인, adapter/mock, 수동 수집·기준일·장애 처리
+- [x] **T18** claude-1 — adapter/mock, 수동 수집·기준일·장애 처리
   - 배정(2026-12-22 사용자) — PM codex-main, 구현 claude-1, 독립 리뷰 claude-review. T15와 별도 작업 트리에서 진행하며 매칭 모듈은 변경하지 않는다.
   - 검증 범위(F-06·BR-010) — 관리자 수동 수집·권한 거부, 출처별 기준일·범위, 중복 수집, 장애 시 기존 기준일 유지와 저장값이 없는 경우, 지역 실판매가 통계 분리. 공식 API 권한·이용 조건과 실호출 결과는 모의 검증과 구분한다.
   - 선행: Q01; 담당 경로 후보: `integrations/kamis,kca,reference`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 참고 가격 분리.
-  - 진행 중 · [개발 회고](learning/T18-reference-prices.md) · [ADR-0008](adr/0008-reference-prices.md) · 구현 d668463 · [CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50944928004)
+  - 사용자 결정(2026-12-22) — T18은 모의 통신과 DB 검증 범위로 완료한다. [PR #39](https://github.com/Ddoobyddooby/ddooby-mart/pull/39) · [수정 후 CI 4잡 성공, API 2,457건](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50948156323). T19와 Q02는 실키 없이 진행하며 Q02의 외부 장애는 모의 응답으로 검증한다.
+  - 완료 · [개발 회고](learning/T18-reference-prices.md) · [ADR-0009](adr/0009-reference-prices.md) · 구현 d668463 · [CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50944928004)
   - 검증 · DB 공통 계약 실패 2건 → 1b01c88 수정 → [CI 4잡 통과·API 2,445건](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50946310752). [독립 리뷰](../.claude-out/T18-review.md) S3 세 건 → 32ac7c8 수정. 재리뷰 1의 DNS·헤더 대기 설명 지적은 0561fd4에서 정정했다. 재리뷰 2 통과, 반영 보류 없음. 실제 기관 권한과 실응답은 미확인이다. 전체 실행 상한 검증은 T38·R01 담당에게 넘긴다.
   - PM 기술 판단(2026-12-22) — 출처 품목과 관측값은 reference_items·reference_prices에 분리한다. T18은 관리자 수동 수집·조회와 source_sync_logs를 담당한다. 품목 오연결을 피하기 위해 자동 매칭은 하지 않는다. T27에서 상품 연결 기준과 PLAN의 상품별 공개 참고 시세 조회를 다룬다.
   - 원 조사 단위와 관측일·범위를 유지한다. REFERENCE_PROVIDER 기본값은 disabled로 두고 mock과 live 데이터를 구분한다. 외부 장애나 불명확한 응답이 기존 관측값을 덮어쓰지 않도록 검증한다.
-  - 명세 근거 — [참가격 Swagger](https://www.data.go.kr/data/15158701/openapi.do)의 getProductPriceInfoSvc와 goodPriceVO, [KAMIS 부류별](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=1)·[최근 조사일](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=6). 실제 계정 권한·실응답은 확인 필요.
+  - 명세 근거 — [참가격 Swagger](https://www.data.go.kr/data/15158701/openapi.do)의 getProductPriceInfoSvc와 goodPriceVO, [KAMIS 부류별](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=1)·[최근 조사일](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=6). 실제 계정 권한·실응답은 T18-F에서 확인한다.
+
+- [ ] **T18-F** — 참가격·KAMIS 승인 및 실제 API 통신 검증
+  - 선행: T18. T27 착수 전 두 기관 모두 검증한다(2026-12-22 사용자 결정). 사용자 승인·키 발급 후 개발팀이 격리 환경에서 수행한다.
+  - [계약 5.11.5](api/contract.md)의 이용 조건·출처 표시·호출 한도·승인 상태를 확인한다. 키는 서버에만 설정하고 요청 URL·비밀값·민감한 원문을 기록하지 않는다.
+  - 출처별 HTTPS 실호출로 인증·정상 응답을 확인하고 품목·가격·단위·할인·조사일·범위를 저장값과 관리자 조회값까지 대조한다. 실제 응답과 계약 차이를 수정하고 재검증한다.
+  - 완료 기준: 두 출처의 실행 근거와 결과, 장애 시 기존 기준일 보존·지역 가격 분리 회귀, QA·회고·관련 ADR을 연결한다. 모의 응답으로 실통신을 대체하지 않는다.
 
 - [ ] **T19** claude-1/2 — AI 사용량·비용·실패 내역·대시보드 및 예산 제한
   - 선행: T14,T17,T18; 담당 경로 후보: `admin usage/logs, api jobs`
@@ -254,7 +269,7 @@
   - QA: 시간 경계.
 
 - [ ] **T27** claude-1/2 — 관측 이력 및 별도 공공 시세, 빈 데이터 처리
-  - 선행: T23,T18; 담당 경로 후보: `history/reference UI/API`
+  - 선행: T23,T18,T18-F; 담당 경로 후보: `history/reference UI/API`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 통계 검증.
 

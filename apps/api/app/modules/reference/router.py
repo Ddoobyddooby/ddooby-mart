@@ -1,4 +1,4 @@
-"""참고 시세 API (T18, docs/api/contract.md 5.10절). 관리자 전용(공개 조회·상품 연결은 T27).
+"""참고 시세 API (T18, docs/api/contract.md 5.11절). 관리자 전용(공개 조회·상품 연결은 T27).
 
 /api/v1/admin/sources/{kamis|kca}/sync, /sources/sync-logs, /reference-items(·/{id}/prices).
 공공 값(참가격·KAMIS)은 지역 실판매가와 섞지 않는다(BR-010): 별도 표·별도 경로다.
