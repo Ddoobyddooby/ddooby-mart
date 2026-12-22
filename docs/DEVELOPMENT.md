@@ -216,6 +216,28 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 - CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
 - Playwright E2E(`pnpm test:e2e`)는 아직 없다(T10 이후)
 
+### 추출 평가 (T20, 2026-12-22)
+
+가린 실제 사진으로 모델별 추출 정확도·비용·시간을 잰다(SPEC 6절 "AI 평가용 사본"). 코드는 `apps/api/app/evaluation/`, 명령은 `pnpm eval:extraction <명령>`. 평가 폴더는 `--dir`(기본 `~/ddooby-mart-eval`, 명령 앞에 둔다. pnpm 스크립트는 `apps/api`에서 돌아 상대 경로가 그 기준이 되므로 절대 경로나 `~`를 쓴다)이며 **Git 작업 폴더 안이면 거부**한다. 폴더 0700·파일 0600. 사진·정답·응답 원문은 이 폴더에만 있고 저장소에 올리지 않는다(PC를 바꾸면 직접 옮긴다).
+
+| 명령 | 하는 일 |
+|---|---|
+| `export --collection-id <uuid> --case-id r01 --rights own_receipt\|store_permission` | 로컬 화면에서 업로드·가리기·mock 추출을 마친 **검수 대기(`PENDING_REVIEW`)** 수집의 AI 전송 사본(`load_ai_inputs` 결과 그대로)과 사례 정보(유형·권리·sha256), 빈 정답 틀을 만든다. `apps/api/.env`의 DB·Storage 설정을 쓴다. 기존 사례는 덮어쓰지 않는다 |
+| `check [--case-id …]` | 정답 형식·완성 여부·이미지 sha256을 본다. 오류는 위치·종류만 출력 |
+| `run --model <모델> [--case-id …] [--real]` | `--real`이 없으면 **외부 호출 0회**(보낼 사례·예상 최대 비용만). 있으면 `OPENAI_API_KEY`(`.env`)로 기존 `OpenAIExtractor`를 사례당 1회 부른다. `AI_PROVIDER`는 보지 않는다. 고른 사례가 하나라도 검사에 실패하면 아무것도 보내지 않는다. 재시도·대체 모델 없음. 같은 사례·모델은 한 번만 |
+| `score` | 저장된 응답을 채점해 `scores/summary.md`(숫자·사례 ID만)와 `scores/details.json`(원문 포함)을 쓴다. 외부 호출 없음, 같은 입력이면 같은 바이트 |
+
+**정답 `cases/<사례>/truth.json`**: `document`(`store_name`·`observed_at`·`promotion_start`·`promotion_end`)와 `items[]`(`product_name`·`brand`·`quantity`·`quantity_unit`·`pack_count`·`barcode`·`price_type`·`sale_price`·`regular_price`·`buy_count`·`free_count`·`bundle_quantity`·`condition_description` — 모든 키 필수). 타입·표기는 [API 계약 5.7.3](api/contract.md)의 추출 출력과 같다(금액은 원 단위 정수, 문자열 숫자 금지). **null = 사진에 없음 또는 읽을 수 없음**. 다 채우면 `"status": "draft"`를 `"complete"`로 바꾼다 — 그 전에는 check·run·score가 받지 않는다. 모델 출력을 정답에 옮겨 적지 않는다.
+
+**비용**: 상한은 코드 상수 $1.5, **모든 실행·모델 누적**(`runner.CAP_MICRO`). 호출마다 최대 예상액(계약 5.8.4)을 `ledger.jsonl`에 먼저 기록(fsync)하고 보낸다. 사용량이 오면 그 비용으로 정산, 없거나 결과 불명이면 최대액을 쓴 것으로 둔다. 연결을 맺지 못한 실패만 해제(다시 보낼 수 있다). 장부 한 줄이라도 손상되면 보내지 않는다 — 원인을 확인하고 사람이 고친다. 동시 실행은 폴더 잠금으로 막는다.
+
+**채점 규칙**(`app/evaluation/scoring.py` 문서와 같다):
+- 품목 짝짓기 1:1 — 상품명을 NFKC·대소문자 무시 뒤 글자·숫자만 남겨 `difflib.SequenceMatcher` 비율로 비교, 0.6 이상만 후보. (유사도 높은 순, 판매가 같은 쌍 먼저, 정답 순번, 추출 순번)으로 탐욕 선택. 이름이 맞고 가격이 틀리면 짝이 되어 가격 오류로 잡힌다
+- 필드 판정(짝지은 품목·문서): 맞음 / 틀린 값 / 놓침(정답 값 → null) / 지어냄(정답 null → 값). 틀린 값 중 `uncertain_fields`에 없던 것은 "불확실 미표시"로 따로 센다. 둘 다 null은 따로 세고 분모에서 뺀다. 분모 0은 "해당 없음". 글자는 NFKC·공백 정리·대소문자 무시로 비교
+- precision = 짝/추출 품목, recall = 짝/정답 품목, 수정 필요 = (필드 오류가 있는 짝 + 짝 없는 추출)/추출 품목
+- 장애·구조 오류는 실패 사례로 세고 그 정답 품목은 놓친 것(recall), 문서 필드는 추출 null로 본다
+- 모델별 전체·유형별로 분자/분모를 함께 보여 준다(표본이 작다)
+
 ## 4. 포트
 
 | 용도 | 포트 | 2026-12-10 충돌 |
