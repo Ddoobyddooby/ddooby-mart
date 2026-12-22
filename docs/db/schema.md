@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16~T17), processing_jobs·job_attempts·source_sync_logs(T13~T19), audit_logs(T19), reference_items·reference_prices(T18). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16~T17), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
 
 ## 3. 표
 
@@ -633,6 +633,18 @@ migration `20261223090000_t14b_storage_cleanup.sql`. 동작은 [API 계약 5.9�
 **권한**: `app_api`에 `collections` UPDATE `cancel_reason`, `collection_images` UPDATE 세 삭제 기록 열을 더한다. 바꾼·새 함수는 `revoke all … from public`. RLS·정책 그대로.
 
 **이관**: 기존 취소 행은 모두 `cancelled_by`가 있어 바뀐 CHECK를 그대로 만족한다. 기존 이미지 행은 세 열 null.
+
+## 5.6 참고 시세: 수집 기록·참고 품목·참고 가격 (T18, 2026-12-22)
+
+migration `20261224090000_t18_reference_prices.sql`. 계약은 [contract 5.10절](../api/contract.md). 공공 값(참가격·KAMIS)은 지역 실판매가와 **섞지 않는다(BR-010)**: 세 표는 `price_records`·`price_sources`·`stores`·`store_products`·`products`와 FK가 없고 그쪽도 이 표를 참조하지 않는다(테스트 `test_reference_tables_have_no_link_to_regional_price_tables`). 표준 상품과의 매핑 열도 만들지 않는다(자동 매칭 금지, T27).
+
+| 표 | 열 | 규칙 |
+|---|---|---|
+| `source_sync_logs` | `source_type`(KAMIS·KCA, 일반 형식 `^[A-Z][A-Z0-9_]{1,31}$`만 검사 — 다른 영역 제약 없음), `origin`(live·mock), `status`(RUNNING·SUCCEEDED·FAILED), `requested_by`(→ admin_users), `observed_on`, `item_count`·`inserted_count`·`updated_count`·`unchanged_count`, `error_code`(소문자 코드만), `started_at`, `finished_at` | 상태↔열 일관성 CHECK(성공=건수 있음·합계 일치·오류 코드 없음, 실패=오류 코드 있음·건수 없음, RUNNING=끝난 시각 없음). **(source_type, origin)당 RUNNING은 하나**(부분 유일 인덱스 `source_sync_logs_one_running`). 트리거 `source_sync_logs_guard`: `RUNNING`에서만 바뀌고 식별 열은 불변. 키·URL·응답 원문 열 없음 |
+| `reference_items` | `source`, `origin`, `source_item_key`(KAMIS productno, KCA goodId), `name` | `(source, origin, source_item_key)` 유일. `name`만 갱신 가능. 표준 상품과 무관 |
+| `reference_prices` | `item_id`·`source`·`origin`(품목과 복합 FK로 일치 강제), `scope_code`·`scope_label`, `observed_on`(공공 API 조사일), `price`(원 정수 1~1억), `unit`, `on_discount`·`discount_start`·`discount_end`·`plus_one`(KCA), `sync_log_id`, `collected_at` | `(item_id, scope_code, observed_on)` 유일. 할인 기간은 `on_discount`일 때만·시작 ≤ 끝. 갱신 가능 열은 값·단위·할인 열·`sync_log_id`·`collected_at`뿐 |
+
+권한: `app_api`만 읽기·쓰기(삭제·TRUNCATE 없음), `anon`·`authenticated`는 아무 권한도 없다(공개 조회는 T27이 열 단위로 연다). 세 표 모두 RLS를 켜고 `app_api` 전용 정책만 둔다.
 
 ## 6. 역할과 권한
 

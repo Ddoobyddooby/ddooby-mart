@@ -579,6 +579,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/reference-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 참고 품목 목록(관리자) */
+        get: operations["admin_list_reference_items_api_v1_admin_reference_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reference-items/{item_id}/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 참고 품목의 기준일별 가격(관리자, 기준일 최신순) */
+        get: operations["admin_list_reference_prices_api_v1_admin_reference_items__item_id__prices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/regions": {
         parameters: {
             query?: never;
@@ -612,6 +646,40 @@ export interface paths {
         head?: never;
         /** 지역 수정·비활성화 */
         patch: operations["admin_update_region_api_v1_admin_regions__region_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/sources/sync-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 수집 기록 목록(관리자, 최신순) */
+        get: operations["admin_list_sync_logs_api_v1_admin_sources_sync_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sources/{source}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 참고 시세 수동 수집(관리자, T18) */
+        post: operations["admin_sync_source_api_v1_admin_sources__source__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/store-products": {
@@ -1483,6 +1551,26 @@ export interface components {
              */
             next_cursor?: string | null;
         };
+        /** CursorPage[ReferenceItem] */
+        CursorPage_ReferenceItem_: {
+            /** Items */
+            items: components["schemas"]["ReferenceItem"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+        };
+        /** CursorPage[ReferencePrice] */
+        CursorPage_ReferencePrice_: {
+            /** Items */
+            items: components["schemas"]["ReferencePrice"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+        };
         /** CursorPage[RegionAdmin] */
         CursorPage_RegionAdmin_: {
             /** Items */
@@ -1527,6 +1615,16 @@ export interface components {
         CursorPage_StorePublic_: {
             /** Items */
             items: components["schemas"]["StorePublic"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+        };
+        /** CursorPage[SyncLog] */
+        CursorPage_SyncLog_: {
+            /** Items */
+            items: components["schemas"]["SyncLog"][];
             /**
              * Next Cursor
              * @description 다음 페이지 커서. null이면 끝
@@ -2726,6 +2824,120 @@ export interface components {
              */
             no_pii_confirmed: boolean;
         };
+        /** ReferenceItem */
+        ReferenceItem: {
+            /**
+             * Attribution
+             * @description 출처 표시
+             */
+            attribution: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Latest Observed On
+             * @description 저장된 가장 늦은 기준일. 없으면 null
+             */
+            latest_observed_on: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "live" | "mock";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "KAMIS" | "KCA";
+            /**
+             * Source Item Key
+             * @description 출처의 품목 키(KAMIS productno, KCA goodId)
+             */
+            source_item_key: string;
+        };
+        /** ReferencePrice */
+        ReferencePrice: {
+            /** Attribution */
+            attribution: string;
+            /**
+             * Collected At
+             * Format: date-time
+             * @description 이 값을 마지막으로 저장한 시각
+             */
+            collected_at: string;
+            /** Discount End */
+            discount_end: string | null;
+            /** Discount Start */
+            discount_start: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /**
+             * Notice
+             * @default 공공 기관이 조사한 참고 시세입니다. 지역 마트의 실판매가 통계(최저·최고·평균)와 합치지 않습니다.
+             */
+            notice: string;
+            /**
+             * Observed On
+             * Format: date
+             * @description 관측 기준일(공공 API의 조사일). 수집 시각과 다르다
+             */
+            observed_on: string;
+            /**
+             * On Discount
+             * @description KCA 할인 여부. KAMIS는 null
+             */
+            on_discount: boolean | null;
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "live" | "mock";
+            /**
+             * Plus One
+             * @description KCA 원플러스원 여부. 할인과 별개. KAMIS는 null
+             */
+            plus_one: boolean | null;
+            /**
+             * Price
+             * @description 원 단위 정수 문자열
+             * @example 1290
+             */
+            price: string;
+            /**
+             * Scope Code
+             * @description 출처가 알린 범위(KAMIS retail·wholesale, KCA store-<업체 ID>)
+             */
+            scope_code: string;
+            /** Scope Label */
+            scope_label: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "KAMIS" | "KCA";
+            /**
+             * Unit
+             * @description 출처가 알린 단위 문자열 그대로. 없으면 null(미확인)
+             */
+            unit: string | null;
+        };
         /** RegionAdmin */
         RegionAdmin: {
             /** Active */
@@ -2936,6 +3148,79 @@ export interface components {
             address?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /** SyncLog */
+        SyncLog: {
+            /**
+             * Error Code
+             * @description 실패 사유 코드(timeout·network_error·auth_error·rate_limit·upstream_error·invalid_response·empty_response·save_failed·expired). 응답 원문·키·URL은 없다
+             */
+            error_code: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Inserted Count */
+            inserted_count: number | null;
+            /** Item Count */
+            item_count: number | null;
+            /**
+             * Observed On
+             * @description 성공한 수집의 가장 늦은 기준일(공공 API의 조사일)
+             */
+            observed_on: string | null;
+            /**
+             * Origin
+             * @description live = 실제 공공 API, mock = 모의 응답(로컬·테스트)
+             * @enum {string}
+             */
+            origin: "live" | "mock";
+            /** Requested By Name */
+            requested_by_name: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "KAMIS" | "KCA";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "RUNNING" | "SUCCEEDED" | "FAILED";
+            /** Unchanged Count */
+            unchanged_count: number | null;
+            /** Updated Count */
+            updated_count: number | null;
+        };
+        /**
+         * SyncRequest
+         * @description 수집 요청. KAMIS는 파라미터가 없다(본문 생략). KCA는 조사일과 업체·상품 중 하나가
+         *     필요하다.
+         */
+        SyncRequest: {
+            /**
+             * Entp Id
+             * @description KCA 업체 ID(숫자)
+             */
+            entp_id?: string | null;
+            /**
+             * Good Id
+             * @description KCA 상품 ID(숫자)
+             */
+            good_id?: string | null;
+            /**
+             * Inspect Day
+             * @description KCA 조사일(매주 금요일). KAMIS에서는 쓰지 않는다
+             */
+            inspect_day?: string | null;
         };
         /** UploadTarget */
         UploadTarget: {
@@ -6683,6 +6968,179 @@ export interface operations {
             };
         };
     };
+    admin_list_reference_items_api_v1_admin_reference_items_get: {
+        parameters: {
+            query?: {
+                /** @description 출처 */
+                source?: ("kamis" | "kca") | null;
+                /** @description 이름 부분 일치 */
+                q?: string | null;
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_ReferenceItem_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_list_reference_prices_api_v1_admin_reference_items__item_id__prices_get: {
+        parameters: {
+            query?: {
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_ReferencePrice_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     admin_list_regions_api_v1_admin_regions_get: {
         parameters: {
             query?: {
@@ -6912,6 +7370,168 @@ export interface operations {
                 };
             };
             /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_list_sync_logs_api_v1_admin_sources_sync_logs_get: {
+        parameters: {
+            query?: {
+                /** @description 출처 */
+                source?: ("kamis" | "kca") | null;
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CursorPage_SyncLog_"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_sync_source_api_v1_admin_sources__source__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 출처: kamis | kca */
+                source: "kamis" | "kca";
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SyncRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncLog"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 같은 출처의 수집이 진행 중 (sync_in_progress), 동시 요청 충돌 (retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 꺼져 있거나 이 출처의 설정(키)이 없음 (REFERENCE_UNAVAILABLE), DB 장애 */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -38,6 +38,9 @@ DOMAIN_TABLES = (
     "extraction_attempts",  # T14a
     "ai_budget_months",  # T14a
     "ai_usage_logs",  # T14a
+    "source_sync_logs",  # T18
+    "reference_items",  # T18
+    "reference_prices",  # T18
 )
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")
