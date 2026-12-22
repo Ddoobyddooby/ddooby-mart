@@ -5,8 +5,11 @@
     pnpm eval:extraction run --model <모델> [--case-id r01 ...] [--real]
     pnpm eval:extraction score
 
-평가 폴더는 `--dir`(기본 ~/ddooby-mart-eval). Git 작업 폴더 안이면 거부한다. 출력에는 숫자와 사례
-ID만 쓴다(상품명·가격 원문·키·연결 문자열은 쓰지 않는다).
+평가 폴더는 `--dir`(기본 ~/ddooby-mart-eval). Git 작업 폴더 안이면 거부한다.
+- `--real`은 기본 폴더에서만 받는다(폴더를 바꿔 장부 이력을 새로 시작하지 않게)
+- `AI_PROVIDER=openai`이면 `--real`을 거부한다(앱 실호출과 같은 키·월 예산을 동시에 쓰지 않게)
+- 옵션 축약(`--r` 등)은 받지 않는다
+출력에는 숫자와 사례 ID만 쓴다(상품명·가격 원문·키·연결 문자열은 쓰지 않는다).
 """
 
 import argparse
@@ -27,20 +30,26 @@ from app.modules.extraction.provider import DocumentExtractor, OpenAIExtractor
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="eval:extraction", description="AI 추출 평가(T20)")
+    parser = argparse.ArgumentParser(
+        prog="eval:extraction", description="AI 추출 평가(T20)", allow_abbrev=False
+    )
     parser.add_argument("--dir", type=Path, default=None, help="평가 폴더(기본 ~/ddooby-mart-eval)")
     sub = parser.add_subparsers(dest="command", required=True)
-    export = sub.add_parser("export", help="검수 대기 수집을 평가 사례로 내보낸다")
+    export = sub.add_parser(
+        "export", allow_abbrev=False, help="검수 대기 수집을 평가 사례로 내보낸다"
+    )
     export.add_argument("--collection-id", type=uuid.UUID, required=True)
     export.add_argument("--case-id", type=valid_case_id, required=True)
     export.add_argument("--rights", choices=cases.RIGHTS, required=True)
-    check = sub.add_parser("check", help="정답 형식·완성 여부를 검사한다")
+    check = sub.add_parser("check", allow_abbrev=False, help="정답 형식·완성 여부를 검사한다")
     check.add_argument("--case-id", type=valid_case_id, action="append", default=[])
-    run = sub.add_parser("run", help="모델로 사례를 보낸다(--real 없으면 계산만)")
+    run = sub.add_parser(
+        "run", allow_abbrev=False, help="모델로 사례를 보낸다(--real 없으면 계산만)"
+    )
     run.add_argument("--model", required=True)
     run.add_argument("--case-id", type=valid_case_id, action="append", default=[])
     run.add_argument("--real", action="store_true", help="실제로 보낸다(없으면 외부 호출 0회)")
-    sub.add_parser("score", help="저장된 결과를 채점한다(외부 호출 없음)")
+    sub.add_parser("score", allow_abbrev=False, help="저장된 결과를 채점한다(외부 호출 없음)")
     return parser
 
 
@@ -56,7 +65,7 @@ def _export(workspace: Workspace, args: argparse.Namespace) -> None:
         ) as conn,
     ):
         info = cases.export(workspace, conn, storage, args.collection_id, args.case_id, args.rights)
-    print(f"내보냄 {info.case_id}: {info.collection_type} 이미지 {len(info.images)}장")
+    print(f"내보냄 {info.case_id}: {info.collection_type} 이미지 1장")
     print(f"정답 틀: {workspace.case_dir(info.case_id) / 'truth.json'}")
 
 
@@ -64,7 +73,8 @@ def _check(workspace: Workspace, args: argparse.Namespace) -> int:
     ids = args.case_id or workspace.case_ids()
     if not ids:
         raise EvalError("사례가 없다")
-    passed, errors = cases.check(workspace, ids)
+    with workspace.locked():
+        passed, errors = cases.check(workspace, ids)
     print(f"통과 {len(passed)}/{len(ids)}: {' '.join(passed) or '-'}")
     for line in errors:
         print(f"오류 {line}")
@@ -79,9 +89,24 @@ def _extractor() -> DocumentExtractor:
     return OpenAIExtractor(key.get_secret_value())
 
 
+def _real_allowed(args: argparse.Namespace) -> None:
+    """`--real` 전 확인(키를 읽기 전, 폴더를 열기 전)."""
+    if args.dir is not None:
+        raise EvalError(
+            "--real은 기본 평가 폴더(~/ddooby-mart-eval)에서만 쓴다(--dir과 함께 쓰지 않는다)."
+            " PC를 옮길 때는 장부를 포함한 폴더 전체를 옮긴다"
+        )
+    if get_settings().ai_provider == "openai":
+        raise EvalError(
+            "AI_PROVIDER=openai에서는 --real을 쓰지 않는다(앱 실호출과 평가를 동시에 하지 않는다)"
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "run" and args.real:
+            _real_allowed(args)
         workspace = Workspace.open(args.dir)
         print(f"평가 폴더: {workspace.root}")
         if args.command == "export":
