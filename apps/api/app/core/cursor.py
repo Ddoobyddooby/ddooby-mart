@@ -27,8 +27,9 @@ from app.core.fields import SORT_ORDER_MAX
 
 CURSOR_MAX = 2048
 STR_MAX = 300  # 정렬 키 문자열 최대(상품 이름 200자, DB 정규형 제약으로 보장) + 여유
+SEQ_MAX = 2**63 - 1  # bigint identity(T19 검수 이력 seq)
 
-KeyType = Literal["str", "sort_order", "uuid", "timestamp", "timestamp_or_null"]
+KeyType = Literal["str", "sort_order", "uuid", "timestamp", "timestamp_or_null", "seq"]
 
 _INVALID_MESSAGE = "잘못된 커서입니다."
 
@@ -62,6 +63,9 @@ def _check(value: object, expected: KeyType) -> object:
             return value
     elif expected == "sort_order" and isinstance(value, int) and not isinstance(value, bool):
         if 0 <= value <= SORT_ORDER_MAX:
+            return value
+    elif expected == "seq" and isinstance(value, int) and not isinstance(value, bool):
+        if 0 <= value <= SEQ_MAX:
             return value
     elif expected == "uuid" and isinstance(value, str):
         try:

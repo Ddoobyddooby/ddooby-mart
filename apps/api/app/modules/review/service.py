@@ -8,12 +8,14 @@
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Literal, cast
 
 from pydantic import ValidationError
 
+from app.core.cursor import decode_cursor
 from app.core.errors import DEFAULT_MESSAGES, AppError, ErrorDetail
 from app.core.fields import LABEL_MAX, clean_text
+from app.core.listing import page
 from app.db.connection import Conn, Row
 from app.db.integrity import integrity_errors, transient_errors
 from app.db.locks import lock_products, lock_store
@@ -501,3 +503,51 @@ def complete(
                 conn, collection_id, actor, "COMPLETED", "COLLECTION_COMPLETE"
             )
         return read_snapshot(conn, collection_id)
+
+
+# ───────────────────────────── 검수 이력 조회 (T19, 5.15) ─────────────────────────────
+
+LOG_CURSOR = "admin-review-logs"
+PRODUCT_KEY = "matched_product_id"
+
+
+def _product_ids(values: object) -> set[uuid.UUID]:
+    if not isinstance(values, dict):
+        return set()
+    raw = cast(dict[str, object], values).get(PRODUCT_KEY)
+    try:
+        return {uuid.UUID(raw)} if isinstance(raw, str) else set()
+    except ValueError:
+        return set()
+
+
+def list_logs(
+    conn: Conn, collection_id: uuid.UUID, cursor: str | None, limit: int
+) -> tuple[list[dict[str, object]], str | None]:
+    """검수 이력(5.15). 없는 수집은 404. 이름은 한 페이지에 한 번만 모아 읽는다(N+1 없음)."""
+    after = None
+    if cursor:
+        (seq,) = decode_cursor(cursor, LOG_CURSOR, ["seq"])
+        assert isinstance(seq, int)
+        after = seq
+    with transient_errors(), conn.transaction():
+        conn.execute("set transaction isolation level repeatable read, read only")
+        if not repository.collection_exists(conn, collection_id):
+            raise not_found()
+        rows, next_cursor = page(
+            repository.list_logs(conn, collection_id, after, limit + 1),
+            limit,
+            LOG_CURSOR,
+            lambda r: [r["seq"]],
+        )
+        ids = {
+            pid
+            for r in rows
+            for pid in _product_ids(r["before_values"]) | _product_ids(r["after_values"])
+        }
+        names = repository.product_names(conn, sorted(ids)) if ids else {}
+    logs: list[dict[str, object]] = []
+    for r in rows:
+        mentioned = _product_ids(r["before_values"]) | _product_ids(r["after_values"])
+        logs.append({**r, "product_names": {str(pid): names.get(pid) for pid in sorted(mentioned)}})
+    return logs, next_cursor

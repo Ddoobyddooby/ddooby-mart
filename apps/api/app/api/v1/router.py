@@ -41,6 +41,7 @@ for module in (
     admin_api.include_router(module.admin_router)
     api_router.include_router(module.public_router)
 admin_api.include_router(extraction.usage_router)  # /admin/ai-usage (T14a)
+admin_api.include_router(extraction.attempts_router)  # /admin/extraction-attempts (T19)
 api_router.include_router(admin_api)
 
 ADMIN_PREFIX = f"{API_V1_PREFIX}/admin"

@@ -1448,9 +1448,9 @@ PROCESSING ──10분 초과──▶ FAILED expired
   - `models: [{model, settled_calls, pending_calls, released_calls, input_tokens, output_tokens, used_micro, reserved_micro}]`(모델 이름순). 모델 합계는 원장의 `used_micro`·`reserved_micro`와 같아야 한다. 토큰은 아는 호출만 더한다
   - `attempts: {total, called, succeeded, failed, running}`(시도의 `budget_month` 기준, Mock 포함)
   - 기록이 없는 달은 0과 빈 목록이다. 한 스냅샷에서 읽는다
-- **AttemptLog**: `{id, collection_id, collection_type, store_name, collection_status, is_current, started_at, finished_at, called, outcome, failure_reason, extraction_model, cost_micro}`. `outcome`은 `PENDING_REVIEW`·`FAILED`, 처리 중은 null. `cost_micro`는 정산한 호출의 합, 정산한 호출이 없으면 null(0원으로 보이지 않는다)
+- **AttemptLog**: `{id, collection_id, collection_type, store_name, collection_status, is_current, started_at, finished_at, called, outcome, failure_reason, extraction_model, cost_micro}`. `outcome`은 `PENDING_REVIEW`·`FAILED`, 처리 중은 null. `cost_micro`는 정산한 호출의 합, 정산한 호출이 없으면 null(0원으로 보이지 않는다). `store_name`은 마트의 현재 이름이다. `outcome` 필터는 `PENDING_REVIEW`·`FAILED`·`RUNNING`(outcome null)이고 생략하면 전부, 그 밖의 값은 422다(2026-12-23 claude-main 보충)
 - **SourceStatus**: `{source, attribution, enabled, last_success: SyncLog | null, last_attempt: SyncLog | null}`. `enabled`는 서버 설정상 수집 가능 여부다. 지금 `REFERENCE_PROVIDER`의 `origin` 기록만 본다(mock 성공을 live 성공으로 보이지 않는다). 만료 처리는 하지 않는다(읽기만)
-- **ReviewLog**: `{id, seq, item_id, item_no, item_name, admin_name, action, before_values, after_values, product_names, created_at}`. `product_names`는 전/후 값에 나온 상품 id의 현재 이름이다. 수집 반려는 `item_*`가 null
+- **ReviewLog**: `{id, seq, item_id, item_no, item_name, admin_name, action, before_values, after_values, product_names, created_at}`. `product_names`는 객체 `{상품 id: 현재 이름 | null}`이고, 전/후 값의 `matched_product_id`에 나온 id만 넣는다. `item_name`은 품목의 현재 `product_name`이다. 수집 반려는 `item_*`가 null(2026-12-23 claude-main 보충)
 - T20 평가 도구의 비용은 별도 장부라 여기에 없다. 화면에 밝힌다
 - 하지 않는 것: 공공 수집 실행 버튼(T18-F 뒤), 검수 밖 관리자 작업 기록(`audit_logs`), 한도 변경·우회, 자동 새로고침·알림(T38)
 
