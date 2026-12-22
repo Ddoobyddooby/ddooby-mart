@@ -320,3 +320,23 @@ def test_every_admin_route_forbids_non_admin(env: Env) -> None:
         )
         assert response.status_code == 403, (method, path, response.text)
         assert response.json()["error"]["code"] == "FORBIDDEN"
+
+
+T19_PATHS = [
+    "/api/v1/admin/ai-usage",
+    "/api/v1/admin/extraction-attempts",
+    "/api/v1/admin/sources/status",
+    "/api/v1/admin/collections/{collection_id}/review-logs",
+]
+
+
+@pytest.mark.parametrize("path", T19_PATHS)
+def test_t19_operations_routes_are_admin_only(env: Env, path: str) -> None:
+    """T19 운영 조회 4경로: 비로그인 401, 관리자 아님 403(전수 검사 목록에 들었는지도 본다)."""
+    app = cast(FastAPI, env.client.app)
+    assert (path, "GET") in admin_operations(app)
+    concrete = path.replace("{collection_id}", str(uuid.uuid4()))
+    anonymous = env.client.get(concrete)
+    assert (anonymous.status_code, anonymous.json()["error"]["code"]) == (401, "UNAUTHORIZED")
+    forbidden = env.client.get(concrete, headers={"Authorization": f"Bearer {sign(env.key)}"})
+    assert (forbidden.status_code, forbidden.json()["error"]["code"]) == (403, "FORBIDDEN")

@@ -168,7 +168,7 @@ def admin_get_ai_usage(
     month: Annotated[
         str | None,
         Query(
-            pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$",
+            pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
             description="KST 달력 월 YYYY-MM. 생략하면 이번 달, 미래 달은 422",
         ),
     ] = None,
