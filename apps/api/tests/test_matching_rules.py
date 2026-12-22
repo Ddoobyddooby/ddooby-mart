@@ -28,8 +28,13 @@ def product(
     return Product(uuid.UUID(int=n), spec, active, store_product_active)
 
 
-def run(*found: tuple[Product, Iterable[Signal]], item: Spec = RAMEN, has_name: bool = True):
-    return decide(item, has_name, list(found))
+def run(
+    *found: tuple[Product, Iterable[Signal]],
+    item: Spec = RAMEN,
+    has_name: bool = True,
+    uncertain: tuple[str, ...] = (),
+):
+    return decide(item, has_name, list(found), uncertain)
 
 
 # ─────────────────────────── 판정 ───────────────────────────
@@ -144,6 +149,81 @@ def test_signals_from_several_rows_are_merged_in_strength_order() -> None:
     p = product(1)
     r = run((p, ["name"]), (p, ["barcode"]), (p, ["partial", "alias"]))
     assert r.candidates[0].signals == ("barcode", "name", "alias", "partial")
+
+
+# ─────────────────── 불확실 표시 (리뷰 1차 S1) ───────────────────
+
+
+@pytest.mark.parametrize("field", ["quantity", "quantity_unit", "pack_count"])
+def test_uncertain_spec_field_makes_spec_unknown(field: str) -> None:
+    r = run((product(1), ["barcode", "name"]), uncertain=(field,))
+    assert r.decision == "CANDIDATES" and r.preselected is None
+    assert r.candidates[0].spec == "UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    ("signals", "field"),
+    [
+        (["barcode", "name"], "barcode"),
+        (["barcode", "name"], "product_name"),
+        (["store_label"], "product_name"),
+    ],
+)
+def test_uncertain_basis_blocks_preselection(signals: list[Signal], field: str) -> None:
+    r = run((product(1), signals), uncertain=(field,))
+    assert r.decision == "CANDIDATES" and r.preselected is None
+    assert r.candidates[0].spec == "MATCH"
+
+
+def test_uncertain_barcode_does_not_matter_for_store_label_top() -> None:
+    r = run((product(1), ["store_label"]), uncertain=("barcode",))
+    assert r.decision == "PRESELECTED"
+
+
+@pytest.mark.parametrize("field", ["sale_price", "regular_price", "brand", "price_type"])
+def test_unrelated_uncertain_field_keeps_preselection(field: str) -> None:
+    r = run((product(1), ["barcode", "name"]), uncertain=(field,))
+    assert r.decision == "PRESELECTED"
+
+
+def test_uncertain_spec_keeps_existing_hold() -> None:
+    r = run((product(1), ["barcode"]), uncertain=("quantity",))
+    assert r.decision == "HOLD" and r.hold_reasons == ("barcode_conflict",)
+
+
+# ─────────────── 다른 상품의 같은 마트 라벨 (리뷰 1차 S2) ───────────────
+
+
+def test_other_active_store_label_blocks_barcode_preselection() -> None:
+    a, b = product(1), product(2, store_product_active=True)
+    r = run((a, ["barcode", "name"]), (b, ["store_label"]))
+    assert r.decision == "CANDIDATES" and r.hold_reasons == ()
+    assert [c.product.id for c in r.candidates] == [a.id, b.id]
+
+
+@pytest.mark.parametrize(
+    "rival",
+    [
+        product(2, store_product_active=False),  # 비활성 매핑
+        product(2, active=False, store_product_active=False),  # 비활성 상품
+        product(2, Spec(Decimal(1), "kg", 1), store_product_active=True),  # 규격 불일치
+    ],
+)
+def test_weak_rival_store_label_keeps_preselection(rival: Product) -> None:
+    r = run((product(1), ["barcode", "name"]), (rival, ["store_label"]))
+    assert r.decision == "PRESELECTED" and r.preselected == uuid.UUID(int=1)
+
+
+def test_other_store_label_is_not_a_rival() -> None:
+    # 다른 마트 라벨은 신호로 오지 않는다(DB가 수집 마트로 제한) — 이름 일치만 남은 경쟁 상품
+    r = run((product(1), ["barcode", "name"]), (product(2), ["name"]))
+    assert r.decision == "PRESELECTED"
+
+
+def test_name_only_rival_does_not_block_store_label_top() -> None:
+    a = product(1, store_product_active=True)
+    r = run((a, ["store_label"]), (product(2), ["name"]))
+    assert r.decision == "PRESELECTED" and r.preselected == a.id
 
 
 # ─────────────────────────── 규격 ───────────────────────────

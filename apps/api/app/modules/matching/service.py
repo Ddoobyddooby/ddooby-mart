@@ -73,6 +73,7 @@ def matches(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
             spec,
             bool(row["product_name"] and str(row["product_name"]).strip()),
             ((products[pid], signals) for pid, signals in per_item.items()),
+            frozenset(row["uncertain_fields"]),
         )
         results.append(
             {

@@ -279,3 +279,46 @@ def test_same_input_same_response(env: Env, catalog: Catalog) -> None:
     cid = reviewed(env, ramen(catalog.name("알파"), barcode=catalog.barcode), ramen("없는상품"))
     first = env.client.get(f"{C}/{cid}/matches").json()
     assert env.client.get(f"{C}/{cid}/matches").json() == first
+
+
+# ═════════════════════ 리뷰 1차 S1·S2 ═════════════════════
+
+
+def test_uncertain_fields_block_preselection(env: Env, catalog: Catalog) -> None:
+    c, n = catalog, catalog.name
+    cid = reviewed(
+        env,
+        ramen(n("알파"), barcode=c.barcode, uncertain_fields=["quantity"]),
+        ramen(n("알파"), barcode=c.barcode, uncertain_fields=["barcode"]),
+        ramen(n("마트표기"), uncertain_fields=["product_name"]),
+        ramen(n("알파"), barcode=c.barcode, uncertain_fields=["sale_price"]),  # 대조군
+    )
+    spec_unsure, barcode_unsure, name_unsure, control = matches(env, cid)
+    for m in (spec_unsure, barcode_unsure, name_unsure):
+        assert m["decision"] == "CANDIDATES" and m["preselected_product_id"] is None
+    assert spec_unsure["candidates"][0]["spec"] == "UNKNOWN"
+    assert barcode_unsure["candidates"][0]["spec"] == "MATCH"
+    assert control["decision"] == "PRESELECTED"
+    assert control["preselected_product_id"] == str(c.ids["알파"])
+
+
+def test_rival_store_label_blocks_preselection(env: Env, catalog: Catalog) -> None:
+    c, n = catalog, catalog.name
+    # 다른 활성 상품(델타, 같은 규격)에 이 마트 라벨 = 품목명
+    with env.migration_connect() as conn:
+        conn.execute(
+            "insert into app.store_products (store_id, product_id, store_label)"
+            " values (%s, %s, %s)",
+            (env.store_id, c.ids["델타"], n("알파")),
+        )
+    cid = reviewed(env, ramen(n("알파"), barcode=c.barcode))
+    (m,) = matches(env, cid)
+    assert m["decision"] == "CANDIDATES" and m["hold_reasons"] == []
+    assert summary(m)[1] == [(n("알파"), ["barcode", "name"]), (n("델타"), ["store_label"])]
+    with env.migration_connect() as conn:  # 대조군: 그 매핑을 끄면 다시 미리 선택
+        conn.execute(
+            "update app.store_products set active = false where store_id = %s and product_id = %s",
+            (env.store_id, c.ids["델타"]),
+        )
+    (m,) = matches(env, cid)
+    assert m["decision"] == "PRESELECTED" and m["preselected_product_id"] == str(c.ids["알파"])

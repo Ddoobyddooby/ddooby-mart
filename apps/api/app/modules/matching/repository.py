@@ -16,7 +16,8 @@ def get_collection(conn: Conn, collection_id: uuid.UUID) -> Row | None:
 
 def items(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
     return conn.execute(
-        "select id, item_no, product_name, quantity, quantity_unit, pack_count, barcode"
+        "select id, item_no, product_name, quantity, quantity_unit, pack_count, barcode,"
+        " uncertain_fields"
         " from app.collection_items where collection_id = %s order by item_no",
         (collection_id,),
     ).fetchall()

@@ -7,7 +7,7 @@
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal, get_args
@@ -26,6 +26,7 @@ TIER: dict[Signal, int] = {"barcode": 0, "store_label": 1, "name": 2, "alias": 2
 NAME_SIGNALS = frozenset[Signal]({"store_label", "name", "alias"})
 SPEC_RANK: dict[SpecMatch, int] = {"MATCH": 0, "UNKNOWN": 1, "MISMATCH": 2}
 MAX_CANDIDATES = 5
+SPEC_FIELDS = frozenset({"quantity", "quantity_unit", "pack_count"})
 
 
 @dataclass(frozen=True)
@@ -105,14 +106,29 @@ def _rank(c: Candidate) -> tuple[int, int, bool, uuid.UUID]:
     return c.tier, SPEC_RANK[c.spec], not c.product.active, c.product.id
 
 
-def decide(item: Spec, has_name: bool, found: Iterable[tuple[Product, Iterable[Signal]]]) -> Result:
-    """품목 하나의 판정. found = 신호가 하나 이상 있는 상품과 그 신호들(입력 순서 무관)."""
+def decide(
+    item: Spec,
+    has_name: bool,
+    found: Iterable[tuple[Product, Iterable[Signal]]],
+    uncertain: Collection[str] = (),
+) -> Result:
+    """품목 하나의 판정. found = 신호가 하나 이상 있는 상품과 그 신호들(입력 순서 무관).
+
+    uncertain = 추출이 불확실하다고 표시한 필드(`uncertain_fields`). 규격 필드가 불확실하면 규격은
+    모두 UNKNOWN, 상품명·(1순위가 바코드일 때) 바코드가 불확실하면 미리 선택하지 않는다
+    (리뷰 1차 S1).
+    """
+    spec_known = SPEC_FIELDS.isdisjoint(uncertain)
     merged: dict[uuid.UUID, tuple[Product, set[Signal]]] = {}
     for product, signals in found:
         merged.setdefault(product.id, (product, set()))[1].update(signals)
     scored = sorted(
         (
-            Candidate(p, tuple(s for s in SIGNALS if s in signals), compare_spec(item, p.spec))
+            Candidate(
+                p,
+                tuple(s for s in SIGNALS if s in signals),
+                compare_spec(item, p.spec) if spec_known else "UNKNOWN",
+            )
             for p, signals in merged.values()
             if signals
         ),
@@ -140,10 +156,20 @@ def decide(item: Spec, has_name: bool, found: Iterable[tuple[Product, Iterable[S
     if (
         top.tier <= TIER["store_label"]
         and has_name  # 이름이 없으면 바코드를 대조할 수 없다
+        and "product_name" not in uncertain
+        and not (top.tier == TIER["barcode"] and "barcode" in uncertain)
         and top.spec == "MATCH"
         and top.product.active
         and top.product.store_product_active is not False
         and all(c.tier > top.tier for c in scored[1:])
+        # 다른 활성 상품에 그 마트의 실효 활성 라벨이 규격까지 맞으면 하나를 고르지 않는다(S2)
+        and not any(
+            "store_label" in c.signals
+            and c.product.active
+            and c.product.store_product_active is True
+            and c.spec == "MATCH"
+            for c in scored[1:]
+        )
     ):
         return Result("PRESELECTED", top.product.id, (), candidates)
     return Result("CANDIDATES", None, (), candidates)
