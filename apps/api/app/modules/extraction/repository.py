@@ -277,18 +277,6 @@ def reservations_after(conn: Conn, attempt_id: uuid.UUID, made_calls: int) -> li
     ).fetchall()
 
 
-def current_usage(conn: Conn, now: datetime | None) -> Row:
-    row = conn.execute(
-        f"select to_char(m.month, 'YYYY-MM') as month,"
-        " coalesce(b.reserved_micro, 0) as reserved_micro, coalesce(b.used_micro, 0) as used_micro"
-        f" from (select {KST_MONTH} as month) m"
-        " left join app.ai_budget_months b on b.month = m.month",
-        {"now": now},
-    ).fetchone()
-    assert row is not None
-    return row
-
-
 # ───────────────────────────── 운영 조회 (T19, 5.15) ─────────────────────────────
 
 
