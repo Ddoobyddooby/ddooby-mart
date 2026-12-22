@@ -266,6 +266,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/collections/{collection_id}/items/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 품목 승인(부분·일괄, 전부 아니면 전무. 공개가 아니다, T16) */
+        post: operations["admin_approve_items_api_v1_admin_collections__collection_id__items_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 품목 값 수정·상품 확정/해제(T16) */
+        patch: operations["admin_update_item_api_v1_admin_collections__collection_id__items__item_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/items/{item_id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 품목 보류(T16) */
+        post: operations["admin_hold_item_api_v1_admin_collections__collection_id__items__item_id__hold_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/items/{item_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 품목 반려(T16) */
+        post: operations["admin_reject_item_api_v1_admin_collections__collection_id__items__item_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/items/{item_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 품목 되돌리기: 보류·반려·승인 → 검수 대기(T16) */
+        post: operations["admin_reopen_item_api_v1_admin_collections__collection_id__items__item_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/collections/{collection_id}/matches": {
         parameters: {
             query?: never;
@@ -277,6 +362,23 @@ export interface paths {
         get: operations["admin_get_matches_api_v1_admin_collections__collection_id__matches_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/collections/{collection_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 수집 반려(PENDING_REVIEW → REJECTED, 되돌릴 수 없음, T16) */
+        post: operations["admin_reject_collection_api_v1_admin_collections__collection_id__reject_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -982,6 +1084,14 @@ export interface components {
              */
             id: string;
         };
+        /** ApprovedItems */
+        ApprovedItems: {
+            /**
+             * Items
+             * @description 요청한 품목 전부(item_no 순)
+             */
+            items: components["schemas"]["ExtractedItem"][];
+        };
         /** AttemptRef */
         AttemptRef: {
             /**
@@ -1091,7 +1201,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
             /**
              * Store Id
              * Format: uuid
@@ -1283,7 +1393,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
             /**
              * Store Id
              * Format: uuid
@@ -1434,7 +1544,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
             /**
              * Store Id
              * Format: uuid
@@ -1693,6 +1803,11 @@ export interface components {
              */
             image_ids?: string[] | null;
             /**
+             * Item Id
+             * @description 일괄 승인 거부(409)에서만: 이 이유로 막힌 품목 id(T16)
+             */
+            item_id?: string | null;
+            /**
              * Latest Price Id
              * @description 이미 정정된 원본(409 superseded)에서만: 정정 체인의 최신 기록 id(T08)
              */
@@ -1750,6 +1865,11 @@ export interface components {
         };
         /** ExtractedItem */
         ExtractedItem: {
+            /**
+             * Approval Errors
+             * @description 승인을 막는 오류. 비어 있어야 승인할 수 있다(확정 상품 없음·비활성 포함)
+             */
+            approval_errors: components["schemas"]["ReviewError"][];
             /** Barcode */
             barcode: string | null;
             /** Brand */
@@ -1777,6 +1897,8 @@ export interface components {
              * @description 추출 순서(1부터)
              */
             item_no: number;
+            /** @description 관리자가 확정한 상품(추천 아님) */
+            matched_product: components["schemas"]["MatchedProduct"] | null;
             /** Pack Count */
             pack_count: number | null;
             /** Price Type */
@@ -1804,12 +1926,17 @@ export interface components {
             sale_price: string | null;
             /**
              * Status
-             * @description 모두 검수 전 후보(BR-005)
-             * @constant
+             * @description APPROVED는 검수 확정이지 공개가 아니다(BR-005, T16)
+             * @enum {string}
              */
-            status: "PENDING_REVIEW";
+            status: "PENDING_REVIEW" | "HELD" | "REJECTED" | "APPROVED";
             /** Uncertain Fields */
             uncertain_fields: ("product_name" | "brand" | "quantity" | "quantity_unit" | "pack_count" | "barcode" | "price_type" | "sale_price" | "regular_price" | "buy_count" | "free_count" | "bundle_quantity" | "condition_description")[];
+            /**
+             * Version
+             * @description 검수 요청의 version으로 그대로 보낸다. 바뀔 때마다 1 증가
+             */
+            version: number;
         };
         /** Extraction */
         Extraction: {
@@ -1838,7 +1965,7 @@ export interface components {
              * @description 현재(또는 마지막) 시도. 재시도·되돌리기 요청의 attempt_id로 그대로 보낸다
              */
             current_attempt_id: string | null;
-            /** @description PENDING_REVIEW일 때만 */
+            /** @description PENDING_REVIEW·REJECTED일 때만 */
             document: components["schemas"]["ExtractedDocument"] | null;
             /**
              * Extraction Model
@@ -1860,7 +1987,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED";
+            status: "UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED";
         };
         /** ExtractionAttempt */
         ExtractionAttempt: {
@@ -1926,6 +2053,74 @@ export interface components {
              */
             preselected_product_id: string | null;
         };
+        /** ItemRef */
+        ItemRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Version
+             * @description 화면이 본 품목 version. 다르면 409
+             */
+            version: number;
+        };
+        /**
+         * ItemUpdate
+         * @description 보낸 필드만 바꾼다(null = 비움). 보낸 필드는 불확실 표시(uncertain_fields)에서 빠진다.
+         */
+        ItemUpdate: {
+            /** Barcode */
+            barcode?: string | null;
+            /** Brand */
+            brand?: string | null;
+            /** Bundle Quantity */
+            bundle_quantity?: number | null;
+            /** Buy Count */
+            buy_count?: number | null;
+            /** Condition Description */
+            condition_description?: string | null;
+            /** Free Count */
+            free_count?: number | null;
+            /**
+             * Matched Product Id
+             * @description 확정 상품. null이면 해제. 없거나 비활성이면 422 inactive
+             */
+            matched_product_id?: string | null;
+            /** Pack Count */
+            pack_count?: number | null;
+            /** Price Type */
+            price_type?: ("REGULAR" | "PROMOTION" | "MEMBER" | "CARD" | "BULK" | "MULTIBUY" | "CLEARANCE") | null;
+            /** Product Name */
+            product_name?: string | null;
+            /** Quantity */
+            quantity?: string | null;
+            /** Quantity Unit */
+            quantity_unit?: ("g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack") | null;
+            /** Regular Price */
+            regular_price?: string | null;
+            /** Sale Price */
+            sale_price?: string | null;
+            /**
+             * Version
+             * @description 화면이 본 품목 version. 다르면 409
+             */
+            version: number;
+        };
+        /** ItemVersion */
+        ItemVersion: {
+            /**
+             * Version
+             * @description 화면이 본 품목 version. 다르면 409
+             */
+            version: number;
+        };
+        /** ItemsApprove */
+        ItemsApprove: {
+            /** Items */
+            items: components["schemas"]["ItemRef"][];
+        };
         /** LiveResponse */
         LiveResponse: {
             /**
@@ -1970,6 +2165,29 @@ export interface components {
             spec: "MATCH" | "MISMATCH" | "UNKNOWN";
             /** @description 수집 마트의 마트별 상품(없으면 null) */
             store_product: components["schemas"]["StoreProductRef"] | null;
+        };
+        /** MatchedProduct */
+        MatchedProduct: {
+            /**
+             * Active
+             * @description 상품·상품군·카테고리 모두 활성
+             */
+            active: boolean;
+            /** Brand */
+            brand: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Pack Count */
+            pack_count: number;
+            /** Quantity */
+            quantity: string | null;
+            /** Quantity Unit */
+            quantity_unit: string | null;
         };
         /** Matches */
         Matches: {
@@ -3711,7 +3929,7 @@ export interface operations {
                 /** @description 마트 id */
                 store_id?: string | null;
                 /** @description 상태 */
-                status?: ("UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED") | null;
+                status?: ("UPLOADING" | "UPLOADED" | "CANCELLED" | "PROCESSING" | "PENDING_REVIEW" | "FAILED" | "REJECTED") | null;
                 /** @description 한 번에 받을 개수 (1~100) */
                 limit?: number;
                 /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
@@ -5012,6 +5230,455 @@ export interface operations {
             };
         };
     };
+    admin_approve_items_api_v1_admin_collections__collection_id__items_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemsApprove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovedItems"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 동시 요청 충돌 (retry), 또는 승인할 수 없는 품목이 있음 — details에 품목마다 item_id와 이유 (item_not_found·version_mismatch·invalid_transition·승인을 막는 오류 type) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_update_item_api_v1_admin_collections__collection_id__items__item_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractedItem"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 동시 요청 충돌 (retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_hold_item_api_v1_admin_collections__collection_id__items__item_id__hold_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractedItem"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 동시 요청 충돌 (retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_reject_item_api_v1_admin_collections__collection_id__items__item_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractedItem"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 지금 품목 상태에서 할 수 없음 (invalid_transition), 동시 요청 충돌 (retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_reopen_item_api_v1_admin_collections__collection_id__items__item_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemVersion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractedItem"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 품목이 그 사이 바뀜 (version_mismatch), 동시 요청 충돌 (retry) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     admin_get_matches_api_v1_admin_collections__collection_id__matches_get: {
         parameters: {
             query?: never;
@@ -5060,6 +5727,91 @@ export interface operations {
                 };
             };
             /** @description 검수 대기(PENDING_REVIEW)가 아님 (not_reviewable) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_reject_collection_api_v1_admin_collections__collection_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Extraction"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 수집이 PENDING_REVIEW가 아님 (not_reviewable), 동시 요청 충돌 (retry) */
             409: {
                 headers: {
                     [name: string]: unknown;

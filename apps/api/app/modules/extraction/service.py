@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 
 PROCESSING = "PROCESSING"
 MAX_ATTEMPTS = 3
+# 문서 값·후보를 보여 주는 상태(REJECTED는 읽기만, T16)
+REVIEWED = ("PENDING_REVIEW", "REJECTED")
 # 관문 차단 사유: 재시도가 아니라 되돌리기(FAILED → UPLOADED, 횟수 차감 없음)
 GATE_REASONS = frozenset(get_args(BlockReason))
 # 재시도 가능(FAILED → PROCESSING). auth_error는 키가 바뀌었을 때만(_check_retry)
@@ -283,7 +285,7 @@ def revert(
                 )
             repository.revert(conn, collection_id)
             # 응답도 같은 잠금 트랜잭션에서 만든다(커밋 직후 다른 요청의 새 시작이 섞이지 않게)
-            return _read_snapshot(conn, collection_id)
+            return read_snapshot(conn, collection_id)
 
 
 # ───────────────────────────── 처리 ─────────────────────────────
@@ -454,15 +456,36 @@ def _read(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
     # 섞이지 않게)
     with transient_errors(), conn.transaction():
         conn.execute("set transaction isolation level repeatable read")
-        return _read_snapshot(conn, collection_id)
+        return read_snapshot(conn, collection_id)
 
 
-def _read_snapshot(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
+def item_view(row: Row) -> dict[str, object]:
+    """후보 한 건의 응답 값. 검수 오류는 저장된 값에서 매번 계산한다."""
+    matched = None
+    if row["matched_product_id"] is not None:
+        matched = {
+            "id": row["matched_product_id"],
+            "name": row["matched_name"],
+            "brand": row["matched_brand"],
+            "quantity": row["matched_quantity"],
+            "quantity_unit": row["matched_quantity_unit"],
+            "pack_count": row["matched_pack_count"],
+            "active": row["matched_active"] is True,
+        }
+    return {
+        **row,
+        "matched_product": matched,
+        "review_errors": review.item_errors(row),
+        "approval_errors": review.approval_errors(row),
+    }
+
+
+def read_snapshot(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
     row = repository.get_extraction(conn, collection_id)
     if row is None:
         raise not_found()
     document = None
-    if row["status"] == "PENDING_REVIEW":
+    if row["status"] in REVIEWED:
         values = {
             "store_name": row["extracted_store_name"],
             "observed_at": row["extracted_observed_at"],
@@ -472,11 +495,8 @@ def _read_snapshot(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
         document = {**values, "review_errors": review.document_errors(values)}
     # 후보는 PENDING_REVIEW 전이와 같은 트랜잭션에서만 생긴다. 같은 스냅샷이라 수집 상태와 맞는다
     items = (
-        [
-            {**item, "review_errors": review.item_errors(item)}
-            for item in repository.items(conn, collection_id)
-        ]
-        if row["status"] == "PENDING_REVIEW"
+        [item_view(item) for item in repository.items(conn, collection_id)]
+        if row["status"] in REVIEWED
         else []
     )
     return {

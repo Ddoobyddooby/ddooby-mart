@@ -46,6 +46,8 @@ CHAIN = [
     MIGRATIONS / "20261223090000_t14b_storage_cleanup.sql",
     # T18은 참고 시세 표(수집 기록·품목·가격)를 새로 만든다. 기존 표를 바꾸지 않는다
     MIGRATIONS / "20261224090000_t18_reference_prices.sql",
+    # T16은 collection_items에 검수 열·규칙을, collections에 반려 상태를, review_logs를 더한다
+    MIGRATIONS / "20261225090000_t16_review.sql",
 ]
 TABLES = (
     "admin_users",

@@ -76,6 +76,11 @@ class ErrorDetail(BaseModel):
         exclude_if=lambda value: value is None,
         description="확정 불가(409 images_not_verified)에서만: 아직 검증되지 않은 이미지 id(T11)",
     )
+    item_id: uuid.UUID | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="일괄 승인 거부(409)에서만: 이 이유로 막힌 품목 id(T16)",
+    )
 
 
 class ErrorBody(BaseModel):

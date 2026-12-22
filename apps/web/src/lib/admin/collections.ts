@@ -25,7 +25,7 @@ export const COLLECTION_TYPE_HINTS: Record<CollectionType, string> = {
   PRICE_TAG: "가격과 상품명이 함께 보이게 찍어 주세요.",
 };
 // PROCESSING·PENDING_REVIEW·FAILED는 AI 추출(T13) 상태. 검수 화면은 T16
-export const COLLECTION_STATUSES = ["UPLOADING", "UPLOADED", "PROCESSING", "PENDING_REVIEW", "FAILED", "CANCELLED"] as const satisfies readonly CollectionStatus[];
+export const COLLECTION_STATUSES = ["UPLOADING", "UPLOADED", "PROCESSING", "PENDING_REVIEW", "FAILED", "CANCELLED", "REJECTED"] as const satisfies readonly CollectionStatus[];
 export const COLLECTION_STATUS_LABELS: Record<CollectionStatus, string> = {
   UPLOADING: "올리는 중",
   UPLOADED: "올림 완료",
@@ -33,6 +33,7 @@ export const COLLECTION_STATUS_LABELS: Record<CollectionStatus, string> = {
   PENDING_REVIEW: "검수 대기",
   FAILED: "추출 실패",
   CANCELLED: "취소됨",
+  REJECTED: "반려됨",
 };
 
 /** PUT Content-Type으로 보낼 수 있는 값(contract 5.5.2 "웹 업로드 규칙"). 버킷 allowed_mime_types와 같다. */

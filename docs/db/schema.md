@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16~T17), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16, 5.7절), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
 
 ## 3. 표
 
@@ -467,7 +467,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `created_at`, `updated_at` | timestamptz | |
 
 - `collection_images_verified_consistent`: `VERIFIED` ⇔ `format`·`byte_size`·`sha256`·`width`·`height`·`display_path`·`verified_at`이 모두 있음. `PENDING`이면 모두 null
-- **중복 방지**: 부분 고유 인덱스 `collection_images_sha256_key` = `(sha256) where sha256 is not null and released_at is null`. 동시 verify 경합도 DB가 막는다(23505 → 409 `duplicate_image`). 보관 기한 삭제(T14) 뒤에도 행이 남아 같은 이미지를 다시 받지 않는다. 반려(T16) 수집을 풀지는 T16이 정한다
+- **중복 방지**: 부분 고유 인덱스 `collection_images_sha256_key` = `(sha256) where sha256 is not null and released_at is null`. 동시 verify 경합도 DB가 막는다(23505 → 409 `duplicate_image`). 보관 기한 삭제(T14) 뒤에도 행이 남아 같은 이미지를 다시 받지 않는다. 반려한 수집의 이미지는 취소처럼 푼다(T16, 5.7절)
 - 슬롯 수 = `image_count`는 API가 생성 트랜잭션에서 지킨다. DB는 `UPLOADED` 전이 때 확인한다
 - 취소 전이와 중복 해제는 한 규칙(리뷰 1차 S2-3): 트리거 `collections_release_images`(AFTER UPDATE OF status, `CANCELLED`가 될 때)가 같은 트랜잭션에서 그 수집의 이미지 `released_at`을 채운다. `collection_images_status_rules`는 `released_at`이 수집이 `CANCELLED`일 때만 null → 값으로 바뀌게 하고 되돌리지 못하게 한다. 새 슬롯은 `PENDING`·미해제로만 넣는다(INSERT도 검사)
 - 트리거 `collection_images_status_rules`: `PENDING → VERIFIED`는 수집이 `UPLOADING`일 때만. `VERIFIED`가 된 검증 결과(경로·형식·크기·sha256·픽셀·시각·`last_rejection`)는 바꿀 수 없고 `released_at`만 바뀐다(보관 기한 삭제 표시는 T14가 넓힌다). `collection_id`·`position`은 불변(`collection_images_immutable_columns`)
@@ -539,7 +539,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 | `id` | uuid PK | |
 | `collection_id` | uuid | FK `collections` RESTRICT. 인덱스는 `unique (collection_id, item_no)`가 맡는다 |
 | `item_no` | smallint | 1~500, 수집 안 순서 |
-| `status` | text | `PENDING_REVIEW`만(T16이 넓힌다) |
+| `status` | text | `PENDING_REVIEW`로만 넣는다. 검수 상태는 5.7절(T16) |
 | `product_name`·`brand`·`quantity_unit`·`barcode`·`condition_description` | text | 원문. 알 수 없는 단위·틀린 바코드도 그대로 |
 | `quantity` | numeric | 0·음수도 그대로 |
 | `pack_count`·`buy_count`·`free_count`·`bundle_quantity` | integer | 범위 밖도 그대로 |
@@ -551,7 +551,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 
 - **값 범위 CHECK를 두지 않는다**: 사용자 결정(2026-12-21) "범위 위반은 버리지 않고 검수 오류로 표시". 모양(타입·근거 번호·열거)만 DB가 막는다
 - **삽입 규칙**(`collection_items_insert_rules`): 수집이 `PROCESSING`일 때만(수집 행 `FOR SHARE` — 결과 저장과 상태 전이의 순서를 맞춤), `status = 'PENDING_REVIEW'`, 근거 번호 ≤ `image_count`
-- `app_api`: SELECT + INSERT(위 열, `status`·`created_at` 제외). UPDATE·DELETE 없음(후보는 만들고 읽기만). RLS·정책 `app_api_all`
+- `app_api`: SELECT + INSERT(위 열, `status`·`created_at` 제외). DELETE 없음(UPDATE는 T16이 열 단위로 줬다, 5.7절). RLS·정책 `app_api_all`
 
 **`price_records.collection_item_id`**(1절 약속): uuid null, FK `collection_items` RESTRICT, 인덱스 `price_records_collection_item_id_idx`. 기존 행은 null. `app_api` INSERT 권한은 주지 않는다(공개 T17이 준다). `price_records_guard_update`가 `to_jsonb` 비교라 새 열도 불변이다.
 
@@ -582,7 +582,7 @@ PLAN ERD의 `COLLECTION_ITEM`은 AI가 뽑은 **가격 항목**(T13~)이라 이�
 - `FAILED → PROCESSING`(재시도): 직전 사유가 `timeout`·`rate_limit`·`upstream_error`·`network_error`·`auth_error`·`save_failed`·`expired`·`invalid_structure`·`no_items`일 때만. `auth_error`의 키 교체 확인은 API가 한다(키 지문은 서버 설정)
 - `FAILED → UPLOADED`(되돌리기): 직전 사유가 관문 차단 사유 14종일 때만
 - `→ PROCESSING`은 그 수집의 `called` 시도가 3회 미만일 때만(API 판정을 DB가 한 번 더 막는다)
-- `PENDING_REVIEW`·`CANCELLED`는 여전히 끝(승인·반려 T16). `refusal`·`incomplete`·`empty_response`의 `FAILED`도 끝
+- `PENDING_REVIEW` 다음은 수집 반려뿐(T16, 5.7절), `CANCELLED`는 끝. `refusal`·`incomplete`·`empty_response`의 `FAILED`도 끝
 
 **처리 열 고정**(`collections_extraction_columns` 교체): 같은 상태 UPDATE에서 바뀔 수 없는 열에 `current_attempt_id`를 더했다. `current_attempt_id`는 새 상태가 `PROCESSING`(새 시도)·`UPLOADED`(되돌리기, 비움)일 때만 바뀐다 — 처리 중·끝난 뒤 다른 시도로 바꿔 끼우지 못한다.
 
@@ -646,6 +646,29 @@ migration `20261224090000_t18_reference_prices.sql`. 계약은 [contract 5.11절
 
 권한: `app_api`만 읽기·쓰기(삭제·TRUNCATE 없음), `anon`·`authenticated`는 아무 권한도 없다(공개 조회는 T27이 열 단위로 연다). 세 표 모두 RLS를 켜고 `app_api` 전용 정책만 둔다.
 
+## 5.7 검수: 품목 상태·확정 상품·이력, 수집 반려 (T16, 2026-12-22)
+
+migration `20261225090000_t16_review.sql`. 계약은 [contract 5.12절](../api/contract.md). 승인은 검수 확정이지 공개가 아니다(BR-005).
+
+**수집**: 상태에 `REJECTED`를 더했다. `PENDING_REVIEW → REJECTED`만 되고 되돌리지 않는다. 처리 시각·모델·문서 값·현재 시도는 `PENDING_REVIEW` 때 그대로 남는다(관련 CHECK 4개 확장). `REJECTED`가 되면 취소처럼 `collections_release_images`가 이미지 `released_at`을 채워 같은 사진을 다시 올릴 수 있다(5.1절에서 T16에 맡긴 결정).
+
+**`collection_items` 새 열**:
+
+| 열 | 규칙 |
+|---|---|
+| `status` | `PENDING_REVIEW`·`HELD`·`REJECTED`·`APPROVED` |
+| `version` integer | 기본 1. 바뀔 때마다 **트리거가** 1 올린다(이 표에는 `updated_at`이 없고, 시각은 같은 순간의 두 변경을 구별하지 못할 수 있어 정수를 골랐다) |
+| `matched_product_id` uuid | 관리자가 확정한 상품. FK `products` RESTRICT |
+| `reviewed_by` uuid · `reviewed_at` | 마지막 처리자(FK `admin_users` RESTRICT)·시각(트리거). 둘은 함께 있고, `PENDING_REVIEW`가 아니면 필수 |
+
+- `collection_items_review_rules`(BEFORE UPDATE, 23000): 수집이 `PENDING_REVIEW`일 때만(수집 행 `FOR SHARE` — 수집 반려와 줄을 선다). 식별·근거 열 불변, `reviewed_by` 필수. 값·확정 상품은 상태가 그대로인 UPDATE로, `PENDING_REVIEW`·`HELD`에서만. 허용 밖 전이는 제약 이름 `collection_items_status_transition`
+- 확정 상품은 **정할 때와 승인할 때** 상품·상품군·카테고리가 모두 활성이어야 한다(`collection_items_product_active`, 세 행 `FOR SHARE`). 규격 없는 상품은 승인할 때 품목 내용량이 있어야 한다(`collection_items_approved_quantity`)
+- `collection_items_approved_valid`(CHECK): `APPROVED`면 확정 상품·가격 필수값이 있고 막는 검수 오류가 없다. API `review.approval_errors`와 같은 규칙이며 `test_database_and_api_agree_on_approval`이 대조한다. 규칙을 바꾸면 둘 다 고친다
+
+**`review_logs`**(새 표, 불변): `collection_id`, `item_id`(수집 반려는 null, 품목은 `(item_id, collection_id)` 복합 FK), `admin_id`, `action`(EDIT·SELECT_PRODUCT·HOLD·REJECT·APPROVE·REOPEN·COLLECTION_REJECT), `before_values`·`after_values`(jsonb, 바뀐 열만), `created_at`. 품목 이력은 AFTER UPDATE 트리거 `collection_items_write_log`가 쓰므로 어떤 경로로 고쳐도 빠지지 않는다. 수집 반려는 API가 같은 트랜잭션에서 쓴다. UPDATE는 소유자도 `review_logs_immutable`로 막고 `app_api`에는 UPDATE·DELETE 권한이 없다.
+
+**권한**: `collection_items` UPDATE(`status`, 추출 필드 13개, `uncertain_fields`, `matched_product_id`, `reviewed_by` — 근거·버전·시각 없음, DELETE 없음). `review_logs` SELECT, INSERT(`id`·`created_at` 제외). RLS·정책 `app_api_all`.
+
 ## 6. 역할과 권한
 
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
@@ -664,6 +687,7 @@ migration `20261224090000_t18_reference_prices.sql`. 계약은 [contract 5.11절
 | `collections`, `collection_images` (T11) | 없음 | 5.1절 "권한" |
 | `collection_images` 가린 본 열 (T12) | 없음 | UPDATE(7열, 5.2절 "권한") |
 | `collections.cancel_reason`, `collection_images` 삭제 기록 3열 (T14b) | 없음 | UPDATE(5.5절 "권한") |
+| `collection_items` 검수 열, `review_logs` (T16) | 없음 | 5.7절 "권한" |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |

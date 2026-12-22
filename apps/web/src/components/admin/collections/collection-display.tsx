@@ -1,4 +1,4 @@
-import { Ban, CircleAlert, CircleCheck, ClipboardList, LoaderCircle, Upload } from "lucide-react";
+import { Ban, CircleAlert, CircleCheck, CircleX, ClipboardList, LoaderCircle, Upload } from "lucide-react";
 
 import { COLLECTION_STATUS_LABELS, COLLECTION_TYPE_LABELS, type CollectionStatus, type CollectionType } from "@/lib/admin/collections";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,7 @@ const STATUS_ICON = {
   PENDING_REVIEW: ClipboardList,
   FAILED: CircleAlert,
   CANCELLED: Ban,
+  REJECTED: CircleX,
 } as const satisfies Record<CollectionStatus, unknown>;
 
 /** 수집 상태 배지. 색만이 아니라 글자·아이콘·테두리 모양으로도 구분한다(SPEC 5절). */
@@ -21,7 +22,7 @@ export function CollectionStatusBadge({ status }: { status: CollectionStatus }) 
         "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold whitespace-nowrap",
         status === "UPLOADED" && "border-primary/30 bg-accent text-primary",
         status === "UPLOADING" && "border-amber-300 bg-amber-50 text-amber-900",
-        status === "CANCELLED" && "border-dashed border-muted-foreground/50 bg-muted text-muted-foreground line-through decoration-1",
+        (status === "CANCELLED" || status === "REJECTED") && "border-dashed border-muted-foreground/50 bg-muted text-muted-foreground line-through decoration-1",
       )}
     >
       <Icon aria-hidden className="size-3.5" />

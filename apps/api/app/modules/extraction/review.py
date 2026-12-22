@@ -99,6 +99,23 @@ def item_errors(item: Mapping[str, object]) -> list[ReviewError]:
     return errors
 
 
+def approval_errors(item: Mapping[str, object]) -> list[ReviewError]:
+    """승인을 막는 오류(T16, contract 5.12.4).
+
+    DB도 같은 규칙으로 막는다(collection_items_approved_valid·_quantity·_product_active).
+    바코드 오류는 매칭 신호의 문제일 뿐 가격에 쓰지 않으므로 막지 않는다.
+    """
+    errors = [e for e in item_errors(item) if e["field"] != "barcode"]
+    if item["matched_product_id"] is None:
+        errors.append(_err("matched_product_id", "missing"))
+    elif item["matched_active"] is not True:
+        errors.append(_err("matched_product_id", "inactive"))
+    elif item["matched_quantity"] is None:
+        # 규격 없는 상품(무게를 재서 파는 신선식품)은 품목의 내용량이 가격 규격이 된다
+        errors += [_err(f, "missing") for f in ("quantity", "quantity_unit") if item[f] is None]
+    return errors
+
+
 # 모양을 먼저 본다(fromisoformat은 20261221·2026-W51-1·오프셋·공백 구분 등도 받는다). ASCII 숫자만
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _DATETIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}")

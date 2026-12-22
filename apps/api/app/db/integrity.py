@@ -276,6 +276,12 @@ RULES.update(
 )
 
 
+# ── T16 검수 ── 없는 상품도 이 트리거가 FK보다 먼저 막는다
+RULES["collection_items_product_active"] = _invalid(
+    "matched_product_id", "없는 상품이거나 비활성(상품·상품군·카테고리)입니다.", "inactive"
+)
+
+
 def error_for(exc: psycopg.Error) -> AppError | None:
     name = exc.diag.constraint_name
     rule = RULES.get(name) if name else None

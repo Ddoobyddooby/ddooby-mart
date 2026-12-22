@@ -141,6 +141,15 @@ def catalog(env: Env) -> Iterator[Catalog]:
     finally:
         products = list(ids.values())
         with env.migration_connect() as conn:
+            # 이 상품으로 확정한 검수 품목(T16, FK restrict)
+            conn.execute(
+                "delete from app.review_logs where item_id in"
+                " (select id from app.collection_items where matched_product_id = any(%s))",
+                (products,),
+            )
+            conn.execute(
+                "delete from app.collection_items where matched_product_id = any(%s)", (products,)
+            )
             conn.execute("delete from app.store_products where product_id = any(%s)", (products,))
             conn.execute("delete from app.product_aliases where product_id = any(%s)", (products,))
             conn.execute("delete from app.product_barcodes where product_id = any(%s)", (products,))

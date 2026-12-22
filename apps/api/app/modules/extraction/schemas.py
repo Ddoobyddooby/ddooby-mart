@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.core.fields import UtcTimestamp
+from app.core.fields import QuantityOut, UtcTimestamp
 from app.core.money import DecimalStr, Won
 from app.modules.collection.ai_input import BlockReason
 from app.modules.collection.schemas import CollectionStatus
@@ -39,10 +39,24 @@ class ExtractedDocument(BaseModel):
     review_errors: list[ReviewError]
 
 
+class MatchedProduct(BaseModel):
+    id: uuid.UUID
+    name: str
+    brand: str | None
+    quantity: QuantityOut | None
+    quantity_unit: str | None
+    pack_count: int
+    active: bool = Field(description="상품·상품군·카테고리 모두 활성")
+
+
+ItemStatus = Literal["PENDING_REVIEW", "HELD", "REJECTED", "APPROVED"]
+
+
 class ExtractedItem(BaseModel):
     id: uuid.UUID
     item_no: int = Field(description="추출 순서(1부터)")
-    status: Literal["PENDING_REVIEW"] = Field(description="모두 검수 전 후보(BR-005)")
+    status: ItemStatus = Field(description="APPROVED는 검수 확정이지 공개가 아니다(BR-005, T16)")
+    version: int = Field(description="검수 요청의 version으로 그대로 보낸다. 바뀔 때마다 1 증가")
     product_name: str | None = Field(description="이미지에 적힌 상품명 원문")
     brand: str | None
     quantity: DecimalStr | None
@@ -58,7 +72,11 @@ class ExtractedItem(BaseModel):
     condition_description: str | None
     evidence_images: list[int] = Field(description="근거 이미지 번호(position)")
     uncertain_fields: list[ItemField]
+    matched_product: MatchedProduct | None = Field(description="관리자가 확정한 상품(추천 아님)")
     review_errors: list[ReviewError]
+    approval_errors: list[ReviewError] = Field(
+        description="승인을 막는 오류. 비어 있어야 승인할 수 있다(확정 상품 없음·비활성 포함)"
+    )
 
 
 class ExtractionAttempt(BaseModel):
@@ -90,7 +108,7 @@ class Extraction(BaseModel):
     )
     attempts_limit: int = Field(description="수집당 시도 한도(3)")
     attempts: list[ExtractionAttempt] = Field(description="시도 기록(오래된 순). 이전 사유·모델")
-    document: ExtractedDocument | None = Field(description="PENDING_REVIEW일 때만")
+    document: ExtractedDocument | None = Field(description="PENDING_REVIEW·REJECTED일 때만")
     items: list[ExtractedItem]
 
 

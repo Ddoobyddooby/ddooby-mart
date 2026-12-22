@@ -1156,7 +1156,7 @@ def test_revert_response_is_built_under_its_own_lock(
     """되돌리기 응답을 만드는 동안 새 시작 전이는 수집 행 잠금에서 기다린다.
     응답은 UPLOADED·현재 시도 null이고, 그 뒤 조회만 새 시도를 보인다."""
     cid = failed_with(env, "redaction_required")
-    real = service._read_snapshot  # pyright: ignore[reportPrivateUsage]
+    real = service.read_snapshot
     started: list[uuid.UUID] = []
     waited: list[bool] = []
     starter: list[threading.Thread] = []
@@ -1174,7 +1174,7 @@ def test_revert_response_is_built_under_its_own_lock(
             waited.append(starter[0].is_alive())  # 되돌리기의 행 잠금을 기다린다
         return real(conn, collection_id)
 
-    monkeypatch.setattr(service, "_read_snapshot", snapshot_while_racing)
+    monkeypatch.setattr(service, "read_snapshot", snapshot_while_racing)
     body = revert(env, cid, None).json()
     starter[0].join(10)
     assert waited == [True] and len(started) == 1

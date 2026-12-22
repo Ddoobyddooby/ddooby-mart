@@ -14,8 +14,9 @@ from app.modules.price.schemas import IdempotencyKey
 
 CollectionType = Literal["FLYER", "RECEIPT", "PRICE_TAG"]
 # T13: UPLOADED → PROCESSING → PENDING_REVIEW | FAILED (contract 5.7.1)
+# T16: PENDING_REVIEW → REJECTED(수집 반려, contract 5.12)
 CollectionStatus = Literal[
-    "UPLOADING", "UPLOADED", "CANCELLED", "PROCESSING", "PENDING_REVIEW", "FAILED"
+    "UPLOADING", "UPLOADED", "CANCELLED", "PROCESSING", "PENDING_REVIEW", "FAILED", "REJECTED"
 ]
 ImageStatus = Literal["PENDING", "VERIFIED"]
 ImageFormat = Literal["JPEG", "PNG", "WEBP", "HEIC"]
