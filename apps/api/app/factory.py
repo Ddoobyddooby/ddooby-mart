@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import health
-from app.api.v1.router import ADMIN_PREFIX, api_router
+from app.api.v1.router import ADMIN_PREFIX, API_V1_PREFIX, api_router
 from app.core.cache_control import NoStoreMiddleware
 from app.core.config import Settings, get_settings
 from app.core.errors import (
@@ -43,7 +43,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # - RequestID가 가장 바깥이라 CORS preflight 응답에도 X-Request-ID가 붙는다.
     app.add_middleware(UnhandledErrorMiddleware)
     # 관리자 경로는 성공·오류(500 포함) 모두 no-store. UnhandledError 바깥이라 그 500에도 붙는다.
-    app.add_middleware(NoStoreMiddleware, prefixes=[ADMIN_PREFIX])
+    # 공개 행사 목록도 같다: 종료·철회된 가격이 캐시에 남지 않게(T21).
+    app.add_middleware(NoStoreMiddleware, prefixes=[ADMIN_PREFIX, f"{API_V1_PREFIX}/promotions"])
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,

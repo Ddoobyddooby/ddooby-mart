@@ -124,3 +124,56 @@ def corrected_count(conn: Conn, new_id: uuid.UUID, old_id: uuid.UUID) -> int:
     n = row["n"]
     assert isinstance(n, int)
     return n
+
+
+def region_active(conn: Conn, region_code: str) -> bool:
+    return (
+        conn.execute(
+            "select 1 from app.regions where code = %s and active", (region_code,)
+        ).fetchone()
+        is not None
+    )
+
+
+def current_offers(conn: Conn, region_code: str, now: datetime) -> list[Row]:
+    """공개 행사 가격 후보(T21). 최종 판정은 `offers.select`가 T09 규칙으로 한다.
+
+    여기서는 비활성·정정·철회·기간 불명·기간 밖을 뺀다. 기간은 행사 기간과 기록 기간의 교집합이며
+    양끝이 모두 있어야 한다(null이면 비교가 거짓). ±infinity는 활성 행사·현재 기록에 있을 수 없다
+    (T08 `*_period_range` 제약).
+    """
+    return conn.execute(
+        """
+        select * from (
+          select pr.id, pr.store_id, s.name as store_name, pr.price_type,
+                 pr.sale_price, pr.regular_price, pr.quantity, pr.quantity_unit, pr.pack_count,
+                 pr.buy_count, pr.free_count, pr.conditions, pr.observed_at,
+                 greatest(pr.valid_from, pm.valid_from) as valid_from,
+                 least(pr.valid_until, pm.valid_until) as valid_until,
+                 pm.id as promotion_id, pm.title as promotion_title,
+                 ps.source_type,
+                 p.id as product_id, p.group_id, p.product_type, p.name as product_name,
+                 p.brand, p.origin, p.quantity as product_quantity,
+                 p.quantity_unit as product_quantity_unit, p.pack_count as product_pack_count,
+                 c.code as category_code,
+                 coalesce(p.base_quantity, c.base_quantity) as base_quantity,
+                 coalesce(p.base_unit, c.base_unit) as base_unit
+            from app.regions r
+            join app.stores s on s.region_id = r.id and s.active
+            join app.store_products sp on sp.store_id = s.id and sp.active
+            join app.products p on p.id = sp.product_id and p.active
+            join app.product_groups g on g.id = p.group_id and g.active
+            join app.categories c on c.id = g.category_id and c.active
+            join app.price_records pr on pr.store_product_id = sp.id and pr.store_id = s.id
+            join app.price_sources ps on ps.id = pr.source_id
+            left join app.promotions pm on pm.id = pr.promotion_id
+           where r.code = %(region)s and r.active
+             and pr.superseded_at is null and pr.revoked_at is null
+             and pr.price_type <> 'REGULAR'
+             and (pr.price_type <> 'PROMOTION'
+                  or (pm.active and pm.valid_from is not null and pm.valid_until is not null))
+        ) o
+         where o.valid_from <= %(now)s and %(now)s < o.valid_until
+        """,
+        {"region": region_code, "now": now},
+    ).fetchall()

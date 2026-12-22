@@ -973,6 +973,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 지금 유효한 행사 가격(종료 임박순) */
+        get: operations["list_promotions_api_v1_promotions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/regions": {
         parameters: {
             query?: never;
@@ -2303,6 +2320,156 @@ export interface components {
              * @description 품목마다 1개, item_no 순
              */
             items: components["schemas"]["ItemMatch"][];
+        };
+        /**
+         * Offer
+         * @description 행사 가격 1건. 관리자 자유 입력(출처 label·행사 설명)과 작성자는 넣지 않는다.
+         */
+        Offer: {
+            /** Buy Count */
+            buy_count: number | null;
+            conditions: components["schemas"]["OfferConditions"];
+            /** Free Count */
+            free_count: number | null;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            /**
+             * Price Type
+             * @enum {string}
+             */
+            price_type: "PROMOTION" | "MEMBER" | "CARD" | "BULK" | "MULTIBUY" | "CLEARANCE";
+            product: components["schemas"]["OfferProduct"];
+            /** @description PROMOTION만 있다 */
+            promotion: components["schemas"]["OfferPromotion"] | null;
+            /**
+             * Sale Price
+             * @description BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "MANUAL" | "BULK_IMPORT" | "FLYER" | "RECEIPT" | "PRICE_TAG";
+            store: components["schemas"]["OfferStore"];
+            /** @description 환산할 수 없으면 null */
+            unit_price: components["schemas"]["OfferUnitPrice"] | null;
+            /**
+             * Valid From
+             * Format: date-time
+             * @description 시작(포함). 행사 기간과 기록 기간의 교집합
+             */
+            valid_from: string;
+            /**
+             * Valid Until
+             * Format: date-time
+             * @description 종료(제외)
+             */
+            valid_until: string;
+        };
+        /** OfferConditions */
+        OfferConditions: {
+            /** Bundle Quantity */
+            bundle_quantity?: number | null;
+            /** Card Issuer */
+            card_issuer?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Purchase Limit */
+            purchase_limit?: number | null;
+        };
+        /** OfferPage */
+        OfferPage: {
+            /**
+             * As Of
+             * Format: date-time
+             * @description 유효 여부를 판정한 서버 시각
+             */
+            as_of: string;
+            /** Items */
+            items: components["schemas"]["Offer"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+        };
+        /** OfferProduct */
+        OfferProduct: {
+            /** Brand */
+            brand: string | null;
+            /** Category Code */
+            category_code: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string | null;
+            /** Pack Count */
+            pack_count: number;
+            /**
+             * Quantity
+             * @description 가격 기록의 규격(상품 규격이 아니라)
+             * @example 100
+             */
+            quantity: string;
+            /**
+             * Quantity Unit
+             * @enum {string}
+             */
+            quantity_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+        };
+        /** OfferPromotion */
+        OfferPromotion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /** OfferStore */
+        OfferStore: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** OfferUnitPrice */
+        OfferUnitPrice: {
+            /**
+             * Base Quantity
+             * @example 100
+             */
+            base_quantity: string;
+            /**
+             * Base Unit
+             * @enum {string}
+             */
+            base_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /**
+             * Value
+             * @description 기준량당 금액(소수 2자리)
+             * @example 12.90
+             */
+            value: string;
         };
         /** PeriodConfirm */
         PeriodConfirm: {
@@ -9412,6 +9579,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductPublic"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_promotions_api_v1_promotions_get: {
+        parameters: {
+            query: {
+                /** @description 지역 코드 */
+                region: string;
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferPage"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 없거나 비활성인 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
