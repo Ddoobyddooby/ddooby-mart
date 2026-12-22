@@ -1,0 +1,58 @@
+import { describe, expect, it, vi } from "vitest";
+
+import { createReviewApi } from "./review-client";
+import { actionText, changesOf, parseReviewLogPage, targetText, type ReviewLog } from "./review-log";
+
+const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+const log = (extra: Partial<ReviewLog> = {}): ReviewLog => ({
+  id: id(1), seq: 1, item_id: id(2), item_no: 3, item_name: "우유", admin_name: "관리자A", action: "EDIT",
+  before_values: {}, after_values: {}, product_names: {}, created_at: "2026-12-23T01:00:00Z", ...extra,
+});
+const text = (entry: ReviewLog) => changesOf(entry).map((c) => `${c.label}: ${c.before} → ${c.after}`);
+
+describe("검수 이력 표시", () => {
+  it("한국어 칸 이름과 값으로 화면 순서대로 보여 준다", () => {
+    const before_values = { uncertain_fields: ["sale_price", "brand"], sale_price: 1290, price_type: "REGULAR", quantity: null, quantity_unit: "ea", product_name: "우유" };
+    const after_values = { uncertain_fields: [], sale_price: 12900, price_type: "CARD", quantity: 0.5, quantity_unit: "L", product_name: null };
+    expect(text(log({ before_values, after_values }))).toEqual([
+      "상품명 원문: 우유 → 없음", "용량: 없음 → 0.5", "단위: 개 → L", "가격 유형: 일반가 → 카드 할인가", "판매가(원): 1,290 → 12,900", "AI 불확실 표시: 판매가(원), 브랜드 → 없음",
+    ]);
+  });
+
+  it("상품은 id 대신 이름, 이름을 모르면 id를 드러내지 않는다", () => {
+    const entry = log({ action: "SELECT_PRODUCT", before_values: { matched_product_id: null }, after_values: { matched_product_id: id(5) } });
+    expect(text({ ...entry, product_names: { [id(5)]: "서울우유 1L" } })).toEqual(["확정 상품: 없음 → 서울우유 1L"]);
+    for (const product_names of [{}, { [id(5)]: null }]) expect(text({ ...entry, product_names })).toEqual(["확정 상품: 없음 → 이름을 확인할 수 없는 상품"]);
+  });
+
+  it("같은 상태 값도 품목과 수집의 말이 다르다", () => {
+    const values = { before_values: { status: "PENDING_REVIEW" }, after_values: { status: "REJECTED" } };
+    expect(text(log({ action: "REJECT", ...values }))).toEqual(["상태: 검수 대기 → 반려"]);
+    const whole = log({ action: "COLLECTION_REJECT", item_id: null, item_no: null, item_name: null, ...values });
+    expect(targetText(whole)).toBe("수집 전체");
+    expect(text(whole)[0]).toMatch(/^상태: .+ → .+$/);
+    expect(text(whole)[0]).not.toMatch(/[A-Z_]{4,}/);
+  });
+
+  it("모르는 작업·열·구조도 내부 이름을 드러내지 않는다", () => {
+    expect(actionText("SELECT_PRODUCT")).toBe("상품 확정");
+    expect(actionText("toString")).toBe("알 수 없는 작업");
+    expect(text(log({ before_values: { new_col: { a: 1 } }, after_values: { new_col: 1 } }))).toEqual(["그 밖의 값: 표시할 수 없는 값 → 1"]);
+    expect(targetText(log({ item_name: null }))).toBe("3번 이름 없는 품목");
+  });
+});
+
+describe("검수 이력 조회", () => {
+  it("응답 모양이 다르면 거부한다", () => {
+    expect(parseReviewLogPage({ items: [log({ product_names: { [id(5)]: null } })], next_cursor: "c" })?.next_cursor).toBe("c");
+    for (const bad of [{ seq: "1" }, { before_values: null }, { product_names: [] }, { created_at: "x" }, { item_id: "x" }]) expect(parseReviewLogPage({ items: [{ ...log(), ...bad }], next_cursor: null })).toBeNull();
+  });
+  it("같은 출처로 커서를 인코딩해 읽고, id가 틀리면 부르지 않는다", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ items: [], next_cursor: null })));
+    const api = createReviewApi(fetchImpl);
+    expect((await api.reviewLogs(id(1), "a+b&c")).ok).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledWith(`/api/v1/admin/collections/${id(1)}/review-logs?limit=20&cursor=a%2Bb%26c`, expect.objectContaining({ method: "GET", cache: "no-store" }));
+    expect((await api.reviewLogs("../x")).ok).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+});

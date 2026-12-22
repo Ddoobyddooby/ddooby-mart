@@ -482,12 +482,17 @@ const FAILURES: Record<FailureReason, { action: FailureAction; text: string }> =
   too_large: { action: "revert", text: "보낼 사진이 너무 커요." },
 };
 
+/** 실패 사유 문구. 없거나 모르는 값이면 확인할 수 없다고 알린다. */
+export function failureReasonText(reason: string | null): string {
+  return reason !== null && Object.hasOwn(FAILURES, reason) ? FAILURES[reason as FailureReason].text : "실패 이유를 확인할 수 없어요.";
+}
+
 export type FailureView = { action: FailureAction; title: string; reason: string; remaining: number };
 
 /** 실패 화면은 해당하는 하나만. 횟수를 다 썼으면 되돌려도 다시 시작할 수 없으므로 목록만 보인다. */
 export function failureView(extraction: Pick<Extraction, "failure_reason" | "attempts_used" | "attempts_limit">): FailureView {
   const known = extraction.failure_reason ? FAILURES[extraction.failure_reason] : undefined;
-  const reason = known?.text ?? "실패 이유를 확인할 수 없어요.";
+  const reason = failureReasonText(extraction.failure_reason);
   const remaining = Math.max(0, extraction.attempts_limit - extraction.attempts_used);
   if (remaining === 0) return { action: "list", title: `추출 ${extraction.attempts_limit}번을 모두 썼어요`, reason, remaining };
   const action = known?.action ?? "list";
