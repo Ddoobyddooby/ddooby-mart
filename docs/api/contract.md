@@ -1070,7 +1070,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 |---|---|
 | 저장소 청소(만료 `UPLOADING`·고아·보관 기한), 정리 실행에서 `expire_stale(conn, None)` 호출 | T14b: **처리**(5.9) |
 | 추출 시작·재시도·되돌리기 화면 | T16: **처리**. 시작 버튼은 `UPLOADED`에서만 보이고 조건 판정은 서버가 한다. 웹 프록시는 응답 헤더를 15초만 기다리므로, 끊긴 시작·재시도는 실패로 단정하지 않고 상태를 다시 읽는다 |
-| 사용량 표시 | F-10 |
+| 사용량 표시 | T19(5.15) |
 | 예상 토큰 상수·단가 실측 보정, 오류 응답 과금 여부 확인 | T20 |
 | 배포 프록시 요청 시간 제한 확인 | 배포(R01) |
 
@@ -1319,7 +1319,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 공개: `PENDING_REVIEW` 수집의 `APPROVED` 품목만 `price_records`로, 멱등 키, 공개 뒤 품목·수집 잠금(되돌리기·수집 반려 금지) | T17: **처리**(5.13) |
 | 공개 때 확인할 것: 행사 연결·기간, 관측 일시, 품목 규격 ≠ 상품 규격(`spec_mismatch`), 규격 없는 상품의 단위가 기준 단위와 맞는지, 마트별 상품 활성 | T17: **처리**(5.13.2) |
 | 확정 매칭 학습(라벨), `review_completed_at`·`originals_delete_after`(반려한 수집의 보관 기한·기존 `REJECTED` 소급 포함) | T17: **처리**(5.13.4·5.13.5) |
-| 검수 이력 조회 | T19(감사 기록) |
+| 검수 이력 조회 | T19(5.15) |
 
 ## 5.13 공개·검수 완료 (T17, 2026-12-22)
 
@@ -1430,6 +1430,29 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - **내지 않는 것**: 출처 `label`·행사 설명(관리자 자유 입력), 작성자, 수집·품목 id, 멱등 키, 정상가·할인율. 수집 품목 표는 읽지 않는다(BR-005)
 - **오류**: `region` 누락·형식 422, 없거나 비활성인 지역 404(행사가 없는 활성 지역은 200 빈 목록 — 공개 `/stores`와 달리 "미지원"과 "없음"을 구분한다), 깨진 커서 400, DB 장애 503
 - 한 지역의 유효한 행사 가격을 모두 읽어 판정한 뒤 자른다. 마트 3~5곳 규모를 전제한다(건수가 크게 늘면 T26·R01에서 다시 본다)
+
+## 5.15 운영 조회: AI 비용·추출 기록·공공 수집 상태·검수 이력 (T19, 2026-12-23 claude-main 확정)
+
+모두 관리자 전용 `GET`, 읽기만 한다. DB 구조·비용 한도·예약·정산 규칙(5.8.4)은 바꾸지 않는다. 키·키 지문·이미지 경로·응답 원문은 싣지 않는다.
+
+| 요청 | 성공 | 오류 |
+|---|---|---|
+| `GET /admin/ai-usage?month=YYYY-MM` | 200 `AiUsage`(생략하면 이번 KST 달) | 422(형식, 미래 달) |
+| `GET /admin/extraction-attempts?outcome=&limit=&cursor=` | 200 `CursorPage<AttemptLog>`(시작 시각·id 최신순) | 400(커서) · 422 |
+| `GET /admin/sources/status` | 200 `{items: SourceStatus[]}`(KAMIS·KCA 항상 2건) | — |
+| `GET /admin/collections/{id}/review-logs?limit=&cursor=` | 200 `CursorPage<ReviewLog>`(`seq` 최신순) | 400(커서) · 404 |
+
+- **AiUsage**: 기존 `month`·`budget_micro`·`reserved_micro`·`used_micro`에 더한다.
+  - `is_current`. 지난달은 그때의 한도를 저장하지 않으므로 `budget_micro`가 null이다(지금 한도를 지난달 것으로 보이지 않는다)
+  - `unknown_micro`: 정산했지만 실제 토큰을 몰라 예약액을 사용으로 본 금액. `used_micro`에 이미 들어 있다
+  - `models: [{model, settled_calls, pending_calls, released_calls, input_tokens, output_tokens, used_micro, reserved_micro}]`(모델 이름순). 모델 합계는 원장의 `used_micro`·`reserved_micro`와 같아야 한다. 토큰은 아는 호출만 더한다
+  - `attempts: {total, called, succeeded, failed, running}`(시도의 `budget_month` 기준, Mock 포함)
+  - 기록이 없는 달은 0과 빈 목록이다. 한 스냅샷에서 읽는다
+- **AttemptLog**: `{id, collection_id, collection_type, store_name, collection_status, is_current, started_at, finished_at, called, outcome, failure_reason, extraction_model, cost_micro}`. `outcome`은 `PENDING_REVIEW`·`FAILED`, 처리 중은 null. `cost_micro`는 정산한 호출의 합, 정산한 호출이 없으면 null(0원으로 보이지 않는다)
+- **SourceStatus**: `{source, attribution, enabled, last_success: SyncLog | null, last_attempt: SyncLog | null}`. `enabled`는 서버 설정상 수집 가능 여부다. 지금 `REFERENCE_PROVIDER`의 `origin` 기록만 본다(mock 성공을 live 성공으로 보이지 않는다). 만료 처리는 하지 않는다(읽기만)
+- **ReviewLog**: `{id, seq, item_id, item_no, item_name, admin_name, action, before_values, after_values, product_names, created_at}`. `product_names`는 전/후 값에 나온 상품 id의 현재 이름이다. 수집 반려는 `item_*`가 null
+- T20 평가 도구의 비용은 별도 장부라 여기에 없다. 화면에 밝힌다
+- 하지 않는 것: 공공 수집 실행 버튼(T18-F 뒤), 검수 밖 관리자 작업 기록(`audit_logs`), 한도 변경·우회, 자동 새로고침·알림(T38)
 
 ## 6. 상태 확인
 
