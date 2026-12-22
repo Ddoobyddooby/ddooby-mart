@@ -15,7 +15,7 @@
 
 Windows에서 OpenAPI 내보내기 하위 프로세스 테스트가 실패했다. 구현 담당은 기준 커밋에서도 재현했다고 보고했다. 직접 내보내기와 계약 비교는 통과했다. 로컬 실패 원인은 확인 필요하다.
 
-첫 DB 실행에서 [공통 계약 테스트](../../apps/api/tests/db/test_contract.py) 두 건이 실패했다. source_sync_logs의 requested_by를 선두에 둔 인덱스가 없었고 source_sync_logs와 reference_prices에 created_at 기본값이 없었다. SQL 구문 검사는 기존 DB의 공통 규칙까지 검증하지 않는다. 구현 담당에게 기존 검사를 유지하고 이관 스크립트를 수정하도록 요청했다.
+첫 DB 실행에서 [공통 계약 테스트](../../apps/api/tests/db/test_contract.py) 두 건이 실패했다. source_sync_logs의 requested_by를 선두에 둔 인덱스가 없었고 source_sync_logs와 reference_prices에 created_at 기본값이 없었다. SQL 구문 검사는 기존 DB의 공통 규칙까지 검증하지 않는다. 1b01c88에서 인덱스와 두 열을 추가했다. 기존 테스트를 바꾸지 않고 [두 번째 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50946310752)에서 API 2,445건이 통과했다.
 
 ## 3. 결정이 필요했던 순간
 
@@ -28,8 +28,18 @@ Windows에서 OpenAPI 내보내기 하위 프로세스 테스트가 실패했다
 
 - Windows · d668463 · PM의 pnpm check 통과. 웹 523건, 운영 빌드, API 정적 검사, 생성 계약 일치.
 - 구현 담당의 로컬 pytest 결과는 812건 통과, 1,621건 건너뜀, 내보내기 12건 제외. DB 실행 환경이 없어 [권한·동시성·롤백 테스트](../../apps/api/tests/db/test_reference_api.py)는 CI에서 실행했다.
-- [구현 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50944928004)에서 웹·API 정적 검사·계약은 통과했다. api-db는 2,443건 통과, 공통 계약 2건 실패로 반영 보류다. 수정 후 재검증과 독립 리뷰 판정이 필요하다.
+- [구현 CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50944928004)에서 웹·API 정적 검사·계약은 통과했다. api-db는 2,443건 통과, 공통 계약 2건 실패로 보류했다가 두 번째 CI에서 해소했다.
 - T18 PM·구현 담당은 실제 계정 권한, 이용 조건, 관측 범위와 단위, 오류·할인 필드 및 HTTPS 응답을 확인해야 한다. 실호출은 하지 않았다. T27 담당은 상품 연결과 빈 상태를, T39 담당은 장애 후 재실행을 검증한다.
+
+### 독립 리뷰와 회귀 검증
+
+[독립 리뷰 원문](../../.claude-out/T18-review.md)에서 최초 S3 세 건을 확인했다. 32ac7c8에서 다음과 같이 수정했다.
+
+- 실행 기록이 이미 만료됐다면 성공 처리의 갱신 행 수가 0이다. 이때 [저장 트랜잭션](../../apps/api/app/modules/reference/service.py)에서 Superseded 예외를 발생시켜 이미 수행한 가격 변경까지 취소한다. 실패한 기록에는 expired가 남는다. DB 회귀 테스트는 기존 가격과 신규 품목 유무를 함께 확인한다.
+- [외부 응답 처리](../../apps/api/app/modules/reference/provider.py)는 본문을 스트림으로 읽으며 5MB 초과를 검사한다. 재리뷰 1에서 DNS와 헤더 수신까지 시간 상한을 보장하는 설명을 지적했다. 0561fd4에서 계약과 설명을 정정해 재리뷰 2에서 전체 지적이 해소됐다. 30초 기준은 본문 청크를 받을 때 확인한다. T38·R01 담당이 실행 시간과 프록시 제한을 검증한다.
+- [참가격 처리](../../apps/api/app/modules/reference/kca.py)는 업체와 상품 식별자로 ASCII 숫자 1~20자리만 받는다. 유니코드 숫자와 길이 경계 테스트를 추가했다.
+
+32ac7c8에서 구현 담당이 Windows에서 실행한 pytest는 823건 통과, DB 등 1,622건 건너뜀, 내보내기 12건 제외였다. 리뷰 담당은 참고 시세 단위 테스트 112건 통과를 확인했다. PM의 pnpm check는 32ac7c8과 0561fd4에서 통과했다. 만료 후 저장 회귀를 포함한 최종 DB 실행 결과는 이 브랜치의 PR 검사를 참조한다.
 
 ## 5. 다음에 활용할 지식
 
