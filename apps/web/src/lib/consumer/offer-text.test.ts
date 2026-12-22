@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { conditionText, periodText, productText, specText, unitPriceText } from "./offer-text";
-import type { Offer } from "./public-api";
+import { cautionText, conditionText, periodText, productText, sourceText, specText, unitPriceText } from "./offer-text";
+import type { Offer } from "./deals";
 
 const NONE = { description: null, card_issuer: null, bundle_quantity: null, purchase_limit: null };
 const terms = (price_type: Offer["price_type"], extra: Partial<Offer> & { c?: Partial<Offer["conditions"]> } = {}) =>
@@ -50,10 +50,38 @@ describe("행사 기간", () => {
     expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T15:00:00Z")).toBe("12.22 하루");
   });
 
-  it("자정에 끝나지 않으면 시각, 해가 바뀌면 연도", () => {
-    expect(periodText("2026-12-20T15:00:00Z", "2026-12-24T09:00:00Z")).toBe("12.21–12.24 18:00 전");
-    expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T09:00:00Z")).toBe("12.22 18:00 전");
+  it("자정이 아닌 시작·종료는 시각을 밝힌다", () => {
+    // 12월 22일 18시~23일 0시: 하루 종일이 아니다(리뷰 S2-1)
+    expect(periodText("2026-12-22T09:00:00Z", "2026-12-22T15:00:00Z")).toBe("12.22 18:00–24:00");
+    expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T09:00:00Z")).toBe("12.22 00:00–18:00");
+    expect(periodText("2026-12-20T15:00:00Z", "2026-12-24T09:00:00Z")).toBe("12.21 00:00–12.24 18:00");
+    expect(periodText("2026-12-22T09:30:15Z", "2026-12-24T15:00:00Z")).toBe("12.22 18:30:15–12.24 24:00");
+  });
+
+  it("초·마이크로초만 어긋나도 하루라고 하지 않는다", () => {
+    expect(periodText("2026-12-21T15:00:01Z", "2026-12-22T15:00:00Z")).toBe("12.22 00:00:01–24:00");
+    expect(periodText("2026-12-21T15:00:00.000001Z", "2026-12-22T15:00:00Z")).toBe("12.22 00:00–24:00");
+    expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T14:59:59Z")).toBe("12.22 00:00–23:59:59");
+  });
+
+  it("해가 바뀌면 연도", () => {
     expect(periodText("2026-12-30T15:00:00Z", "2027-01-03T15:00:00Z")).toBe("2026.12.31–2027.01.03");
+    expect(periodText("2026-12-31T09:00:00Z", "2026-12-31T15:00:00Z")).toBe("12.31 18:00–24:00");
+    expect(periodText("2026-12-31T09:00:00Z", "2026-12-31T16:00:00Z")).toBe("2026.12.31 18:00–2027.01.01 01:00");
     expect(periodText("x", "y")).toBeNull();
+  });
+});
+
+describe("출처와 안내", () => {
+  const store = { id: "s", name: "합성마트" };
+  it("전단지가 아니면 확인한 날(KST)을 붙인다", () => {
+    const observed_at = "2026-12-15T15:30:00Z";
+    expect(sourceText({ store, source_type: "FLYER", observed_at })).toBe("합성마트 전단지");
+    expect(sourceText({ store, source_type: "RECEIPT", observed_at })).toBe("합성마트 영수증 · 2026.12.16 확인");
+    expect(sourceText({ store, source_type: "PRICE_TAG", observed_at })).toBe("합성마트 가격표 · 2026.12.16 확인");
+  });
+  it("출처가 섞이면 전단지라고 하지 않는다", () => {
+    expect(cautionText([{ source_type: "FLYER" }])).toContain("전단지");
+    expect(cautionText([{ source_type: "FLYER" }, { source_type: "RECEIPT" }])).not.toContain("전단지");
   });
 });

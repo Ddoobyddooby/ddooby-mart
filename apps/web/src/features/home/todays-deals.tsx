@@ -1,19 +1,54 @@
+"use client";
+
 import Link from "next/link";
 import { ChevronRight, ReceiptText, Tag } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { CategoryArt, tileColor } from "@/components/icons";
 import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { ProductLink } from "@/features/home/product-link";
-import { RefreshDeals } from "@/features/home/refresh-deals";
 import { kstDateOf } from "@/lib/admin/kst";
-import { conditionText, periodText, productText, sourceText, unitPriceText } from "@/lib/consumer/offer-text";
-import { fetchHomeDeals, type Offer } from "@/lib/consumer/public-api";
+import { createDealsFeed, fetchHomeDeals, type DealsFeed, type DealsState, type Offer } from "@/lib/consumer/deals";
+import { cautionText, conditionText, periodText, productText, sourceText, unitPriceText } from "@/lib/consumer/offer-text";
 import { withRegion } from "@/lib/consumer/region";
 import { formatDateLabel } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
-export async function TodaysDeals({ regionCode }: { regionCode: string }) {
-  const page = await fetchHomeDeals(regionCode);
+/**
+ * 가격은 서버 렌더 결과에 넣지 않고 화면이 열릴 때마다 브라우저가 읽는다. 서버 렌더에 넣으면 Next가
+ * 화면 단위로 보관했다가 뒤로·앞으로 가기에서 철회·종료된 가격을 그대로 되살린다(리뷰 S1-1).
+ */
+export function TodaysDeals({ regionCode }: { regionCode: string }) {
+  const router = useRouter();
+  const [state, setState] = useState<DealsState>({ kind: "loading" });
+  const feedRef = useRef<DealsFeed | null>(null);
+
+  useEffect(() => {
+    const feed = createDealsFeed({
+      load: (signal) => fetchHomeDeals(regionCode, { signal }),
+      onState: setState,
+      onRegionGone: () => router.refresh(), // 지역이 비활성으로 바뀜: 미지원 화면으로
+    });
+    feedRef.current = feed;
+    feed.start();
+    const onVisible = () => document.visibilityState === "visible" && feed.resume();
+    // 브라우저가 화면을 통째로 보관(BFCache)하기 전에 가격을 지워, 되살아난 첫 장면에도 없게 한다
+    const onHide = () => flushSync(() => feed.suspend());
+    const onShow = () => feed.resume();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pageshow", onShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pageshow", onShow);
+      feed.stop();
+    };
+  }, [regionCode, router]);
+
+  const page = state.kind === "ok" ? state.page : null;
   const asOf = page && kstDateOf(page.as_of);
   return (
     <section aria-labelledby="home-deals" className="px-5 pt-4">
@@ -30,13 +65,16 @@ export async function TodaysDeals({ regionCode }: { regionCode: string }) {
         </Link>
       </div>
       <p className="border-b-2 border-primary pb-2.5 text-[13px] text-muted-foreground">
-        {asOf ? `${formatDateLabel(asOf)} 기준 · 종료 임박순` : "기준일 확인 불가"}
+        {asOf ? `${formatDateLabel(asOf)} 기준 · 종료 임박순` : state.kind === "loading" ? "기준일 확인 중" : "기준일 확인 불가"}
       </p>
-      {page === null ? (
-        <SectionError message="오늘 특가를 불러오지 못했어요." />
+      {state.kind === "loading" ? (
+        <p role="status" className="border-b py-8 text-center text-sm text-muted-foreground">
+          불러오는 중이에요.
+        </p>
+      ) : page === null ? (
+        <SectionError message="오늘 특가를 불러오지 못했어요." onRetry={() => feedRef.current?.start()} />
       ) : (
         <>
-          <RefreshDeals asOf={page.as_of} nextEnd={page.items[0]?.valid_until ?? null} />
           {page.items.length === 0 ? (
             <div className="border-b py-8 text-center text-sm text-muted-foreground">
               <Tag aria-hidden="true" className="mx-auto mb-2.5 size-9 text-primary" strokeWidth={1.75} />
@@ -52,7 +90,7 @@ export async function TodaysDeals({ regionCode }: { regionCode: string }) {
                   </li>
                 ))}
               </ul>
-              <p className="mt-3.5 text-[13px] text-muted-foreground">전단지 가격은 매장 판매가와 다를 수 있어요.</p>
+              <p className="mt-3.5 text-[13px] text-muted-foreground">{cautionText(page.items)}</p>
             </>
           )}
         </>
@@ -95,7 +133,7 @@ function DealRow({ offer, regionCode }: { offer: Offer; regionCode: string }) {
       <span className="mt-2 flex flex-wrap items-center gap-x-[7px] gap-y-1 text-sm text-muted-foreground min-[800px]:text-[15px]">
         <span
           className={cn(
-            "rounded-[5px] px-1.5 py-0.5 text-[13px] font-bold",
+            "max-w-full min-w-0 rounded-[5px] px-1.5 py-0.5 text-[13px] font-bold [overflow-wrap:anywhere]",
             condition.special ? "bg-[#fff0d8] text-[#904106]" : "bg-accent text-primary",
           )}
         >
@@ -108,7 +146,7 @@ function DealRow({ offer, regionCode }: { offer: Offer; regionCode: string }) {
       ) : null}
       <span className="mt-1.5 flex items-start gap-[5px] text-[13px] text-muted-foreground">
         <ReceiptText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
-        <span className="[overflow-wrap:anywhere]">출처 · {sourceText(offer)}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">출처 · {sourceText(offer)}</span>
       </span>
     </ProductLink>
   );

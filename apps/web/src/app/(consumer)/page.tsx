@@ -30,10 +30,8 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           </Suspense>
         </div>
         <div className="min-[800px]:col-start-1 min-[800px]:row-span-2 min-[800px]:row-start-1">
-          {/* key: 지역이 바뀌면 앞 지역의 가격을 바로 걷어 낸다 */}
-          <Suspense key={code} fallback={<SectionLoading title="오늘 특가" large />}>
-            <TodaysDeals regionCode={code} />
-          </Suspense>
+          {/* key: 지역이 바뀌면 앞 지역의 가격과 진행 중인 요청을 함께 버린다 */}
+          <TodaysDeals key={code} regionCode={code} />
         </div>
         <div className="min-[800px]:col-start-2">
           <RecentItems regionCode={code} />

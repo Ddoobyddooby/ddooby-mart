@@ -1,13 +1,14 @@
 /** 행사 가격의 표시 문구. 금액·단가는 서버 값을 그대로 쓰고 여기서 계산하지 않는다(PLAN 2절). */
-import { kstDateOf, kstLocalOf, lastDayOf } from "@/lib/admin/kst";
-import type { Offer } from "@/lib/consumer/public-api";
+import { kstDateOf, lastDayOf, startDayOf } from "@/lib/admin/kst";
+import type { Offer } from "@/lib/consumer/deals";
+import { formatDateLabel } from "@/lib/date";
 import { formatDecimal } from "@/lib/money";
 
-const UNIT_LABELS: Record<Offer["product"]["quantity_unit"], string> = {
+export const UNIT_LABELS: Record<Offer["product"]["quantity_unit"], string> = {
   g: "g", kg: "kg", mL: "mL", L: "L", ea: "개", bunch: "단", net: "망", pack: "팩",
 };
 
-const SOURCE_LABELS: Record<Offer["source_type"], string> = {
+export const SOURCE_LABELS: Record<Offer["source_type"], string> = {
   FLYER: "전단지",
   RECEIPT: "영수증",
   PRICE_TAG: "가격표",
@@ -76,21 +77,39 @@ export function conditionText(offer: Pick<Offer, "price_type" | "buy_count" | "f
 
 const dotted = (date: string, withYear: boolean) => (withYear ? date : date.slice(5)).replaceAll("-", ".");
 
-/**
- * 행사 기간(KST). 종료는 제외 경계라 "마지막 날"로 바꿔 보여 준다. 자정에 끝나지 않으면 시각까지 적는다.
- * 해가 바뀌면 연도를 붙인다. 읽을 수 없으면 null
- */
-export function periodText(from: string, until: string): string | null {
-  const start = kstDateOf(from);
-  const last = lastDayOf(until);
-  const end = last ?? kstDateOf(until);
-  if (!start || !end) return null;
-  const years = start.slice(0, 4) !== end.slice(0, 4);
-  const time = last ? "" : ` ${kstLocalOf(until)?.slice(11)} 전`;
-  if (start === end) return `${dotted(start, false)}${time || " 하루"}`;
-  return `${dotted(start, years)}–${dotted(end, years)}${time}`;
+/** KST 벽시계 시각. 초가 있으면 초까지. 초 아래는 버린다(종료는 더 이르게 보이는 쪽이라 안전하다). */
+function clockOf(iso: string): string {
+  const time = new Date(Date.parse(iso) + 9 * 60 * 60 * 1000).toISOString().slice(11, 19);
+  return time.endsWith(":00") ? time.slice(0, 5) : time;
 }
 
-export function sourceText(offer: Pick<Offer, "store" | "source_type">): string {
-  return `${offer.store.name} ${SOURCE_LABELS[offer.source_type] ?? "출처 확인 중"}`;
+/**
+ * 행사 기간(KST). 시작·종료가 모두 자정이면 날짜만("12.21–12.24", 종료는 마지막 날),
+ * 하나라도 자정이 아니면 양쪽 시각을 적는다("12.22 18:00–24:00"). 해가 바뀌면 연도를 붙인다.
+ * 읽을 수 없으면 null
+ */
+export function periodText(from: string, until: string): string | null {
+  const [firstDay, lastDay] = [startDayOf(from), lastDayOf(until)];
+  const [start, end] = [kstDateOf(from), lastDay ?? kstDateOf(until)];
+  if (!start || !end) return null;
+  const withYear = start.slice(0, 4) !== end.slice(0, 4);
+  const [a, b] = [dotted(start, withYear), dotted(end, withYear)];
+  if (firstDay && lastDay) return start === end ? `${a} 하루` : `${a}–${b}`;
+  const [opens, closes] = [clockOf(from), lastDay ? "24:00" : clockOf(until)];
+  return start === end ? `${a} ${opens}–${closes}` : `${a} ${opens}–${b} ${closes}`;
+}
+
+/** 매장과 출처. 전단지가 아니면 그 가격을 본 날(KST)을 붙인다: 행사 기간만으로는 언제 확인했는지 알 수 없다. */
+export function sourceText(offer: Pick<Offer, "store" | "source_type" | "observed_at">): string {
+  const source = `${offer.store.name} ${SOURCE_LABELS[offer.source_type]}`;
+  if (offer.source_type === "FLYER") return source;
+  const day = kstDateOf(offer.observed_at);
+  return `${source} · ${day ? `${formatDateLabel(day)} 확인` : "확인일 알 수 없음"}`;
+}
+
+/** 목록 아래 안내. 전단지가 아닌 출처가 하나라도 있으면 모든 행에 맞는 문구를 쓴다. */
+export function cautionText(offers: readonly Pick<Offer, "source_type">[]): string {
+  return offers.every((o) => o.source_type === "FLYER")
+    ? "전단지 가격은 매장 판매가와 다를 수 있어요."
+    : "표시한 가격은 확인한 때의 가격이라 지금 매장 판매가와 다를 수 있어요.";
 }

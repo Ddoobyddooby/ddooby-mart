@@ -14,7 +14,7 @@ describe("proxy", () => {
   beforeEach(() => createServerClient.mockClear());
 
   it("소비자 화면: CSP만 붙이고 관리자 세션을 읽지 않는다", async () => {
-    for (const path of ["/", "/?region=x", "/events", "/products/a", "/administrator"]) {
+    for (const path of ["/", "/?region=x", "/events", "/products/a", "/products/foo.bar", "/administrator"]) {
       const response = await visit(path);
       const csp = response.headers.get("content-security-policy");
       expect(csp).toContain("connect-src 'self';");
@@ -41,8 +41,8 @@ describe("proxy", () => {
     expect(response.headers.get("content-security-policy")).toBeNull();
   });
 
-  it("matcher: 공개 API·정적 파일은 거치지 않는다", () => {
-    for (const path of ["/", "/region", "/products/abc"]) expect(matches(path)).toBe(true);
-    for (const path of ["/api/v1/regions", "/_next/static/a.js", "/_next/image", "/favicon.ico"]) expect(matches(path)).toBe(false);
+  it("matcher: 공개 API·Next 내부 경로는 거치지 않는다", () => {
+    for (const path of ["/", "/region", "/products/abc", "/products/foo.bar", "/products/a.png"]) expect(matches(path)).toBe(true);
+    for (const path of ["/api/v1/regions", "/_next/static/a.js", "/_next/image"]) expect(matches(path)).toBe(false);
   });
 });

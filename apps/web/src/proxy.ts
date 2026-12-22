@@ -74,6 +74,7 @@ function isAdminPage(pathname: string): boolean {
 }
 
 export const config = {
-  // 공개 /api/v1/* 는 거치지 않는다(리뷰 S3-1). 마지막 항목은 소비자 화면: API·Next 내부 경로·정적 파일(점 포함)을 뺀 나머지.
-  matcher: ["/admin", "/admin/:path*", "/api/v1/admin", "/api/v1/admin/:path*", "/((?!api/|_next/|.*\\.).*)"],
+  // 공개 /api/v1/* 는 거치지 않는다(리뷰 S3-1). 마지막 항목은 소비자 화면: API와 Next 내부 경로만 뺀다.
+  // 점이 있는 경로도 화면일 수 있어(/products/foo.bar) 확장자로 가르지 않는다. 정적 파일에 CSP가 붙는 것은 해가 없다.
+  matcher: ["/admin", "/admin/:path*", "/api/v1/admin", "/api/v1/admin/:path*", "/((?!api/|_next/).*)"],
 };
