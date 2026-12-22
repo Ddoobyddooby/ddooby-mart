@@ -21,7 +21,7 @@ import { getSupabasePublicEnv } from "@/lib/env";
 export const metadata: Metadata = { title: "수집 상세" };
 
 /** AI 추출을 시작한 뒤의 상태: 처리 중·실패 안내 또는 검수 화면(T16) */
-const EXTRACTION_STATUSES: readonly CollectionStatus[] = ["PROCESSING", "FAILED", "PENDING_REVIEW", "REJECTED"];
+const EXTRACTION_STATUSES: readonly CollectionStatus[] = ["PROCESSING", "FAILED", "PENDING_REVIEW", "REJECTED", "COMPLETED"];
 
 /** /admin/collections/[id]: 추출 전이면 사진·가림('올리는 중'이면 이어 올리기·취소), 추출 뒤면 상태 안내·검수. */
 export default async function CollectionDetailPage({ params, searchParams }: PageProps<"/admin/collections/[id]">) {

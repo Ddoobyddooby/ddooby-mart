@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { CircleHelp, LoaderCircle, Plus, RotateCcw, Search, TriangleAlert } from "lucide-react";
+import { CircleHelp, Globe, LoaderCircle, Plus, RotateCcw, Search, TriangleAlert } from "lucide-react";
 
 import { ProductSearch } from "@/components/admin/review/product-search";
 import { Badge, DecisionBadge, SpecBadge } from "@/components/admin/review/review-badge";
@@ -16,6 +16,7 @@ import {
   HOLD_REASON_LABELS,
   SIGNAL_LABELS,
   approvalBlockers,
+  canPublish,
   draftText,
   errorText,
   fieldApplies,
@@ -60,7 +61,7 @@ function savedText(item: ReviewItem, field: ItemField): string {
   return fieldText(item, field).trim() || "없음";
 }
 
-/** 펼친 행: 추출값 수정 + 매칭 추천 + 품목 동작. 승인·반려한 품목은 읽기만 하고 되돌린 뒤 고친다. */
+/** 펼친 행: 추출값 수정 + 매칭 추천 + 품목 동작. 승인·반려한 품목은 읽기만 하고 되돌린 뒤 고친다. 공개한 품목은 가격 기록에서 고친다. */
 export function ItemEditor({
   item,
   match,
@@ -72,18 +73,21 @@ export function ItemEditor({
   onApply,
   onDiscard,
   onAction,
+  onPublish,
 }: {
   item: ReviewItem;
   match: ItemMatch | undefined;
   draft: Draft;
   fieldErrors: FieldMessages;
-  /** 수집이 검수 대기가 아님(반려됨) */
+  /** 수집이 검수 대기가 아님(반려·완료) */
   readOnly: boolean;
   busy: boolean;
   onDraft: (draft: Draft) => void;
   onApply: () => void;
   onDiscard: () => void;
   onAction: (action: ItemAction) => void;
+  /** 이 품목만 공개(확인 화면을 연다) */
+  onPublish: () => void;
 }) {
   const id = useId();
   const [searching, setSearching] = useState(false);
@@ -212,12 +216,25 @@ export function ItemEditor({
         />
       ) : null}
 
-      {readOnly ? null : locked ? (
-        <div className="flex justify-end">
+      {item.price_id ? (
+        <p className="text-sm">
+          공개한 품목이에요. 고치려면{" "}
+          <a href={`/admin/prices/${item.price_id}`} target="_blank" rel="noopener" className="font-semibold text-primary underline underline-offset-4">
+            가격 기록<span className="sr-only">(새 탭)</span>
+          </a>
+          에서 정정하거나 철회해 주세요.
+        </p>
+      ) : readOnly ? null : locked ? (
+        <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="outline" size="sm" className="h-9" disabled={busy} onClick={() => onAction("reopen")}>
             <RotateCcw aria-hidden />
             검수 대기로 되돌리기
           </Button>
+          {canPublish(item) ? (
+            <Button type="button" size="sm" className="h-9" disabled={busy} onClick={onPublish}>
+              <Globe aria-hidden />이 품목 공개
+            </Button>
+          ) : null}
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-2">

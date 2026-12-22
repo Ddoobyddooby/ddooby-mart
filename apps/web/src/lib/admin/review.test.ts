@@ -3,14 +3,18 @@ import { describe, expect, it, vi } from "vitest";
 import { parseErrorBody } from "./api";
 import { COLLECTION_STATUSES } from "./collections";
 import {
+  BLOCKED,
   EMPTY_DRAFT,
   REVIEW_FILTERS,
   approvalBlockers,
   approvalProductId,
   buildPatch,
+  buildPublish,
   canApprove,
   canBulkSelect,
   canStartExtraction,
+  completeBlocker,
+  createPublishKeys,
   errorText,
   failureView,
   fieldApplies,
@@ -24,6 +28,10 @@ import {
   parseExtraction,
   parseMatches,
   preselectedId,
+  publishFormOf,
+  publishTargets,
+  refsOf,
+  specUnread,
   extractionFailureText,
   reviewCounts,
   rowKeyAction,
@@ -45,7 +53,7 @@ function item(n: number, over: Partial<ReviewItem> = {}): ReviewItem {
   return {
     id: uuid(n), item_no: n, status: "PENDING_REVIEW", version: 1, product_name: `품목 ${n}`, brand: null, quantity: "1", quantity_unit: "L", pack_count: 1, barcode: null,
     price_type: "REGULAR", sale_price: "1000", regular_price: null, buy_count: null, free_count: null, bundle_quantity: null, condition_description: null,
-    evidence_images: [1], uncertain_fields: [], matched_product: null, review_errors: [], approval_errors: [NO_PRODUCT], ...over,
+    evidence_images: [1], uncertain_fields: [], matched_product: null, review_errors: [], approval_errors: [NO_PRODUCT], price_id: null, ...over,
   };
 }
 function match(n: number, decision: ItemMatch["decision"], over: Partial<ItemMatch> = {}): ItemMatch {
@@ -73,8 +81,9 @@ describe("필터", () => {
     expect(openDecision(item(1), undefined)).toBeNull();
   });
 
-  it("남은 항목에는 보류가 들어가고 승인·반려는 빠진다", () => {
-    expect(reviewCounts([item(1), item(2, { status: "HELD" }), item(3, { status: "REJECTED" }), item(4, { status: "APPROVED" })])).toEqual({ open: 2, held: 1, rejected: 1, approved: 1 });
+  it("남은 항목에는 보류가 들어가고 승인·반려는 빠진다. 공개한 품목은 승인과 따로 센다", () => {
+    const items = [item(1), item(2, { status: "HELD" }), item(3, { status: "REJECTED" }), item(4, { status: "APPROVED" }), item(5, { status: "APPROVED", price_id: uuid(800) })];
+    expect(reviewCounts(items)).toEqual({ open: 2, held: 1, rejected: 1, approved: 1, published: 1 });
   });
 });
 
@@ -225,6 +234,82 @@ describe("부분 승인 요청", () => {
   });
 });
 
+describe("공개", () => {
+  const approved = (n: number, over: Partial<ReviewItem> = {}) => item(n, { status: "APPROVED", matched_product: product, approval_errors: [], version: 3, ...over });
+  const form = { observed_at: "2026-12-21T10:30", starts_on: "2026-12-21", ends_on: "2026-12-27", promotion_title: " 주말 행사 " };
+
+  it("확인을 열 때 본 그대로인 승인 품목만 보낸다", () => {
+    const refs = refsOf([approved(1), approved(2), approved(3), approved(4)]);
+    const now = [approved(1), approved(2, { version: 5 }), approved(3, { price_id: uuid(800) }), approved(4, { status: "PENDING_REVIEW" }), approved(5)];
+    expect(publishTargets(now, refs).map(({ item_no }) => item_no)).toEqual([1]);
+  });
+
+  it("문서 값으로 미리 채우고, 읽을 수 없으면 비워 둔다", () => {
+    const document = { store_name: null, observed_at: "2026-12-21", promotion_start: "2026-12-21", promotion_end: "12/27", review_errors: [] };
+    expect(publishFormOf(document)).toEqual({ observed_at: "2026-12-21T00:00", starts_on: "2026-12-21", ends_on: "", promotion_title: "" });
+    expect(publishFormOf({ ...document, observed_at: "2026-12-21T10:30" }).observed_at).toBe("2026-12-21T10:30");
+    for (const observed_at of [null, "어제", "2026-02-30", "2026-12-21T25:00"]) expect(publishFormOf({ ...document, observed_at }).observed_at).toBe("");
+    expect(publishFormOf(null).observed_at).toBe("");
+  });
+
+  it("유형에 필요한 값만 보낸다: 정상가는 기간 없음, 행사가는 이름과 기간", () => {
+    const base = { items: [{ item_id: uuid(1), version: 3 }], observed_at: "2026-12-21T10:30:00+09:00" };
+    expect(buildPublish([approved(1)], form)).toEqual({ ok: true, body: { ...base, starts_on: null, ends_on: null, promotion_title: null } });
+    expect(buildPublish([approved(1, { price_type: "MEMBER" })], { ...form, starts_on: "" })).toEqual({ ok: true, body: { ...base, starts_on: null, ends_on: "2026-12-27", promotion_title: null } });
+    expect(buildPublish([approved(1, { price_type: "PROMOTION" })], form)).toEqual({ ok: true, body: { ...base, starts_on: "2026-12-21", ends_on: "2026-12-27", promotion_title: "주말 행사" } });
+  });
+
+  it("빠지거나 틀린 칸은 보내기 전에 알린다", () => {
+    const wrong = (items: ReviewItem[], over: Partial<typeof form>) => {
+      const result = buildPublish(items, { ...form, ...over });
+      return result.ok ? [] : Object.keys(result.fieldErrors).sort();
+    };
+    expect(wrong([approved(1)], { observed_at: "" })).toEqual(["observed_at"]);
+    expect(wrong([approved(1), approved(2, { price_type: "PROMOTION" })], { starts_on: "", ends_on: "", promotion_title: " " })).toEqual(["ends_on", "promotion_title", "starts_on"]);
+    expect(wrong([approved(1, { price_type: "CARD" })], { ends_on: "2026-12-20" })).toEqual(["ends_on"]);
+  });
+
+  it("같은 내용은 같은 키로, 바뀐 내용은 새 키로 보낸다", () => {
+    let n = 0;
+    const keyOf = createPublishKeys(() => `key-${++n}`);
+    const body = (observed_at: string) => {
+      const built = buildPublish([approved(1)], { ...form, observed_at });
+      if (!built.ok) throw new Error("본문을 만들지 못했다");
+      return built.body;
+    };
+    expect([keyOf(body("2026-12-21T10:30")), keyOf(body("2026-12-21T10:30")), keyOf(body("2026-12-21T11:00"))]).toEqual(["key-1", "key-1", "key-2"]);
+  });
+
+  it("규격을 다 읽지 못한 품목을 알린다(규격 없는 상품은 제외)", () => {
+    expect([approved(1), approved(1, { pack_count: null }), approved(1, { quantity: null, matched_product: { ...product, quantity: null } })].map(specUnread)).toEqual([false, true, false]);
+  });
+
+  it("공개 전 승인 품목이 있으면 완료할 수 없다. 남은 품목은 함께 반려한다", async () => {
+    expect(completeBlocker([approved(1), item(2)])).toContain("1개");
+    expect(completeBlocker([approved(1, { price_id: uuid(800) }), item(2), item(3, { status: "REJECTED" })])).toBeNull();
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response("{}", { status: 409 }));
+    await createReviewApi(fetchImpl).complete(C, refsOf([item(2, { version: 4 })]));
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect([url, JSON.parse(String(init.body))]).toEqual([`/api/v1/admin/collections/${C}/complete`, { reject_items: [{ item_id: uuid(2), version: 4 }] }]);
+  });
+
+  it("409는 품목마다 이유를, 422는 칸에 알린다", () => {
+    const blocked = mapReviewFailure(
+      conflict(
+        { loc: ["body", "items", 0, "quantity"], type: "spec_mismatch", item_id: uuid(1) },
+        { loc: ["body", "items", 1, "quantity"], type: "value_error", item_id: uuid(2) },
+        { loc: ["body", "reject_items"], type: "open_item", item_id: uuid(3) },
+      ),
+      BLOCKED.publish,
+    );
+    expect(blocked.message).toContain("하나도 공개하지 않았어요");
+    expect(blocked.itemErrors.map(({ text }) => text)).toEqual(["용량: 확정한 상품의 규격과 달라요. 되돌린 뒤 규격이나 상품을 고쳐 주세요", "용량: 소수 셋째 자리까지만 쓸 수 있어요", "아직 검수하지 않았어요"]);
+    expect(mapReviewFailure(conflict({ loc: ["path", "item_id"], type: "published" }))).toMatchObject({ reload: "items", message: expect.stringContaining("이미 공개한") });
+    const invalid = mapReviewFailure({ status: 422, error: { code: "VALIDATION_ERROR", details: [{ loc: ["body", "observed_at"], message: "", type: "range" }] } });
+    expect(invalid.fieldErrors.observed_at).toContain("2020년");
+  });
+});
+
 describe("요청 실패 처리", () => {
   it("승인 409는 품목마다 이유를 모두 알리고 품목을 다시 받는다", () => {
     const failure = mapReviewFailure(
@@ -352,6 +437,7 @@ describe("응답 모양·문구·키보드", () => {
     expect(parseExtraction(extraction)?.items).toHaveLength(1);
     expect(parseExtraction({ ...extraction, items: [{ ...item(1), status: "PUBLISHED" }] })).toBeNull();
     expect(parseExtraction({ ...extraction, items: [{ ...item(1), version: "1" }] })).toBeNull();
+    expect(parseExtraction({ ...extraction, items: [{ ...item(1), price_id: undefined }] })).toBeNull();
     expect(parseMatches({ items: [match(1, "HOLD")] })?.[uuid(1)]?.decision).toBe("HOLD");
     expect(parseMatches({ items: [{ item_id: "x" }] })).toBeNull();
     expect(parseMatches({ items: [{ ...match(1, "HOLD"), item_version: undefined }] })).toBeNull();

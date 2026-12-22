@@ -1350,9 +1350,9 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 막는 것과 막지 않는 것:
 
-| 막는다 | 응답 | 막지 않는다(화면이 알린다) |
+| 막는다 | 응답 | 막지 않는다 |
 |---|---|---|
-| 이 수집의 품목 아님 · 이미 공개 · 버전 다름 · 승인 전 | 409 `item_not_found`·`published`·`version_mismatch`·`invalid_transition` | 품목에 규격이 없거나 일부만 있음(비교할 수 없음) → 상품 규격을 쓴다 |
+| 이 수집의 품목 아님 · 이미 공개 · 버전 다름 · 승인 전 | 409 `item_not_found`·`published`·`version_mismatch`·`invalid_transition` | 품목에 규격이 없거나 일부만 있음(비교할 수 없음) → 상품 규격을 쓰고 화면이 품목 번호를 알린다 |
 | 품목 규격 ≠ 상품 규격(단위를 맞춰 비교: 1 kg = 1000 g) | 409 `spec_mismatch` | 바코드 오류(5.12.4) |
 | 규격 없는 상품: 기준 단위와 다른 차원, `ea`인데 입수 ≠ 1 | 409 `incompatible_unit`·`ea_pack` | 문서의 관측 일시·행사 기간과 다른 값을 관리자가 보냄 |
 | 마트별 상품·마트·지역·상품·상품군·카테고리 비활성(자동으로 켜지 않는다) | 409 `inactive`(`matched_product_id`) | 라벨을 배우지 못함(5.13.4) |

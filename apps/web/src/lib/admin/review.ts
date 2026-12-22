@@ -1,11 +1,12 @@
 /**
- * 검수 화면(T16, contract 5.7·5.8·5.10·5.12)의 순수 규칙. 필드 이름은 API 그대로(snake_case).
+ * 검수·공개 화면(T16·T17, contract 5.7·5.8·5.10·5.12·5.13)의 순수 규칙. 필드 이름은 API 그대로(snake_case).
  * 승인 가능 여부의 최종 판정은 서버(approval_errors·409)다. 여기서는 화면이 미리 막고 안내할 뿐이다.
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
 import type { ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
+import { isValidDate, kstLocalToOffset } from "@/lib/admin/kst";
 import { cleanWon } from "@/lib/admin/prices";
 import { QUANTITY_UNITS, formatSpec, type Product, type QuantityUnit } from "@/lib/admin/products";
 
@@ -27,6 +28,7 @@ export function parseItem(raw: unknown): ReviewItem | null {
   if (!isRecord(raw) || !isUuid(raw.id) || !Number.isInteger(raw.item_no) || !Number.isInteger(raw.version)) return null;
   if (!["PENDING_REVIEW", "HELD", "REJECTED", "APPROVED"].includes(raw.status as string)) return null;
   if (![raw.evidence_images, raw.uncertain_fields, raw.review_errors, raw.approval_errors].every(Array.isArray)) return null;
+  if (raw.price_id !== null && !isUuid(raw.price_id)) return null;
   if (raw.matched_product !== null && !(isRecord(raw.matched_product) && isUuid(raw.matched_product.id))) return null;
   return raw as unknown as ReviewItem;
 }
@@ -44,7 +46,7 @@ export function parseExtraction(raw: unknown): Extraction | null {
   return parseItems(raw.items) ? (raw as unknown as Extraction) : null;
 }
 
-export function parseApproved(raw: unknown): ReviewItem[] | null {
+export function parseItemList(raw: unknown): ReviewItem[] | null {
   return isRecord(raw) ? parseItems(raw.items) : null;
 }
 
@@ -96,19 +98,34 @@ const ERROR_TEXT: Record<string, string> = {
   unknown_unit: "알 수 없는 단위예요",
   invalid_format: "형식을 읽을 수 없어요",
   range: "끝이 시작보다 빨라요",
+  future: "아직 오지 않은 시각이에요",
   value_error: "바코드 형식이 아니에요",
   invalid_check_digit: "바코드 검사 숫자가 맞지 않아요",
   restricted_barcode: "매장 안에서만 쓰는 번호예요",
-  inactive: "없거나 비활성 상품이에요. 다른 상품을 골라 주세요",
+  inactive: "없거나 비활성이에요. 상품과 이 마트의 판매 상태를 확인해 주세요",
   version_mismatch: "그 사이 다른 곳에서 바뀌었어요. 값을 다시 확인해 주세요",
-  invalid_transition: "지금 상태에서는 승인할 수 없어요",
+  invalid_transition: "지금 상태에서는 할 수 없어요",
   item_not_found: "이 수집에서 찾을 수 없어요",
+  published: "이미 공개했어요",
+  spec_mismatch: "확정한 상품의 규격과 달라요. 되돌린 뒤 규격이나 상품을 고쳐 주세요",
+  incompatible_unit: "이 상품의 기준 단위와 맞지 않아요",
+  ea_pack: "단위가 개일 때는 입수를 1로 적어 주세요",
+  duplicate_price: "같은 날 같은 내용의 가격이 이미 있어요",
+  open_item: "아직 검수하지 않았어요",
+  unpublished_item: "승인했지만 공개하지 않았어요",
+};
+/** 같은 type이라도 칸에 따라 뜻이 다른 것 */
+const FIELD_ERROR_TEXT: Record<string, string> = {
+  "matched_product_id:missing": "확정할 상품을 골라 주세요",
+  "observed_at:range": "2020년 1월 1일 이후로 입력해 주세요",
+  "quantity:value_error": "소수 셋째 자리까지만 쓸 수 있어요",
+  "condition_description:value_error": "저장할 수 없는 글자가 있거나 200자를 넘어요",
 };
 
 export function errorText({ field, type }: ReviewError): string {
-  if (field === "matched_product_id" && type === "missing") return "확정할 상품을 골라 주세요";
+  if (field === "matched_product_id" && type === "missing") return FIELD_ERROR_TEXT["matched_product_id:missing"]!;
   const label = FIELD_LABELS[field as ItemField] ?? OTHER_LABELS[field];
-  const text = ERROR_TEXT[type] ?? "값을 확인해 주세요";
+  const text = FIELD_ERROR_TEXT[`${field}:${type}`] ?? ERROR_TEXT[type] ?? "값을 확인해 주세요";
   return label ? `${label}: ${text}` : text;
 }
 
@@ -180,7 +197,7 @@ export function inFilter(filter: ReviewFilter, item: ReviewItem, match: ItemMatc
 
 export function reviewCounts(items: ReviewItem[]) {
   const count = (status: ReviewItem["status"]) => items.filter((item) => item.status === status).length;
-  return { open: items.filter(isOpen).length, held: count("HELD"), rejected: count("REJECTED"), approved: count("APPROVED") };
+  return { open: items.filter(isOpen).length, held: count("HELD"), rejected: count("REJECTED"), approved: items.filter(canPublish).length, published: items.filter(isPublished).length };
 }
 
 // ───────────────────────────── 승인 ─────────────────────────────
@@ -229,6 +246,79 @@ export function keepChecks(checks: Checks, items: ReviewItem[], matches: MatchMa
     return check && check.version === item.version && check.product_id === approvalProductId(item, matchOf(item, matches));
   });
   return Object.fromEntries(same.map((item) => [item.id, checks[item.id]!]));
+}
+
+// ───────────────────────────── 공개·검수 완료 ─────────────────────────────
+
+/** 가격 기록이 생긴 품목. 되돌릴 수 없고 가격 정정·철회로만 고친다(BR-008). */
+export const isPublished = (item: ReviewItem) => item.price_id !== null;
+export const canPublish = (item: ReviewItem) => item.status === "APPROVED" && !isPublished(item);
+
+export type ItemRef = Schema<"ItemRef">;
+export const refsOf = (items: ReviewItem[]): ItemRef[] => items.map((item) => ({ item_id: item.id, version: item.version }));
+
+/** 공개 확인을 열 때 본 품목 중 그대로인 것만. 그 사이 바뀐 품목은 빠진다(다시 열어 확인한다). */
+export function publishTargets(items: ReviewItem[], refs: ItemRef[]): ReviewItem[] {
+  const seen = new Map(refs.map((ref) => [ref.item_id, ref.version]));
+  return items.filter((item) => canPublish(item) && seen.get(item.id) === item.version);
+}
+
+export const needsPromotion = (items: ReviewItem[]) => items.some((item) => item.price_type === "PROMOTION");
+/** 정상가는 기간이 없다 */
+export const needsPeriod = (items: ReviewItem[]) => items.some((item) => item.price_type !== "REGULAR");
+/** 규격 있는 상품인데 품목의 규격을 다 읽지 못해 비교할 수 없는 품목 */
+export const specUnread = (item: ReviewItem) =>
+  item.matched_product !== null && item.matched_product.quantity !== null && (item.quantity === null || item.quantity_unit === null || item.pack_count === null);
+
+export type PublishForm = { observed_at: string; starts_on: string; ends_on: string; promotion_title: string };
+
+/** 문서에서 읽은 값으로 미리 채운다. 날짜만 있으면 그날 00:00, 읽을 수 없으면 비워 둔다(오늘로 추측하지 않는다). */
+export function publishFormOf(document: Extraction["document"]): PublishForm {
+  const day = (value: string | null | undefined) => (isValidDate(value) ? value : "");
+  const observed = document?.observed_at ?? "";
+  return {
+    observed_at: isValidDate(observed) ? `${observed}T00:00` : kstLocalToOffset(observed) ? observed : "",
+    starts_on: day(document?.promotion_start),
+    ends_on: day(document?.promotion_end),
+    promotion_title: "",
+  };
+}
+
+export type PublishBody = Schema<"ItemsPublish">;
+export type PublishResult = { ok: true; body: Omit<PublishBody, "idempotency_key"> } | { ok: false; fieldErrors: FieldMessages };
+
+/** 쓰지 않는 칸(정상가만 있을 때의 기간 등)은 보내지 않는다. */
+export function buildPublish(items: ReviewItem[], form: PublishForm): PublishResult {
+  const fieldErrors: FieldMessages = {};
+  const promotion = needsPromotion(items);
+  const observed_at = kstLocalToOffset(form.observed_at);
+  if (!observed_at) fieldErrors.observed_at = "관측 일시를 입력해 주세요";
+  const starts_on = needsPeriod(items) ? form.starts_on || null : null;
+  const ends_on = needsPeriod(items) ? form.ends_on || null : null;
+  const promotion_title = promotion ? form.promotion_title.trim() || null : null;
+  for (const [field, value] of Object.entries({ starts_on, ends_on })) {
+    if (value ? !isValidDate(value) : promotion) fieldErrors[field] = "행사가 품목이 있어 날짜가 필요해요";
+  }
+  if (starts_on && ends_on && ends_on < starts_on) fieldErrors.ends_on = "첫날보다 빨라요";
+  if (promotion && !promotion_title) fieldErrors.promotion_title = "행사가 품목이 있어 행사 이름이 필요해요";
+  if (!observed_at || Object.keys(fieldErrors).length > 0) return { ok: false, fieldErrors };
+  return { ok: true, body: { items: refsOf(items), observed_at, starts_on, ends_on, promotion_title } };
+}
+
+/** 같은 내용을 다시 보내면 같은 멱등 키(응답을 잃은 뒤 다시 눌러도 한 번만 공개), 내용이 바뀌면 새 키. */
+export function createPublishKeys(next: () => string): (body: Omit<PublishBody, "idempotency_key">) => string {
+  let last: { content: string; key: string } | null = null;
+  return (body) => {
+    const content = JSON.stringify(body);
+    if (last?.content !== content) last = { content, key: next() };
+    return last.key;
+  };
+}
+
+/** 검수 완료를 막는 이유. 남은 품목은 완료와 함께 반려하므로 막지 않는다. */
+export function completeBlocker(items: ReviewItem[]): string | null {
+  const waiting = items.filter(canPublish).length;
+  return waiting > 0 ? `승인하고 공개하지 않은 품목이 ${waiting}개 있어요` : null;
 }
 
 // ───────────────────────────── 수정 ─────────────────────────────
@@ -292,7 +382,14 @@ export function buildPatch(item: ReviewItem, draft: Draft): PatchResult {
 /** reload: items = 품목을 다시 받는다, page = 수집 상태가 바뀌어 화면을 다시 그린다, login = 로그인으로 */
 export type ReviewFailure = { message: string; reload: "items" | "page" | "login" | null; fieldErrors: FieldMessages; itemErrors: { itemId: string; text: string }[] };
 
-export function mapReviewFailure(result: { status: number | null; error: ApiErrorBody | null }): ReviewFailure {
+export const BLOCKED = {
+  approve: "승인하지 못한 품목이 있어 하나도 승인하지 않았어요.",
+  publish: "공개하지 못한 품목이 있어 하나도 공개하지 않았어요.",
+  complete: "처리하지 않은 품목이 있어 검수를 완료하지 않았어요.",
+  rejectCollection: "공개한 품목이 있어 수집을 반려할 수 없어요.",
+} as const;
+
+export function mapReviewFailure(result: { status: number | null; error: ApiErrorBody | null }, blocked: string = BLOCKED.approve): ReviewFailure {
   const failure = (message: string, reload: ReviewFailure["reload"], extra: Partial<ReviewFailure> = {}): ReviewFailure => ({ message, reload, fieldErrors: {}, itemErrors: [], ...extra });
   const details = result.error?.details ?? [];
   const types = new Set(details.map((detail) => detail.type));
@@ -306,7 +403,8 @@ export function mapReviewFailure(result: { status: number | null; error: ApiErro
     case 409: {
       if (types.has("not_reviewable")) return failure("이 수집은 더 이상 검수 대기가 아니에요.", "page");
       const itemErrors = details.flatMap((detail) => (detail.itemId ? [{ itemId: detail.itemId, text: errorText({ field: String(detail.loc[3] ?? ""), type: detail.type }) }] : []));
-      if (itemErrors.length > 0) return failure("승인하지 못한 품목이 있어 하나도 승인하지 않았어요. 최신 값으로 다시 불러왔어요.", "items", { itemErrors });
+      if (itemErrors.length > 0) return failure(`${blocked} 최신 값으로 다시 불러왔어요.`, "items", { itemErrors });
+      if (types.has("published")) return failure("이미 공개한 품목이에요. 고치려면 가격 기록에서 정정하거나 철회해 주세요.", "items");
       if (types.has("version_mismatch")) return failure("그 사이 다른 곳에서 이 품목을 바꿨어요. 최신 값으로 다시 불러왔어요. 고치던 내용은 남아 있으니 비교한 뒤 다시 적용해 주세요.", "items");
       if (types.has("invalid_transition")) return failure("지금 품목 상태에서는 할 수 없어요. 최신 상태로 다시 불러왔어요.", "items");
       return failure("다른 요청과 겹쳐 저장하지 못했어요. 잠시 후 다시 시도해 주세요.", "items");
@@ -315,7 +413,7 @@ export function mapReviewFailure(result: { status: number | null; error: ApiErro
       const fieldErrors: FieldMessages = {};
       for (const detail of details) {
         const field = String(detail.loc[1] ?? "");
-        if (field) fieldErrors[field] = ERROR_TEXT[detail.type] ?? "입력할 수 없는 값이에요. 형식과 범위를 확인해 주세요";
+        if (field) fieldErrors[field] = FIELD_ERROR_TEXT[`${field}:${detail.type}`] ?? ERROR_TEXT[detail.type] ?? "입력할 수 없는 값이에요. 형식과 범위를 확인해 주세요";
       }
       return failure("저장하지 못했어요. 표시한 칸을 확인해 주세요.", null, { fieldErrors });
     }

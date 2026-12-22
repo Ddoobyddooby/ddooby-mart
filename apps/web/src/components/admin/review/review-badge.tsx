@@ -1,6 +1,6 @@
-import { Ban, CircleAlert, CircleCheck, CircleHelp, CircleMinus, List, Pause, TriangleAlert } from "lucide-react";
+import { Ban, CircleAlert, CircleCheck, CircleHelp, CircleMinus, Globe, List, Pause, TriangleAlert } from "lucide-react";
 
-import { DECISION_LABELS, type ItemMatch, type MatchCandidate, type ReviewItem, SPEC_LABELS, isOpen } from "@/lib/admin/review";
+import { DECISION_LABELS, type ItemMatch, type MatchCandidate, type ReviewItem, SPEC_LABELS, canPublish, isOpen, isPublished } from "@/lib/admin/review";
 import { cn } from "@/lib/utils";
 
 const TONES = {
@@ -45,7 +45,8 @@ export function SpecBadge({ spec }: { spec: MatchCandidate["spec"] }) {
 /** 품목의 검수 상태 + 검수 오류 + AI 불확실. 겹칠 수 있어 모두 보인다. */
 export function ItemStateBadges({ item, dirty }: { item: ReviewItem; dirty: boolean }) {
   const badges = [
-    item.status === "APPROVED" ? <Badge key="status" tone="good" icon={CircleCheck}>승인됨</Badge> : null,
+    canPublish(item) ? <Badge key="status" tone="good" icon={CircleCheck}>승인됨</Badge> : null,
+    isPublished(item) ? <Badge key="status" tone="info" icon={Globe}>공개됨</Badge> : null,
     item.status === "REJECTED" ? <Badge key="status" tone="muted" icon={Ban}>반려됨</Badge> : null,
     item.status === "HELD" ? <Badge key="status" tone="warn" icon={Pause}>보류함</Badge> : null,
     item.review_errors.length > 0 ? <Badge key="error" tone="bad" icon={TriangleAlert}>검수 오류</Badge> : null,

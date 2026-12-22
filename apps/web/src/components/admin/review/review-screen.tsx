@@ -2,27 +2,34 @@
 
 import { memo, useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, ChevronUp, FileText, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, FileText, Globe, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
 
 import { useLeaveGuard } from "@/components/admin/collections/use-leave-guard";
 import { ConfirmBox } from "@/components/admin/products/confirm-box";
 import { EvidenceViewer } from "@/components/admin/review/evidence-viewer";
 import { ItemEditor } from "@/components/admin/review/item-editor";
+import { PublishPanel } from "@/components/admin/review/publish-panel";
 import { DecisionBadge, ItemStateBadges } from "@/components/admin/review/review-badge";
 import { WonAmount } from "@/components/money/won";
 import { Button } from "@/components/ui/button";
 import type { CallResult } from "@/lib/admin/collections-client";
 import type { AdminCollection } from "@/lib/admin/collections-types";
+import { newIdempotencyKey } from "@/lib/admin/prices";
 import { adminLoginHref } from "@/lib/admin/redirect";
 import {
+  BLOCKED,
   EMPTY_DRAFT,
   FILTER_LABELS,
   REVIEW_FILTERS,
   approvalBlockers,
   approvalProductId,
   buildPatch,
+  buildPublish,
   canApprove,
   canBulkSelect,
+  canPublish,
+  completeBlocker,
+  createPublishKeys,
   errorText,
   inFilter,
   isDirty,
@@ -32,6 +39,9 @@ import {
   matchOf,
   openDecision,
   productSpec,
+  publishFormOf,
+  publishTargets,
+  refsOf,
   reviewCounts,
   rowKeyAction,
   withCheck,
@@ -40,6 +50,7 @@ import {
   type Extraction,
   type FieldMessages,
   type ItemMatch,
+  type ItemRef,
   type MatchMap,
   type ReviewFilter,
   type ReviewItem,
@@ -53,7 +64,7 @@ type Notice = { kind: "status" | "alert"; text: string; list?: string[] };
 
 /**
  * 검수 화면 A안(T16): 왼쪽 근거 이미지, 오른쪽 품목 표, 아래 고정 줄.
- * 승인은 검수 확정이고 공개가 아니다(BR-005, 공개는 T17). 요청은 한 번에 하나만 보낸다(busy).
+ * 승인은 검수 확정이고 공개가 아니다(BR-005). 공개·검수 완료는 따로 확인한 뒤 한다(T17). 요청은 한 번에 하나만 보낸다(busy).
  */
 export function ReviewScreen({ collection, extraction, initialMatches }: { collection: AdminCollection; extraction: Extraction; initialMatches: MatchMap | null }) {
   const router = useRouter();
@@ -70,7 +81,11 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [rejecting, setRejecting] = useState(false);
+  /** 열려 있는 확인: 수집 반려 · 검수 완료 · 공개(열 때 본 품목) */
+  const [asking, setAsking] = useState<"reject" | "complete" | { publish: ItemRef[] } | null>(null);
+  const [publishForm, setPublishForm] = useState(() => publishFormOf(extraction.document));
+  const [publishErrors, setPublishErrors] = useState<FieldMessages>({});
+  const [publishKey] = useState(() => createPublishKeys(newIdempotencyKey));
 
   const readOnly = extraction.status !== "PENDING_REVIEW";
   const dirtyOf = (item: ReviewItem) => isDirty(item, drafts[item.id]);
@@ -82,6 +97,8 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
   // 못 받았거나, 품목과 다른 시점에 계산된 추천(matchOf)
   const staleMatches = !readOnly && items.some((item) => isOpen(item) && !matchOf(item, matches));
   const counts = reviewCounts(items);
+  const publishing = asking !== null && typeof asking === "object" ? publishTargets(items, asking.publish) : [];
+  const completeBlocked = completeBlocker(items);
   const active = items.find((item) => item.id === activeId);
   // 필터로 가려진 품목 대신 첫 행이 Tab 초점을 받는다
   const tabStopId = visible.some((item) => item.id === activeId) ? activeId : visible[0]?.id;
@@ -154,14 +171,15 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
     if (!nextExtraction.ok) setNotice({ kind: "alert", text: "최신 상태를 불러오지 못했어요. 화면을 새로 고친 뒤 확인해 주세요." });
   };
 
-  const fail = async (result: Extract<CallResult<unknown>, { ok: false }>, itemId?: string) => {
-    const failure = mapReviewFailure(result);
+  const fail = async (result: Extract<CallResult<unknown>, { ok: false }>, itemId?: string, blocked?: string) => {
+    const failure = mapReviewFailure(result, blocked);
     if (failure.reload === "login") return router.push(adminLoginHref(`/admin/collections/${collection.id}`));
     const nameOf = (id: string) => `${items.find((item) => item.id === id)?.item_no ?? "?"}번`;
     setNotice({ kind: "alert", text: failure.message, list: failure.itemErrors.map((error) => `${nameOf(error.itemId)} — ${error.text}`) });
     if (itemId && Object.keys(failure.fieldErrors).length > 0) setFieldErrors({ itemId, errors: failure.fieldErrors });
     if (failure.reload === "page") router.refresh();
     if (failure.reload === "items") await reload();
+    return failure;
   };
 
   const applyDraft = (item: ReviewItem) =>
@@ -170,7 +188,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
       setFieldErrors(patch.ok ? null : { itemId: item.id, errors: patch.fieldErrors });
       if (!patch.ok) return;
       const result = await api.updateItem(collection.id, item.id, patch.body);
-      if (!result.ok) return fail(result, item.id);
+      if (!result.ok) return void (await fail(result, item.id));
       dropDraft(item.id);
       applyChanged([result.data], await loadMatches());
       setNotice({ kind: "status", text: `${item.item_no}번 수정을 적용했어요.` });
@@ -179,7 +197,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
   const act = (item: ReviewItem, action: ItemAction) =>
     run(async () => {
       const result = await api.transition(collection.id, item, action);
-      if (!result.ok) return fail(result, item.id);
+      if (!result.ok) return void (await fail(result, item.id));
       if (action === "reject") dropDraft(item.id);
       applyChanged([result.data], await loadMatches());
       setNotice({ kind: "status", text: `${item.item_no}번을 ${ACTION_DONE[action]}.` });
@@ -191,17 +209,46 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
         collection.id,
         selected.map((item) => checked[item.id]!),
       );
-      if (!result.ok) return fail(result);
+      if (!result.ok) return void (await fail(result));
       applyChanged(result.data, matches);
       setNotice({ kind: "status", text: `${result.data.length}개를 승인했어요. 아직 공개되지 않아요.` });
+    });
+
+  const askPublish = (targets: ReviewItem[]) => {
+    setPublishErrors({});
+    setAsking({ publish: refsOf(targets) });
+  };
+  const publish = () =>
+    run(async () => {
+      const built = buildPublish(publishing, publishForm);
+      setPublishErrors(built.ok ? {} : built.fieldErrors);
+      if (!built.ok) return;
+      const result = await api.publish(collection.id, { ...built.body, idempotency_key: publishKey(built.body) });
+      if (!result.ok) {
+        const failure = await fail(result, undefined, BLOCKED.publish);
+        if (failure) setPublishErrors(failure.fieldErrors);
+        return;
+      }
+      setAsking(null);
+      applyChanged(result.data, matches);
+      setNotice({ kind: "status", text: `${result.data.length}개를 공개했어요.` });
+    });
+
+  const complete = () =>
+    run(async () => {
+      const result = await api.complete(collection.id, refsOf(items.filter(isOpen)));
+      setAsking(null);
+      if (!result.ok) return void (await fail(result, undefined, BLOCKED.complete));
+      setDrafts({});
+      router.refresh();
     });
 
   const rejectCollection = () =>
     run(async () => {
       const result = await api.rejectCollection(collection.id);
-      if (!result.ok) return fail(result);
+      setAsking(null);
+      if (!result.ok) return void (await fail(result, undefined, BLOCKED.rejectCollection));
       setDrafts({});
-      setRejecting(false);
       router.refresh();
     });
 
@@ -347,6 +394,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
                           setFieldErrors(null);
                         }}
                         onAction={(action) => void act(item, action)}
+                        onPublish={() => askPublish([item])}
                       />
                     ) : null}
                   </ItemRows>
@@ -358,14 +406,28 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
         </section>
       </div>
 
-      {rejecting ? (
+      {publishing.length > 0 ? (
+        <PublishPanel items={publishing} form={publishForm} fieldErrors={publishErrors} busy={busy} onForm={setPublishForm} onPublish={() => void publish()} onCancel={() => setAsking(null)} />
+      ) : null}
+      {asking === "complete" ? (
+        <ConfirmBox
+          title={counts.open > 0 ? `남은 품목 ${counts.open}개를 반려하고 검수를 완료할까요?` : "검수를 완료할까요?"}
+          description="완료하면 품목을 더 바꾸거나 공개할 수 없고, 원본 사진은 30일 뒤에 지워져요."
+          note={items.some(dirtyOf) ? "적용하지 않은 수정은 사라져요." : undefined}
+          confirmLabel={counts.open > 0 ? "반려하고 완료" : "검수 완료"}
+          pending={busy}
+          onConfirm={() => void complete()}
+          onCancel={() => setAsking(null)}
+        />
+      ) : null}
+      {asking === "reject" ? (
         <ConfirmBox
           title="이 수집을 통째로 반려할까요?"
-          description="모든 품목의 검수가 끝나고 되돌릴 수 없어요. 승인한 품목도 공개 대상에서 빠져요. 같은 사진은 새 수집으로 다시 올릴 수 있어요."
+          description="모든 품목의 검수가 끝나고 되돌릴 수 없어요. 승인한 품목도 공개 대상에서 빠져요. 같은 사진은 새 수집으로 다시 올릴 수 있고, 이 수집의 원본 사진은 30일 뒤에 지워져요."
           confirmLabel="수집 반려"
           pending={busy}
           onConfirm={() => void rejectCollection()}
-          onCancel={() => setRejecting(false)}
+          onCancel={() => setAsking(null)}
         />
       ) : null}
 
@@ -387,14 +449,18 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
             <strong className="text-lg">남은 항목 {counts.open}</strong>
             <span>보류 {counts.held}</span>
             <span>반려 {counts.rejected}</span>
-            <span>승인 {counts.approved}</span>
+            <span>승인(공개 전) {counts.approved}</span>
+            <span>공개 {counts.published}</span>
           </p>
           {readOnly ? (
-            <p className="text-sm text-muted-foreground">반려한 수집이라 볼 수만 있어요.</p>
+            <p className="text-sm text-muted-foreground">{extraction.status === "COMPLETED" ? "검수를 완료한" : "반려한"} 수집이라 볼 수만 있어요.</p>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="button" variant="ghost" size="sm" className="text-red-700" disabled={busy || rejecting} onClick={() => setRejecting(true)}>
+              <Button type="button" variant="ghost" size="sm" className="text-red-700" disabled={busy || asking === "reject" || counts.published > 0} title={counts.published > 0 ? BLOCKED.rejectCollection : undefined} onClick={() => setAsking("reject")}>
                 수집 반려
+              </Button>
+              <Button type="button" variant="outline" size="sm" className="h-9" disabled={busy || asking === "complete" || completeBlocked !== null} title={completeBlocked ?? undefined} onClick={() => setAsking("complete")}>
+                {counts.open > 0 ? "남은 품목 반려하고 완료" : "검수 완료"}
               </Button>
               <span aria-live="polite" className="text-sm font-semibold text-primary">
                 {selected.length}개 선택{hiddenSelected > 0 ? `(다른 필터에 ${hiddenSelected}개)` : ""}
@@ -402,6 +468,10 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
               <Button type="button" size="lg" disabled={busy || selected.length === 0} aria-busy={busy} onClick={() => void approve()}>
                 {busy ? <LoaderCircle aria-hidden className="animate-spin" /> : <Check aria-hidden />}
                 승인
+              </Button>
+              <Button type="button" size="lg" variant="outline" disabled={busy || counts.approved === 0} onClick={() => askPublish(items.filter(canPublish))}>
+                <Globe aria-hidden />
+                승인 품목 {counts.approved}개 공개
               </Button>
             </div>
           )}
