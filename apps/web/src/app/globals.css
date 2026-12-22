@@ -21,6 +21,17 @@
   --tab-bar-offset: calc(var(--tab-bar-height) + env(safe-area-inset-bottom));
 }
 
+/* 소비자 화면(T21 B안) 색. 관리자 화면은 위 값을 그대로 쓴다. */
+.consumer {
+  --foreground: #142f27;
+  --muted-foreground: #526860;
+  --header: #e2f3eb;
+  --primary: #00694e;
+  --accent: #e4f6ee;
+  --border: #dce7e2;
+  --ring: #365bbf;
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

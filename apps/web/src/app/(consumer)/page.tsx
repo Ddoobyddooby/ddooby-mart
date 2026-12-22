@@ -1,27 +1,42 @@
+import { Suspense } from "react";
 import { PageShell } from "@/components/layout/page-shell";
-import { EmptyRegionState } from "@/components/state/empty-region";
-import { CategoryGrid } from "@/features/home/category-grid";
+import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
+import { SectionLoading } from "@/components/state/section-states";
+import { CategorySection } from "@/features/home/category-grid";
 import { RecentItems } from "@/features/home/recent-items";
 import { TodaysDeals } from "@/features/home/todays-deals";
-import { getMockHome, getMockRegion, MOCK_CATEGORIES } from "@/mocks/home";
+import { loadRegionState } from "@/lib/consumer/region-server";
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {
-  const { region: regionParam } = await searchParams;
-  const region = getMockRegion(typeof regionParam === "string" ? regionParam : null);
-  const home = getMockHome(region);
+  const state = await loadRegionState(searchParams);
 
+  if (state.kind !== "ok") {
+    return (
+      <PageShell region={state} showSearch>
+        <h1 className="sr-only">홈</h1>
+        {state.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState />}
+      </PageShell>
+    );
+  }
+
+  const { code, name } = state.region;
   return (
-    <PageShell region={region} showSearch>
-      <h1 className="sr-only">홈 — {region.name}</h1>
-      {home === null ? (
-        <EmptyRegionState />
-      ) : (
-        <>
-          <CategoryGrid categories={MOCK_CATEGORIES} />
-          <TodaysDeals asOf={home.dealsAsOf} deals={home.deals} />
-          <RecentItems items={home.recent} />
-        </>
-      )}
+    <PageShell region={state} showSearch>
+      <h1 className="sr-only">홈 — {name}</h1>
+      <div className="min-[800px]:grid min-[800px]:grid-cols-[1.85fr_1fr] min-[800px]:grid-rows-[auto_1fr] min-[800px]:gap-x-12">
+        <div className="min-[800px]:col-start-2">
+          <Suspense fallback={<SectionLoading title="카테고리" />}>
+            <CategorySection regionCode={code} />
+          </Suspense>
+        </div>
+        <div className="min-[800px]:col-start-1 min-[800px]:row-span-2 min-[800px]:row-start-1">
+          {/* key: 지역이 바뀌면 앞 지역의 가격과 진행 중인 요청을 함께 버린다 */}
+          <TodaysDeals key={code} regionCode={code} />
+        </div>
+        <div className="min-[800px]:col-start-2">
+          <RecentItems regionCode={code} />
+        </div>
+      </div>
     </PageShell>
   );
 }

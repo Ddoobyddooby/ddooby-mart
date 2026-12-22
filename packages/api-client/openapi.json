@@ -3303,6 +3303,388 @@
         "title": "Matches",
         "type": "object"
       },
+      "Offer": {
+        "description": "행사 가격 1건. 관리자 자유 입력(출처 label·행사 설명)과 작성자는 넣지 않는다.",
+        "properties": {
+          "buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Count"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/OfferConditions"
+          },
+          "display_until": {
+            "description": "이 시각부터 보여 주지 않는다(제외). 행사 종료와 관측 168시간 초과 중 빠른 쪽",
+            "format": "date-time",
+            "title": "Display Until",
+            "type": "string"
+          },
+          "free_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Count"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "price_type": {
+            "enum": [
+              "PROMOTION",
+              "MEMBER",
+              "CARD",
+              "BULK",
+              "MULTIBUY",
+              "CLEARANCE"
+            ],
+            "title": "Price Type",
+            "type": "string"
+          },
+          "product": {
+            "$ref": "#/components/schemas/OfferProduct"
+          },
+          "promotion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfferPromotion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PROMOTION만 있다"
+          },
+          "sale_price": {
+            "description": "BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "MANUAL",
+              "BULK_IMPORT",
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/OfferStore"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfferUnitPrice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "환산할 수 없으면 null"
+          },
+          "valid_from": {
+            "description": "시작(포함). 행사 기간과 기록 기간의 교집합",
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_until": {
+            "description": "종료(제외)",
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "price_id",
+          "price_type",
+          "sale_price",
+          "unit_price",
+          "buy_count",
+          "free_count",
+          "conditions",
+          "valid_from",
+          "valid_until",
+          "display_until",
+          "observed_at",
+          "source_type",
+          "promotion",
+          "store",
+          "product"
+        ],
+        "title": "Offer",
+        "type": "object"
+      },
+      "OfferConditions": {
+        "properties": {
+          "bundle_quantity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bundle Quantity"
+          },
+          "card_issuer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Issuer"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "purchase_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Limit"
+          }
+        },
+        "title": "OfferConditions",
+        "type": "object"
+      },
+      "OfferPage": {
+        "properties": {
+          "as_of": {
+            "description": "유효 여부를 판정한 서버 시각",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Offer"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "as_of"
+        ],
+        "title": "OfferPage",
+        "type": "object"
+      },
+      "OfferProduct": {
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "category_code": {
+            "title": "Category Code",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "description": "가격 기록의 규격(상품 규격이 아니라)",
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "quantity_unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Quantity Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "brand",
+          "origin",
+          "category_code",
+          "quantity",
+          "quantity_unit",
+          "pack_count"
+        ],
+        "title": "OfferProduct",
+        "type": "object"
+      },
+      "OfferPromotion": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "title": "OfferPromotion",
+        "type": "object"
+      },
+      "OfferStore": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "OfferStore",
+        "type": "object"
+      },
+      "OfferUnitPrice": {
+        "properties": {
+          "base_quantity": {
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Base Quantity",
+            "type": "string"
+          },
+          "base_unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "value": {
+            "description": "기준량당 금액(소수 2자리)",
+            "examples": [
+              "12.90"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "base_quantity",
+          "base_unit"
+        ],
+        "title": "OfferUnitPrice",
+        "type": "object"
+      },
       "PeriodConfirm": {
         "additionalProperties": false,
         "properties": {
@@ -14780,6 +15162,113 @@
         "summary": "상품 상세",
         "tags": [
           "products"
+        ]
+      }
+    },
+    "/api/v1/promotions": {
+      "get": {
+        "operationId": "list_promotions_api_v1_promotions_get",
+        "parameters": [
+          {
+            "description": "지역 코드",
+            "in": "query",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "description": "지역 코드",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Region",
+              "type": "string"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 지역 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "지금 유효한 행사 가격(종료 임박순)",
+        "tags": [
+          "promotions"
         ]
       }
     },

@@ -23,11 +23,12 @@ from app.modules.price.service import (
     invalid,
 )
 from app.modules.price_source.repository import source_store
-from app.modules.promotion import repository
+from app.modules.promotion import offers, repository
 from app.modules.promotion.schemas import PeriodConfirm, PromotionCreate, PromotionUpdate
 from app.modules.region.service import not_found
 
 ADMIN_CURSOR = "admin-promotions"
+PUBLIC_CURSOR = "promotions"
 # 정정 가격의 멱등 키: "<확정 키 앞 최대 80자>:<원본 가격 id 36자>"(128자 이내, 보완 2 Q4)
 DERIVED_KEY_PREFIX_MAX = 80
 
@@ -238,3 +239,22 @@ def confirm_period(
         )
     repository.update(conn, promotion_id, {"active": False})
     return get(conn, new_id), len(prices), True
+
+
+# ───────────────────────────── 공개(T21) ─────────────────────────────
+
+
+def list_public(
+    conn: Conn, region_code: str, now: datetime, cursor: str | None, limit: int
+) -> tuple[list[Row], str | None]:
+    after = None
+    if cursor:
+        at, price_id = decode_cursor(cursor, PUBLIC_CURSOR, ["timestamp", "uuid"])
+        assert isinstance(at, datetime) and isinstance(price_id, uuid.UUID)
+        after = (at, price_id)
+    if not repository.region_active(conn, region_code):
+        raise not_found()
+    rows = offers.select(repository.current_offers(conn, region_code, now), now)
+    if after is not None:
+        rows = [r for r in rows if offers.sort_key(r) > after]
+    return page(rows, limit, PUBLIC_CURSOR, offers.sort_key)

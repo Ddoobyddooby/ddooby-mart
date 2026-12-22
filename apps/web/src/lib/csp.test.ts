@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildAdminCsp, newNonce } from "./csp";
+import { buildAdminCsp, buildConsumerCsp, newNonce } from "./csp";
 
 function directives(csp: string): Record<string, string[]> {
   return Object.fromEntries(csp.split("; ").map((part) => {
@@ -33,5 +33,15 @@ describe("buildAdminCsp", () => {
   it("nonce는 요청마다 다르다", () => {
     expect(newNonce()).not.toBe(newNonce());
     expect(newNonce()).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+  });
+});
+
+describe("buildConsumerCsp", () => {
+  it("같은 출처만 허용하고 나머지는 관리자와 같다", () => {
+    const consumer = directives(buildConsumerCsp({ nonce: "n1", dev: false }));
+    expect(consumer["connect-src"]).toEqual(["'self'"]);
+    expect(consumer["img-src"]).toEqual(["'self'", "data:"]);
+    const admin = directives(buildAdminCsp({ nonce: "n1", supabaseUrl: null, dev: false }));
+    expect({ ...consumer, "img-src": [] }).toEqual({ ...admin, "img-src": [] });
   });
 });

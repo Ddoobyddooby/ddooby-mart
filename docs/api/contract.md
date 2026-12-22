@@ -1403,6 +1403,34 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 라벨 충돌 빈도와 학습 누락 표시 필요성 확인 | T20 |
 | 500건 일괄 공개 소요 시간과 프록시 15초 제한 대조(미측정) | T20·R01 |
 
+## 5.14 공개 행사 가격 (T21, 2026-12-22 codex-main 확정)
+
+`GET /api/v1/promotions?region=<code>&limit&cursor` — 인증 없음, 읽기 전용, 오류 응답까지 `no-store`. 구현 `app/modules/promotion/`(`offers.py`가 판정), 테스트 `tests/db/test_public_promotions_api.py`
+
+```json
+{ "as_of": "2026-12-22T03:00:00Z", "items": [ ... ], "next_cursor": null }
+```
+
+항목 = **행사 가격 1건**(행사 1건이 아니다). 회원·카드·묶음·N+M·마감 가격은 행사(`promotions`)에 연결할 수 없는 유형이라(5.3) 행사 단위로는 낼 수 없다. T26 `/promotions/{id}`(행사 단위)와 헷갈리지 않게 id 이름은 `price_id`다.
+
+| 필드 | 뜻 |
+|---|---|
+| `price_id` · `price_type` · `sale_price` | `REGULAR`는 나오지 않는다. 금액의 뜻은 5.3 유형표(BULK는 묶음 전체, MULTIBUY는 `buy_count`개 값) |
+| `unit_price` | `{value, base_quantity, base_unit}` — 서버가 T09 함수로 계산한 상품 실효 기준량당 금액(소수 2자리). 상품 단위가 단·망·팩이면 그 단위 1개당. 환산할 수 없으면 `null` |
+| `buy_count` · `free_count` · `conditions` | 조건. `conditions`는 `{description, card_issuer, bundle_quantity, purchase_limit}`, 없는 값은 `null` |
+| `valid_from` · `valid_until` | 시작 포함·종료 제외. 행사가는 행사 기간과 기록 기간의 교집합 |
+| `display_until` | 이 시각부터 보여 주지 않는다(제외). `valid_until`과, `PROMOTION`이 아닌 유형의 관측 168시간 초과 시점(168시간 정각은 포함이라 그 1µs 뒤) 중 빠른 쪽. 화면은 규칙을 다시 계산하지 않고 이 값으로 가격을 숨기고 다시 조회한다 |
+| `observed_at` · `source_type` · `store {id, name}` | 출처(BR-013) |
+| `promotion {id, title}` | `PROMOTION`만, 그 밖에는 `null` |
+| `product {id, name, brand, origin, category_code, quantity, quantity_unit, pack_count}` | 규격은 **가격 기록의 값** |
+
+- **포함 조건**(모두): 정정·철회되지 않은 기록 · 지역·마트·마트별 상품·상품·상품군·카테고리 활성 · `PROMOTION`은 활성 행사 · 기간의 **양끝을 모두 알고** 기준 시각이 그 안 · `PROMOTION`이 아닌 유형은 관측 168시간 이내(D2). 판정은 5.4 엔진 함수를 그대로 쓴다. 다른 점 하나: 단위 환산만 안 되는 가격(`unit_incompatible`)은 통계에서는 빠지지만 여기서는 `unit_price: null`로 나온다
+- **되풀이된 관측**: 같은 마트·상품·유형·기록 규격은 최근 KST 관측일 → 낮은 금액 → id 순으로 1건(D1). `MEMBER`·`CARD`·`BULK`·`MULTIBUY`는 조건과 구매·증정 수까지 같아야 같은 거래로 본다(카드사가 다르면 둘 다 나온다)
+- **정렬**: 종료 임박순(`valid_until`, `price_id`). 가격이나 할인 폭의 순위가 아니다. 커서 종류 `promotions`
+- **내지 않는 것**: 출처 `label`·행사 설명(관리자 자유 입력), 작성자, 수집·품목 id, 멱등 키, 정상가·할인율. 수집 품목 표는 읽지 않는다(BR-005)
+- **오류**: `region` 누락·형식 422, 없거나 비활성인 지역 404(행사가 없는 활성 지역은 200 빈 목록 — 공개 `/stores`와 달리 "미지원"과 "없음"을 구분한다), 깨진 커서 400, DB 장애 503
+- 한 지역의 유효한 행사 가격을 모두 읽어 판정한 뒤 자른다. 마트 3~5곳 규모를 전제한다(건수가 크게 늘면 T26·R01에서 다시 본다)
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |

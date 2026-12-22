@@ -1,17 +1,22 @@
-"""행사 API (T08). 관리자 전용: /api/v1/admin/promotions."""
+"""행사 API. 공개: GET /api/v1/promotions(T21). 관리자: /api/v1/admin/promotions(T08)."""
 
 import uuid
+from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
+from app.core.fields import CODE_PATTERN
 from app.core.pagination import CursorPage, PageParams, page_params
-from app.db.connection import DB
+from app.db.connection import DB, Row
 from app.db.integrity import transient_errors
 from app.modules.admin.actor import CurrentAdmin, admin_id
 from app.modules.promotion import service
 from app.modules.promotion.schemas import (
+    Offer,
+    OfferPage,
     PeriodConfirm,
     PeriodConfirmed,
     PromotionAdmin,
@@ -19,8 +24,38 @@ from app.modules.promotion.schemas import (
     PromotionUpdate,
 )
 
-public_router = APIRouter()
+public_router = APIRouter(tags=["promotions"])
 admin_router = APIRouter(prefix="/promotions", tags=["admin-promotions"])
+
+
+def _offer(r: Row) -> Offer:
+    return Offer.model_validate(
+        {
+            **r,
+            "price_id": r["id"],
+            "sale_price": Decimal(r["sale_price"]),
+            "promotion": r["promotion_id"]
+            and {"id": r["promotion_id"], "title": r["promotion_title"]},
+            "store": {"id": r["store_id"], "name": r["store_name"]},
+            "product": {**r, "id": r["product_id"], "name": r["product_name"]},
+        }
+    )
+
+
+@public_router.get(
+    "/promotions",
+    response_model=OfferPage,
+    summary="지금 유효한 행사 가격(종료 임박순)",
+    responses=error_responses({400: BAD_CURSOR, 404: "없거나 비활성인 지역 (NOT_FOUND)"}),
+)
+def list_promotions(
+    db: DB,
+    paging: Annotated[PageParams, Depends(page_params)],
+    region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
+) -> OfferPage:
+    now = datetime.now(UTC)
+    rows, next_cursor = service.list_public(db, region, now, paging.cursor, paging.limit)
+    return OfferPage(items=[_offer(r) for r in rows], next_cursor=next_cursor, as_of=now)
 
 
 @admin_router.get(

@@ -6,12 +6,23 @@
 """
 
 import uuid
-from typing import Annotated, ClassVar
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, StrictBool
 
-from app.core.fields import CreateModel, PatchModel, TimestampIn, UtcTimestamp, clean_text
+from app.core.fields import (
+    CreateModel,
+    PatchModel,
+    QuantityOut,
+    TimestampIn,
+    UtcTimestamp,
+    clean_text,
+)
+from app.core.money import DecimalStr, Won
+from app.core.pagination import CursorPage
 from app.modules.price.schemas import IdempotencyKey
+from app.modules.price_source.schemas import SourceType
+from app.modules.product.schemas import QuantityUnit
 
 TITLE_MAX = 200
 DESCRIPTION_MAX = 1000
@@ -67,3 +78,70 @@ class PromotionAdmin(BaseModel):
 class PeriodConfirmed(BaseModel):
     promotion: PromotionAdmin
     corrected_count: int = Field(description="새 행사·새 기간으로 정정한 가격 수")
+
+
+# ───────────────────────────── 공개(T21, contract 5.14절) ─────────────────────────────
+
+OfferType = Literal["PROMOTION", "MEMBER", "CARD", "BULK", "MULTIBUY", "CLEARANCE"]
+
+
+class OfferUnitPrice(BaseModel):
+    value: DecimalStr = Field(description="기준량당 금액(소수 2자리)")
+    base_quantity: QuantityOut
+    base_unit: QuantityUnit
+
+
+class OfferConditions(BaseModel):
+    description: str | None = None
+    card_issuer: str | None = None
+    bundle_quantity: int | None = None
+    purchase_limit: int | None = None
+
+
+class OfferPromotion(BaseModel):
+    id: uuid.UUID
+    title: str
+
+
+class OfferStore(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class OfferProduct(BaseModel):
+    id: uuid.UUID
+    name: str
+    brand: str | None
+    origin: str | None
+    category_code: str
+    quantity: QuantityOut = Field(description="가격 기록의 규격(상품 규격이 아니라)")
+    quantity_unit: QuantityUnit
+    pack_count: int
+
+
+class Offer(BaseModel):
+    """행사 가격 1건. 관리자 자유 입력(출처 label·행사 설명)과 작성자는 넣지 않는다."""
+
+    price_id: uuid.UUID
+    price_type: OfferType
+    sale_price: Won = Field(
+        description="BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값"
+    )
+    unit_price: OfferUnitPrice | None = Field(description="환산할 수 없으면 null")
+    buy_count: int | None
+    free_count: int | None
+    conditions: OfferConditions
+    valid_from: UtcTimestamp = Field(description="시작(포함). 행사 기간과 기록 기간의 교집합")
+    valid_until: UtcTimestamp = Field(description="종료(제외)")
+    display_until: UtcTimestamp = Field(
+        description="이 시각부터 보여 주지 않는다(제외). 행사 종료와 관측 168시간 초과 중 빠른 쪽"
+    )
+    observed_at: UtcTimestamp
+    source_type: SourceType
+    promotion: OfferPromotion | None = Field(description="PROMOTION만 있다")
+    store: OfferStore
+    product: OfferProduct
+
+
+class OfferPage(CursorPage[Offer]):
+    as_of: UtcTimestamp = Field(description="유효 여부를 판정한 서버 시각")
