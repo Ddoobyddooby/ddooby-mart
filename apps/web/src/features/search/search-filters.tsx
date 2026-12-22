@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { openSearch } from "@/lib/consumer/open-search";
 import type { Category } from "@/lib/consumer/public-api";
-import { fetchGroups, type ProductGroup, type SearchConditions } from "@/lib/consumer/search";
+import { fetchGroups, hasConditions, type ProductGroup, type SearchConditions } from "@/lib/consumer/search";
 
 type Props = { conditions: SearchConditions; regionCode: string };
 
@@ -17,8 +17,12 @@ export function SearchFilters({ categories, conditions, regionCode }: Props & { 
       <NativeSelect
         aria-label="카테고리 선택"
         value={category}
-        // 상품군은 카테고리에 딸린 값이라 함께 버린다
-        onChange={(event) => openSearch({ ...conditions, category: event.target.value, group: "" }, regionCode, { focusResults: false })}
+        onChange={(event) => {
+          // 상품군은 카테고리에 딸린 값이라 함께 버린다
+          const next = { ...conditions, category: event.target.value, group: "" };
+          // 조건이 모두 없어지면 이 선택 상자도 사라지므로 포커스를 결과로 옮긴다
+          openSearch(next, regionCode, { focusResults: !hasConditions(next) });
+        }}
       >
         <option value="">전체 카테고리</option>
         {category && !categories.some((c) => c.code === category) ? <option value={category}>확인할 수 없는 카테고리</option> : null}

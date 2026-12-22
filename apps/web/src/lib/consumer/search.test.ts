@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { productText } from "./offer-text";
 import {
-  NO_CONDITIONS, emptyText, fetchGroups, hasConditions, isTooLong, loadSearch, parseSearchPage, readConditions, searchHref, type SearchPage,
+  NO_CONDITIONS, emptyText, fetchGroups, hasConditions, isTooLong, loadSearch, parseSearchPage, priceSuffix, readConditions, searchHref, type SearchPage,
 } from "./search";
 
 const AS_OF = "2026-12-23T03:00:00Z";
@@ -152,6 +152,10 @@ describe("읽기", () => {
     expect(await groups(null)).toBeNull();
     expect(await fetchGroups("m", { fetcher: vi.fn().mockRejectedValue(new TypeError("down")) })).toBeNull();
   });
+});
+
+it("마트가 한 곳이면 부터를 붙이지 않는다", () => {
+  expect([1, 2, 3].map((store_count) => priceSuffix({ store_count }))).toEqual(["", "부터", "부터"]);
 });
 
 it("결과 없음 안내: 바코드 문제는 상품 이름 검색을 권한다", () => {

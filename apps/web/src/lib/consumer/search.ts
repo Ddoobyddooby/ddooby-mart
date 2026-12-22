@@ -166,6 +166,9 @@ export async function fetchGroups(category: string, options: Options = {}): Prom
 
 // ───────────────────────────── 문구 ─────────────────────────────
 
+/** 여러 마트 가운데 가장 낮은 값일 때만 "부터"를 붙인다. 한 곳이면 그 값이 전부다. */
+export const priceSuffix = (regular: Pick<RegularPrice, "store_count">): string => (regular.store_count > 1 ? "부터" : "");
+
 /** 결과가 없을 때의 안내. `clear`면 조건을 지우는 길을, 아니면 다시 검색하는 길을 먼저 권한다. */
 export function emptyText(page: Pick<SearchPage, "query_kind" | "barcode_issue">, c: SearchConditions): { title: string; body: string } {
   if (page.barcode_issue === "restricted") {

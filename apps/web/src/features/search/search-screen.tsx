@@ -21,8 +21,9 @@ export function SearchScreen({ categories, regionCode }: { categories: Category[
         </h2>
         {categories === null ? <SectionError message="카테고리를 불러오지 못했어요." /> : null}
         {categories?.length === 0 ? <p className="py-4 text-sm text-muted-foreground">등록된 카테고리가 없어요.</p> : null}
-        <SearchFilters categories={categories ?? []} conditions={conditions} regionCode={regionCode} />
-        {categories?.length && !hasConditions(conditions) ? (
+        {hasConditions(conditions) ? (
+          <SearchFilters categories={categories ?? []} conditions={conditions} regionCode={regionCode} />
+        ) : categories?.length ? (
           <CategoryLinks categories={categories} regionCode={regionCode} onSelect={(code) => openSearch({ ...conditions, category: code }, regionCode)} />
         ) : null}
       </section>

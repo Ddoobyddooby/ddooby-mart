@@ -20,6 +20,7 @@ import {
   hasConditions,
   isTooLong,
   loadSearch,
+  priceSuffix,
   type SearchConditions,
   type SearchItem,
   type SearchPage,
@@ -197,7 +198,7 @@ function ProductRow({ product, price, regionCode }: { product: SearchProduct; pr
             {regular && regular !== "invalid" ? (
               <span className="block leading-tight">
                 <WonAmount value={regular.sale_price} className="text-[22px] font-extrabold tracking-tight" unitClassName="text-sm font-bold" />
-                <span className="text-sm font-bold">부터</span>
+                <span className="text-sm font-bold">{priceSuffix(regular)}</span>
               </span>
             ) : (
               <span className="block text-sm font-medium text-muted-foreground">
