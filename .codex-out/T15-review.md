@@ -29,3 +29,20 @@ T15 독립 리뷰 · feat/T15-product-matching · 1f5fc89 → 88f6dd3
 
 - 작업 폴더 7519d0a의 apps/api가 88f6dd3과 동일함을 확인했다. apps/api에서 python -B -m pytest -q -p no:cacheprovider tests/test_matching_rules.py 실행 결과 38 passed. 별도 decide 호출 두 건으로 S2 결과를 확인했다.
 - git diff --check 1f5fc89 88f6dd3 통과. GitHub Actions 50938695598의 4개 작업 성공을 직접 확인했다. api-db 2330 passed·skip 0은 요청자 보고다. DB 통합 테스트 소스를 대조했으며 로컬 DB·화면·대량 부하는 실행하지 않았다.
+
+## 재리뷰 1
+지적 있음
+
+88f6dd3 → 37f57fe → 61e403f. 기존 S1·S2 해소로 **기존 반영 보류 해제**. 새 S2 한 건은 미리 선택이 차단되고 관리자 검수가 유지되므로 추가 보류 없음.
+
+### S2 · 확실한 규격 불일치까지 UNKNOWN으로 사라짐
+
+- apps/api/app/modules/matching/rules.py:121,130,143-148 및 docs/api/contract.md §5.10.3. 계약과 코드는 일치하지만 규격이 다른 후보만 있으면 보류한다는 사용자 결정에 비춰 일괄 UNKNOWN 처리는 일부 경우에만 타당하다.
+- 순수 함수로 재현했다. 유일한 활성 후보 A(500 g × 1)에 barcode와 name이 일치한다. 추출 500 g × 5는 HOLD인데 quantity만 불확실하면 입수 5와 1의 차이가 확실해도 CANDIDATES가 된다. 반대로 100 g × 1에서 pack_count만 불확실해도 100 g과 500 g 차이가 사라져 UNKNOWN·CANDIDATES가 된다. 두 경우 모두 미리 선택은 없다.
+- 제안. 입수와 환산 수량을 독립적으로 비교한다. 확실한 축 하나라도 다르면 MISMATCH를 유지하고, 확실한 차이가 없으면서 불확실한 축이 있을 때만 UNKNOWN으로 둔다. 위 두 사례는 barcode_conflict와 spec_mismatch_only를 모두 기대한다. 500 g × 5에서 입수만 불확실하면 차이가 불확실한 필드에만 있으므로 현행 CANDIDATES가 맞다. 세 사례를 회귀 테스트와 계약에 추가하도록 권고한다.
+
+### 기존 지적 및 검증
+
+- S1. uncertain_fields 조회부터 판정까지 연결됐다. 규격 3개·상품명·1순위 바코드가 불확실하면 미리 선택을 차단하고 판매가 등 무관한 필드는 영향을 주지 않는다. DB 테스트에서 수량·바코드·상품명과 판매가 대조군을 확인했다.
+- S2. 전체 후보에서 다른 활성 상품의 같은 마트 실효 활성 라벨이 규격까지 일치하면 CANDIDATES다. 비활성 매핑·상품, 규격 불일치, 이름만 일치하는 경쟁 후보의 대조군도 확인했다. 짧은 이름의 정밀도·성능은 §5.10.5에 T22로 기록됐다.
+- 61e403f에서 python -B -m pytest -q -p no:cacheprovider tests/test_matching_rules.py 56 passed. git diff --check 통과. GitHub Actions 50943480567의 4개 작업 성공을 직접 확인했다. api-db 2350 passed·skip 0은 요청자 보고이며 로컬 DB는 실행하지 않았다.
