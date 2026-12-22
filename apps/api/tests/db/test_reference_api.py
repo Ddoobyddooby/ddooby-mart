@@ -81,12 +81,15 @@ MakeClient = Callable[..., TestClient]
 def make_client(api_login: ApiLogin, ref_admin: uuid.UUID) -> Iterator[MakeClient]:
     clients: list[TestClient] = []
 
-    def make(provider: str = "mock", sources: dict[str, MockSource] | None = None) -> TestClient:
+    def make(
+        provider: str = "mock", sources: dict[str, MockSource] | None = None, **extra: str
+    ) -> TestClient:
         settings = Settings.model_validate(
             {
                 "database_url": SecretStr(api_login.url),
                 "cors_allowed_origins": "",
                 "reference_provider": provider,
+                **extra,
             }
         )
         app = create_app(settings)
@@ -533,3 +536,77 @@ def test_sync_log_state_consistency(migration_connect: Connect, ref_admin: uuid.
                 (log[0],),
             )
     assert isinstance(datetime.now(), datetime)
+
+
+# ───────────────────────────── 수집 상태 (T19, 5.15) ─────────────────────────────
+
+STATUS = f"{ADMIN}/sources/status"
+
+
+def status(client: TestClient) -> dict[str, dict[str, Any]]:
+    res = client.get(STATUS)
+    assert res.status_code == 200, res.text
+    items: list[dict[str, Any]] = res.json()["items"]
+    assert [i["source"] for i in items] == ["KAMIS", "KCA"]  # 항상 2건
+    return {i["source"]: i for i in items}
+
+
+def test_status_without_any_log(make_client: MakeClient) -> None:
+    got = status(make_client())
+    for source in ("KAMIS", "KCA"):
+        assert got[source]["enabled"] is True  # mock: 두 출처 모두
+        assert got[source]["last_success"] is None and got[source]["last_attempt"] is None
+    assert "KAMIS" in got["KAMIS"]["attribution"] and "참가격" in got["KCA"]["attribution"]
+
+
+def test_status_keeps_last_success_after_a_failure(make_client: MakeClient) -> None:
+    client = make_client(sources=kamis([obs()], ReferenceFailure("timeout")))
+    ok = sync(client)
+    failed = sync(client)
+
+    got = status(client)
+
+    assert got["KAMIS"]["last_success"] == ok
+    assert got["KAMIS"]["last_attempt"] == failed
+    assert (failed["status"], failed["error_code"]) == ("FAILED", "timeout")
+    assert got["KCA"]["enabled"] is False  # 주입한 출처 목록에 없다
+    assert got["KCA"]["last_attempt"] is None
+
+
+def test_status_reads_only_the_current_origin(make_client: MakeClient) -> None:
+    mock_log = sync(make_client())  # mock 성공
+    for provider in ("live", "disabled"):
+        got = status(make_client(provider=provider))
+        for source in ("KAMIS", "KCA"):
+            assert got[source]["enabled"] is False  # 키 없음·꺼짐
+            for key in ("last_success", "last_attempt"):
+                log = got[source][key]
+                assert log is None or (log["origin"] == "live" and log["id"] != mock_log["id"])
+
+
+def test_status_enabled_follows_keys_per_source(make_client: MakeClient) -> None:
+    secret = "t19-kca-key-not-real"
+    got = status(make_client(provider="live", kca_api_key=secret))
+    assert (got["KAMIS"]["enabled"], got["KCA"]["enabled"]) == (False, True)
+    res = make_client(provider="live", kca_api_key=secret).get(STATUS)
+    assert secret not in res.text  # 키는 싣지 않는다
+    only_key = status(make_client(provider="live", kamis_api_key="k"))
+    assert only_key["KAMIS"]["enabled"] is False  # KAMIS는 키와 id가 모두 있어야 한다
+
+
+def test_status_does_not_expire_a_stale_running_log(
+    make_client: MakeClient, migration_connect: Connect, ref_admin: uuid.UUID
+) -> None:
+    """수집 요청이라면 만료(FAILED expired)로 바꿀 10분 넘은 RUNNING도 조회는 그대로 둔다."""
+    stale = running_log(migration_connect, ref_admin, "11 minutes")
+
+    got = status(make_client())
+
+    assert got["KAMIS"]["last_attempt"]["id"] == str(stale)
+    assert got["KAMIS"]["last_attempt"]["status"] == "RUNNING"
+    assert got["KAMIS"]["last_success"] is None
+    with migration_connect() as conn:
+        row = conn.execute(
+            "select status, finished_at from app.source_sync_logs where id = %s", (stale,)
+        ).fetchone()
+    assert row == ("RUNNING", None)  # 조회는 쓰지 않는다

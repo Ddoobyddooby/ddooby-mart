@@ -66,6 +66,25 @@ def get_log(conn: Conn, log_id: uuid.UUID) -> Row | None:
     ).fetchone()
 
 
+def latest_logs(conn: Conn, origin: str) -> list[Row]:
+    """출처별 마지막 시도·마지막 성공(이 origin만). 읽기만 한다(RUNNING 만료 처리 없음)."""
+    query = sql.SQL(
+        "with s(source) as (values ('KAMIS'), ('KCA')),"
+        " picked as (select s.source,"
+        "   (select l.id from app.source_sync_logs l where l.source_type = s.source"
+        "     and l.origin = %(origin)s order by l.started_at desc, l.id desc limit 1)"
+        "   as attempt_id,"
+        "   (select l.id from app.source_sync_logs l where l.source_type = s.source"
+        "     and l.origin = %(origin)s and l.status = 'SUCCEEDED'"
+        "     order by l.started_at desc, l.id desc limit 1) as success_id"
+        "   from s)"
+        " select p.source as picked_source, p.attempt_id, p.success_id, x.*"
+        " from picked p left join ({select}) x on x.id in (p.attempt_id, p.success_id)"
+        " order by p.source"
+    ).format(select=LOG_SELECT)
+    return conn.execute(query, {"origin": origin}).fetchall()
+
+
 def list_logs(
     conn: Conn, source: str | None, after: tuple[datetime, uuid.UUID] | None, limit: int
 ) -> list[Row]:

@@ -1,6 +1,7 @@
 """참고 시세 API (T18, docs/api/contract.md 5.11절). 관리자 전용(공개 조회·상품 연결은 T27).
 
-/api/v1/admin/sources/{kamis|kca}/sync, /sources/sync-logs, /reference-items(·/{id}/prices).
+/api/v1/admin/sources/{kamis|kca}/sync, /sources/sync-logs, /sources/status(T19),
+/reference-items(·/{id}/prices).
 공공 값(참가격·KAMIS)은 지역 실판매가와 섞지 않는다(BR-010): 별도 표·별도 경로다.
 """
 
@@ -24,6 +25,7 @@ from app.modules.reference.schemas import (
     ReferenceItem,
     ReferencePrice,
     SourcePath,
+    SourceStatusList,
     SyncLog,
     SyncRequest,
 )
@@ -84,6 +86,15 @@ def admin_sync_source(
 ) -> SyncLog:
     row = service.sync(connect, registry, admin, service.SOURCES[source], body or SyncRequest())
     return SyncLog.model_validate(row)
+
+
+@sources_router.get(
+    "/status",
+    response_model=SourceStatusList,
+    summary="공공 수집 상태(출처별 마지막 성공·시도, 관리자, T19)",
+)
+def admin_source_status(db: DB, registry: RegistryDep) -> SourceStatusList:
+    return SourceStatusList.model_validate({"items": service.status(db, registry)})
 
 
 @sources_router.get(

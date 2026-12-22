@@ -54,6 +54,36 @@ def finish_collection(
     )
 
 
+# ───────────────────────────── 검수 이력 조회 (T19, 5.15) ─────────────────────────────
+
+
+def collection_exists(conn: Conn, collection_id: uuid.UUID) -> bool:
+    row = conn.execute("select 1 from app.collections where id = %s", (collection_id,)).fetchone()
+    return row is not None
+
+
+def list_logs(conn: Conn, collection_id: uuid.UUID, after_seq: int | None, limit: int) -> list[Row]:
+    """`seq` 최신순(같은 시각의 이력도 일어난 순서대로). 품목·관리자 이름은 같은 쿼리로 붙인다."""
+    return conn.execute(
+        "select r.id, r.seq, r.item_id, i.item_no, i.product_name as item_name,"
+        " a.display_name as admin_name, r.action, r.before_values, r.after_values, r.created_at"
+        " from app.review_logs r"
+        " join app.admin_users a on a.id = r.admin_id"
+        " left join app.collection_items i on i.id = r.item_id"
+        " where r.collection_id = %(cid)s"
+        " and (%(after)s::bigint is null or r.seq < %(after)s)"
+        " order by r.seq desc limit %(limit)s",
+        {"cid": collection_id, "after": after_seq, "limit": limit},
+    ).fetchall()
+
+
+def product_names(conn: Conn, product_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    rows = conn.execute(
+        "select id, name from app.products where id = any(%s)", (product_ids,)
+    ).fetchall()
+    return {row["id"]: row["name"] for row in rows}
+
+
 # ───────────────────────────── 공개 (T17) ─────────────────────────────
 
 

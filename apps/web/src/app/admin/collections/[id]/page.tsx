@@ -11,6 +11,7 @@ import { RedactionGallery } from "@/components/admin/collections/redaction-galle
 import { ResumeUploader } from "@/components/admin/collections/resume-uploader";
 import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin-page";
 import { FailedState, ProcessingState } from "@/components/admin/review/extraction-state";
+import { ReviewHistory } from "@/components/admin/review/review-history";
 import { ReviewScreen } from "@/components/admin/review/review-screen";
 import { COLLECTION_TYPE_LABELS, storageOriginOf, type CollectionStatus } from "@/lib/admin/collections";
 import { getCollection, getExtraction, getMatches } from "@/lib/admin/collections-server";
@@ -127,7 +128,10 @@ async function ExtractionView({ collection, path }: { collection: AdminCollectio
         ) : extraction.status === "FAILED" ? (
           <FailedState key={key} extraction={extraction} />
         ) : (
-          <ReviewScreen key={key} collection={collection} extraction={extraction} initialMatches={matches} />
+          <>
+            <ReviewScreen key={key} collection={collection} extraction={extraction} initialMatches={matches} />
+            <ReviewHistory collectionId={collection.id} />
+          </>
         )}
       </section>
     </AdminShell>

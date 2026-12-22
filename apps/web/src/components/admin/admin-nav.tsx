@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { cn } from "@/lib/utils";
 
-export type AdminSection = "home" | "regions" | "stores" | "categories" | "product-groups" | "products" | "prices" | "promotions" | "price-sources" | "collections";
+export type AdminSection = "home" | "regions" | "stores" | "categories" | "product-groups" | "products" | "prices" | "promotions" | "price-sources" | "collections" | "operations";
 
 export const ADMIN_MENU: { section: Exclude<AdminSection, "home">; href: string; label: string; description: string }[] = [
   { section: "regions", href: "/admin/regions", label: "지역", description: "동네(지역) 등록·이름 수정·비활성화" },
@@ -14,6 +14,7 @@ export const ADMIN_MENU: { section: Exclude<AdminSection, "home">; href: string;
   { section: "promotions", href: "/admin/promotions", label: "행사", description: "전단지·매장 행사 등록, 기간 모름 행사의 기간 확정" },
   { section: "price-sources", href: "/admin/price-sources", label: "출처", description: "가격 근거(전단지·영수증·가격표·직접 확인) 목록" },
   { section: "collections", href: "/admin/collections", label: "수집", description: "전단지·영수증·가격표 사진 올리기와 올린 수집 확인" },
+  { section: "operations", href: "/admin/operations", label: "운영", description: "AI 비용·추출 기록·공공데이터 수집 상태 확인" },
 ];
 
 /** 관리자 공통 탐색. 현재 위치는 aria-current와 밑줄로 표시(색만으로 구분하지 않음). */

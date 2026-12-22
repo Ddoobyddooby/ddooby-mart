@@ -808,10 +808,10 @@ def test_budget_month_ignores_session_time_zone(
     with api_conn(env) as conn:
         conn.execute("select set_config('TimeZone', %s, false)", (zone,))
         # DB now() 기준도 세션 시간대와 무관하게 KST 달이다
-        kst_now = datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m")
-        assert extraction_repository.current_usage(cast(Any, conn), None)["month"] == kst_now
-        for moment, month in [(DEC_LAST, "2025-12"), (JAN_FIRST, "2026-01")]:
-            assert extraction_repository.current_usage(cast(Any, conn), moment)["month"] == month
+        kst_now = datetime.now(ZoneInfo("Asia/Seoul")).date().replace(day=1)
+        assert extraction_repository.kst_month(cast(Any, conn), None) == kst_now
+        for moment, month in [(DEC_LAST, DEC), (JAN_FIRST, JAN)]:
+            assert extraction_repository.kst_month(cast(Any, conn), moment) == month
         at(monkeypatch, JAN_FIRST)
         attempt = service.begin_attempt(cast(Any, conn), setup, uuid.UUID(cid), False)
         row = conn.execute(

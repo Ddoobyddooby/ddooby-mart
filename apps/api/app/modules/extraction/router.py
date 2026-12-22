@@ -1,28 +1,37 @@
 """AI 추출 API (T13·T14a, docs/api/contract.md 5.7·5.8절).
 
-관리자 전용: /api/v1/admin/collections/{id}/extraction(·/retry·/revert), /api/v1/admin/ai-usage.
+관리자 전용: /api/v1/admin/collections/{id}/extraction(·/retry·/revert), /api/v1/admin/ai-usage,
+/api/v1/admin/extraction-attempts(T19, 5.15).
 """
 
 import logging
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from app.core.config import Settings, get_settings
 from app.core.errors import (
+    BAD_CURSOR,
     DEFAULT_MESSAGES,
     NOT_FOUND,
     AppError,
     error_responses,
     register_error_codes,
 )
+from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import AutocommitDB, ConnectorDep
 from app.modules.collection.storage import StorageDep
 from app.modules.extraction import service
 from app.modules.extraction.budget import budget_for, key_fingerprint
 from app.modules.extraction.provider import MockExtractor, OpenAIExtractor
-from app.modules.extraction.schemas import AiUsage, AttemptRef, Extraction
+from app.modules.extraction.schemas import (
+    AiUsage,
+    AttemptLog,
+    AttemptOutcomeFilter,
+    AttemptRef,
+    Extraction,
+)
 from app.modules.extraction.service import Setup
 
 logger = logging.getLogger(__name__)
@@ -32,6 +41,7 @@ register_error_codes("AI_UNAVAILABLE")
 public_router = APIRouter()
 admin_router = APIRouter(prefix="/collections", tags=["admin-extraction"])
 usage_router = APIRouter(prefix="/ai-usage", tags=["admin-extraction"])
+attempts_router = APIRouter(prefix="/extraction-attempts", tags=["admin-extraction"])
 
 MOCK_MODEL = "mock"
 
@@ -149,10 +159,19 @@ def admin_get_extraction(db: AutocommitDB, collection_id: uuid.UUID) -> Extracti
 @usage_router.get(
     "",
     response_model=AiUsage,
-    summary="이번 달(KST) AI 비용 예약·사용·한도(T14a)",
+    summary="월(KST) AI 비용 예약·사용·한도·모델별·시도 수(T14a·T19)",
+    responses=error_responses({422: "형식이 YYYY-MM이 아님·아직 오지 않은 달 (VALIDATION_ERROR)"}),
 )
 def admin_get_ai_usage(
-    db: AutocommitDB, settings: Annotated[Settings, Depends(get_settings)]
+    db: AutocommitDB,
+    settings: Annotated[Settings, Depends(get_settings)],
+    month: Annotated[
+        str | None,
+        Query(
+            pattern=r"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$",
+            description="KST 달력 월 YYYY-MM. 생략하면 이번 달, 미래 달은 422",
+        ),
+    ] = None,
 ) -> AiUsage:
     budget = (
         budget_for(
@@ -162,4 +181,22 @@ def admin_get_ai_usage(
         if settings.ai_provider == "openai" and settings.ai_extraction_model
         else None
     )
-    return AiUsage.model_validate(service.usage(db, budget))
+    return AiUsage.model_validate(service.usage(db, budget, month))
+
+
+@attempts_router.get(
+    "",
+    response_model=CursorPage[AttemptLog],
+    summary="AI 추출 시도 기록(시작 시각·id 최신순, T19)",
+    responses=error_responses({400: BAD_CURSOR}),
+)
+def admin_list_extraction_attempts(
+    db: AutocommitDB,
+    paging: Annotated[PageParams, Depends(page_params)],
+    outcome: Annotated[
+        AttemptOutcomeFilter | None,
+        Query(description="PENDING_REVIEW · FAILED · RUNNING(처리 중). 생략하면 전부"),
+    ] = None,
+) -> CursorPage[AttemptLog]:
+    rows, next_cursor = service.list_attempts(db, outcome, paging.cursor, paging.limit)
+    return CursorPage(items=[AttemptLog.model_validate(r) for r in rows], next_cursor=next_cursor)

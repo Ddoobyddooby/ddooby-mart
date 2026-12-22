@@ -36,7 +36,7 @@ from app.modules.reference.provider import (
     Source,
     kst_today,
 )
-from app.modules.reference.schemas import SyncRequest
+from app.modules.reference.schemas import SyncLog, SyncRequest
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +172,30 @@ def sync(
         row = repository.get_log(conn, log_id)
     assert row is not None
     return row
+
+
+def status(conn: Conn, registry: Registry) -> list[dict[str, object]]:
+    """KAMIS·KCA 각각의 수집 가능 여부·마지막 성공·마지막 시도(5.15). 지금 origin 기록만 본다."""
+    found: dict[str, dict[str, object]] = {
+        source: {
+            "source": source,
+            "attribution": ATTRIBUTION[source],
+            "enabled": source in registry.sources,
+            "last_success": None,
+            "last_attempt": None,
+        }
+        for source in ("KAMIS", "KCA")
+    }
+    for row in repository.latest_logs(conn, registry.origin):
+        if row["id"] is None:
+            continue
+        log = {name: row[name] for name in SyncLog.model_fields}
+        entry = found[row["picked_source"]]
+        if row["id"] == row["attempt_id"]:
+            entry["last_attempt"] = log
+        if row["id"] == row["success_id"]:
+            entry["last_success"] = log
+    return list(found.values())
 
 
 def list_logs(

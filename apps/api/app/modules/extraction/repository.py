@@ -277,16 +277,87 @@ def reservations_after(conn: Conn, attempt_id: uuid.UUID, made_calls: int) -> li
     ).fetchall()
 
 
-def current_usage(conn: Conn, now: datetime | None) -> Row:
+# ───────────────────────────── 운영 조회 (T19, 5.15) ─────────────────────────────
+
+
+def kst_month(conn: Conn, now: datetime | None) -> date:
+    """앱 시각(None이면 DB now())의 KST 달력 월 1일."""
+    row = conn.execute(f"select {KST_MONTH} as month", {"now": now}).fetchone()
+    assert row is not None and isinstance(row["month"], date)
+    return row["month"]
+
+
+def month_usage(conn: Conn, month: date) -> Row:
+    """월 원장 + 결과 불명(정산했지만 토큰을 몰라 예약액을 사용으로 본) 금액. 기록 없으면 0."""
     row = conn.execute(
-        f"select to_char(m.month, 'YYYY-MM') as month,"
-        " coalesce(b.reserved_micro, 0) as reserved_micro, coalesce(b.used_micro, 0) as used_micro"
-        f" from (select {KST_MONTH} as month) m"
-        " left join app.ai_budget_months b on b.month = m.month",
-        {"now": now},
+        "select coalesce((select reserved_micro from app.ai_budget_months where month = %(m)s), 0)"
+        " as reserved_micro,"
+        " coalesce((select used_micro from app.ai_budget_months where month = %(m)s), 0)"
+        " as used_micro,"
+        " coalesce((select sum(cost_micro) from app.ai_usage_logs where budget_month = %(m)s"
+        "   and status = 'SETTLED' and input_tokens is null), 0) as unknown_micro",
+        {"m": month},
     ).fetchone()
     assert row is not None
     return row
+
+
+def model_usage(conn: Conn, month: date) -> list[Row]:
+    """모델별 호출 수·토큰(아는 호출만)·사용·예약(모델 이름순)."""
+    return conn.execute(
+        "select model,"
+        " count(*) filter (where status = 'SETTLED') as settled_calls,"
+        " count(*) filter (where status in ('RESERVED', 'APPROVED')) as pending_calls,"
+        " count(*) filter (where status = 'RELEASED') as released_calls,"
+        " coalesce(sum(input_tokens) filter (where status = 'SETTLED'), 0) as input_tokens,"
+        " coalesce(sum(output_tokens) filter (where status = 'SETTLED'), 0) as output_tokens,"
+        " coalesce(sum(cost_micro) filter (where status = 'SETTLED'), 0) as used_micro,"
+        " coalesce(sum(reserved_micro) filter (where status in ('RESERVED', 'APPROVED')), 0)"
+        " as reserved_micro"
+        " from app.ai_usage_logs where budget_month = %s group by model order by model",
+        (month,),
+    ).fetchall()
+
+
+def attempt_counts(conn: Conn, month: date) -> Row:
+    row = conn.execute(
+        "select count(*) as total, count(*) filter (where called) as called,"
+        " count(*) filter (where outcome = 'PENDING_REVIEW') as succeeded,"
+        " count(*) filter (where outcome = 'FAILED') as failed,"
+        " count(*) filter (where outcome is null) as running"
+        " from app.extraction_attempts where budget_month = %s",
+        (month,),
+    ).fetchone()
+    assert row is not None
+    return row
+
+
+def list_attempts(
+    conn: Conn, outcome: str | None, after: tuple[datetime, uuid.UUID] | None, limit: int
+) -> list[Row]:
+    """시작 시각·id 최신순. 비용은 같은 쿼리의 부분 합(행마다 추가 쿼리 없음)."""
+    return conn.execute(
+        "select a.id, a.collection_id, c.collection_type, s.name as store_name,"
+        " c.status as collection_status,"
+        " coalesce(c.current_attempt_id = a.id, false) as is_current,"
+        " a.started_at, a.finished_at, a.called, a.outcome, a.failure_reason, a.extraction_model,"
+        " (select sum(u.cost_micro) from app.ai_usage_logs u"
+        "   where u.attempt_id = a.id and u.status = 'SETTLED') as cost_micro"
+        " from app.extraction_attempts a"
+        " join app.collections c on c.id = a.collection_id"
+        " join app.stores s on s.id = c.store_id"
+        " where (%(outcome)s::text is null"
+        "        or (%(outcome)s = 'RUNNING' and a.outcome is null) or a.outcome = %(outcome)s)"
+        " and (%(after_at)s::timestamptz is null"
+        "      or (a.started_at, a.id) < (%(after_at)s, %(after_id)s))"
+        " order by a.started_at desc, a.id desc limit %(limit)s",
+        {
+            "outcome": outcome,
+            "after_at": after[0] if after else None,
+            "after_id": after[1] if after else None,
+            "limit": limit,
+        },
+    ).fetchall()
 
 
 def insert_items(conn: Conn, collection_id: uuid.UUID, output: ExtractionOutput) -> None:

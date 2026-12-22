@@ -373,6 +373,19 @@ def _cleanup(conn: psycopg.Connection[tuple[object, ...]], store_id: str, region
     # 같은 트랜잭션에서 수집까지 지우면 된다
     conn.execute("delete from app.review_logs where collection_id = any(%s::uuid[])", (ids,))
     conn.execute("delete from app.collection_items where collection_id = any(%s::uuid[])", (ids,))
+    # 지우는 사용 기록이 월 원장에 더한 금액(열린 예약·정산액)을 되돌린다. 그러지 않으면 테스트가
+    # 이번 달 원장에 기록 없는 금액을 남겨 "원장 = 모델별 합계"(5.15)가 공유 DB에서 깨진다
+    conn.execute(
+        "update app.ai_budget_months m set reserved_micro = m.reserved_micro - d.reserved,"
+        " used_micro = m.used_micro - d.used from (select u.budget_month,"
+        " coalesce(sum(u.reserved_micro) filter (where u.status in ('RESERVED', 'APPROVED')), 0)"
+        " as reserved,"
+        " coalesce(sum(u.cost_micro) filter (where u.status = 'SETTLED'), 0) as used"
+        " from app.ai_usage_logs u join app.extraction_attempts a on a.id = u.attempt_id"
+        " where a.collection_id = any(%s::uuid[]) group by u.budget_month) d"
+        " where m.month = d.budget_month",
+        (ids,),
+    )
     conn.execute(
         "delete from app.ai_usage_logs where attempt_id in (select id from app.extraction_attempts"
         " where collection_id = any(%s::uuid[]))",

@@ -1,10 +1,15 @@
-"""검수·공개 API (T16·T17, docs/api/contract.md 5.12·5.13절). 관리자 전용."""
+"""검수·공개 API (T16·T17, docs/api/contract.md 5.12·5.13절), 검수 이력 조회(T19, 5.15).
+
+관리자 전용.
+"""
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.core.errors import NOT_FOUND, error_responses
+from app.core.errors import BAD_CURSOR, NOT_FOUND, error_responses
+from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import AutocommitDB
 from app.modules.admin.actor import CurrentAdmin
 from app.modules.extraction.schemas import ExtractedItem, Extraction
@@ -17,6 +22,7 @@ from app.modules.review.schemas import (
     ItemUpdate,
     ItemVersion,
     ReviewedItems,
+    ReviewLog,
 )
 
 public_router = APIRouter()
@@ -194,3 +200,18 @@ def admin_complete_collection(
     db: AutocommitDB, admin: CurrentAdmin, collection_id: uuid.UUID, body: CollectionComplete
 ) -> Extraction:
     return Extraction.model_validate(service.complete(db, admin, collection_id, body.reject_items))
+
+
+@admin_router.get(
+    "/review-logs",
+    response_model=CursorPage[ReviewLog],
+    summary="수집의 검수 이력(seq 최신순, T19)",
+    responses=error_responses({400: BAD_CURSOR, 404: NOT_FOUND}),
+)
+def admin_list_review_logs(
+    db: AutocommitDB,
+    paging: Annotated[PageParams, Depends(page_params)],
+    collection_id: uuid.UUID,
+) -> CursorPage[ReviewLog]:
+    rows, next_cursor = service.list_logs(db, collection_id, paging.cursor, paging.limit)
+    return CursorPage(items=[ReviewLog.model_validate(r) for r in rows], next_cursor=next_cursor)
