@@ -2,7 +2,8 @@
  * 공개 상품 검색(contract 5.16). 조건은 URL이 유일한 기준이고, 가격은 브라우저에서 같은 출처 프록시로 읽는다.
  * 갱신 규칙은 price-feed.ts. 여기서는 조건 ↔ 주소, 응답 검사, 여러 쪽 합치기를 맡는다.
  */
-import type { Offer } from "@/lib/consumer/deals";
+import type { Schema } from "@ddooby-mart/api-client";
+
 import { SOURCE_LABELS, UNIT_LABELS } from "@/lib/consumer/offer-text";
 import { stopwatch, type FeedResult } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
@@ -38,33 +39,16 @@ export const isTooLong = (q: string) => [...q.trim()].length > QUERY_MAX;
 
 // ───────────────────────────── 응답 검사 ─────────────────────────────
 
-export type RegularPrice = {
-  sale_price: string;
-  unit_price: Offer["unit_price"];
-  store_count: number;
-  observed_at: string;
-  source_type: Offer["source_type"];
-};
+type ApiItem = Schema<"ProductSearchItem">;
+export type RegularPrice = Omit<Schema<"RegularSummary">, "unit_price"> & { unit_price: Schema<"RegularUnitPrice"> | null };
 /** 가격을 뺀 상품 정보. 다시 읽는 동안에도 보여 줄 수 있다. */
-export type SearchProduct = {
-  id: string;
-  name: string;
-  brand: string | null;
-  origin: string | null;
-  category_code: string;
-  quantity: string | null;
-  quantity_unit: Offer["product"]["quantity_unit"] | null;
-  pack_count: number;
-};
+export type SearchProduct = Omit<ApiItem, "regular" | "on_deal" | "group_id" | "group_name">;
 export type SearchItem = SearchProduct & {
   /** null: 최근 일반가 없음. invalid: 가격이 왔지만 믿을 수 없는 값(없다고 말하면 안 된다) */
   regular: RegularPrice | null | "invalid";
   on_deal: boolean;
 };
-export type SearchPage = {
-  as_of: string;
-  query_kind: "text" | "barcode";
-  barcode_issue: "invalid" | "restricted" | null;
+export type SearchPage = Pick<Schema<"ProductSearchPage">, "as_of" | "query_kind" | "barcode_issue"> & {
   items: SearchItem[];
   next_cursor: string | null;
   /** 상품을 알아볼 수 없어 뺀 행이 있다 */
@@ -103,7 +87,7 @@ function parseItem(o: unknown): SearchItem | null {
  */
 export function parseSearchPage(data: unknown): { page: SearchPage; ttl: number } | null {
   if (!isObj(data) || !isTime(data.as_of) || !Array.isArray(data.items)) return null;
-  const { as_of, refresh_at, query_kind: kind, barcode_issue: issue, next_cursor: next } = data as Obj & { as_of: string };
+  const { as_of, refresh_at, query_kind: kind, barcode_issue: issue, next_cursor: next = null } = data as Obj & { as_of: string };
   if (!(refresh_at === null || isTime(refresh_at)) || !(next === null || isText(next))) return null;
   if ((kind !== "text" && kind !== "barcode") || (issue !== null && issue !== "invalid" && issue !== "restricted")) return null;
 
