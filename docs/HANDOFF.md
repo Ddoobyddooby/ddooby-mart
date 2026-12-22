@@ -22,3 +22,21 @@
 - #36은 인계 절차, #37은 구현과 결과 기록이다. 두 PR의 실제 병합 상태와 최신 CI를 확인한다. 병합·배포 승인은 별도다.
 - T16·T17은 검수 완료 시각과 기한 설정, 잠금 경합, 기한 후 가림 변경 차단을 확인한다. T16 재시도·되돌리기는 `current_attempt_id`를 보낸다.
 - R01에서 전용 버킷, 호스팅 Storage 응답, 대량 목록과 요청 제한, 자동 실행 여부를 확인한다. 현재는 관리자 수동 실행만 지원한다.
+
+## T16 · 검수 화면 시안 대기
+
+| 확인 항목 | 최신 상태 |
+|---|---|
+| 마지막 갱신 | 2026-12-22 · claude-main |
+| 세트 | A(PM claude-main · 구현 claude-2 · 리뷰 codex-review). 세트 B(T18 → T21)는 codex-main |
+| 작업 환경 | Windows · 디자인은 이 PC의 codex-design 탭에 요청 |
+| 작업 기준 | main(T15 병합 f0a48be 이후). 구현 브랜치 아직 없음 |
+| 진행 | codex-design에 시안 2안 + 상태 화면 요청(요청 요점은 [TASKS](TASKS.md) T16 항목). 산출물 경로 `.codex-out/T16-design/`, `.codex-out/T16-image.md` |
+| 로컬 전용 변경 | 시안 파일은 codex-design이 이 PC 작업 폴더에 만든다(커밋 전에는 다른 PC에서 안 보임). claude-main이 받으면 커밋한다 |
+| 결정 대기 | 사용자 시안 선택. 후보 상태 변경(수정·보류·반려) API를 T16에 둘지 T17에 둘지 claude-main이 시안 확정 뒤 정한다 |
+
+### 다음 행동
+
+1. 시안이 원격에 없으면 이 PC의 codex-design 결과를 먼저 확인한다. 다른 PC라면 같은 요점으로 그 PC의 codex-design에 다시 요청한다.
+2. 사용자에게 A·B 중 선택을 받는다.
+3. 선택안·API 범위를 TASKS에 기록하고 claude-2에 구현 지시.
