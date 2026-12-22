@@ -199,6 +199,7 @@
   - 선행: Q01; 담당 경로 후보: `integrations/kamis,kca,reference`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 참고 가격 분리.
+  - 진행 중 · [개발 회고](learning/T18-reference-prices.md) · [ADR-0008](adr/0008-reference-prices.md) · 구현 d668463 · [CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50944928004)
   - PM 기술 판단(2026-12-22) — 출처 품목과 관측값은 reference_items·reference_prices에 분리한다. T18은 관리자 수동 수집·조회와 source_sync_logs를 담당한다. 품목 오연결을 피하기 위해 자동 매칭은 하지 않는다. T27에서 상품 연결 기준과 PLAN의 상품별 공개 참고 시세 조회를 다룬다.
   - 원 조사 단위와 관측일·범위를 유지한다. REFERENCE_PROVIDER 기본값은 disabled로 두고 mock과 live 데이터를 구분한다. 외부 장애나 불명확한 응답이 기존 관측값을 덮어쓰지 않도록 검증한다.
   - 명세 근거 — [참가격 Swagger](https://www.data.go.kr/data/15158701/openapi.do)의 getProductPriceInfoSvc와 goodPriceVO, [KAMIS 부류별](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=1)·[최근 조사일](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=6). 실제 계정 권한·실응답은 확인 필요.
