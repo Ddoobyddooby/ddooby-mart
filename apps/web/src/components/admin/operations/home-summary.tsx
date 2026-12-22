@@ -69,11 +69,11 @@ async function UsageCard() {
 async function FailureCard() {
   const result = await orLogin(listAttempts({ failedOnly: true, limit: 3 }), "/admin");
   if (!result.ok) return <PartFailed bare status={result.status} message="추출 실패 기록을 불러오지 못했어요." />;
-  if (result.value.items.length === 0) return <p className="text-sm text-muted-foreground">실패한 추출이 없어요.</p>;
+  if (result.value.page.items.length === 0) return <p className="text-sm text-muted-foreground">실패한 추출이 없어요.</p>;
   return (
     <ul className="-mx-4 -mb-4 divide-y border-t">
-      {result.value.items.map((item) => (
-        <AttemptRow key={item.id} item={item} compact />
+      {result.value.page.items.map((item) => (
+        <AttemptRow key={item.id} item={item} now={result.value.readAt} compact />
       ))}
     </ul>
   );

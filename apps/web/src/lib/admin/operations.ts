@@ -145,16 +145,24 @@ export function monthLabel(month: string): string {
   return monthIndex(month) === null ? "확인 불가" : `${Number(month.slice(0, 4))}년 ${Number(month.slice(5))}월`;
 }
 
+/** 추출·공공 수집 모두 10분 **초과**면 만료 대상이다(정확히 10분은 아직 처리 중, 서버와 같은 경계). */
+const STALE_MS = 10 * 60 * 1000;
+const isStale = (startedAt: string, now: number) => now - Date.parse(startedAt) > STALE_MS;
+
 // ───────────────────────────── 추출 기록 ─────────────────────────────
 
-export type AttemptState = "succeeded" | "failed" | "running" | "unknown";
-export const ATTEMPT_STATE_LABELS: Record<AttemptState, string> = { succeeded: "추출 성공", failed: "추출 실패", running: "처리 중", unknown: "결과 불명" };
+export type AttemptState = "succeeded" | "failed" | "running" | "stalled" | "unknown";
+export const ATTEMPT_STATE_LABELS: Record<AttemptState, string> = { succeeded: "추출 성공", failed: "추출 실패", running: "처리 중", stalled: "끝나지 않음", unknown: "결과 불명" };
 
-/** 끝나지 않은 시도라도 지금 처리 중인 수집의 현재 시도가 아니면 결과를 알 수 없다. */
-export function attemptState(attempt: Pick<AttemptLog, "outcome" | "is_current" | "collection_status">): AttemptState {
+/**
+ * 끝나지 않은 시도라도 지금 처리 중인 수집의 현재 시도가 아니면 결과를 알 수 없다.
+ * 현재 시도도 10분을 넘으면 멈춘 것으로 알린다. 표시만 하고 만료 처리는 서버가 따로 한다.
+ */
+export function attemptState(attempt: Pick<AttemptLog, "outcome" | "is_current" | "collection_status" | "started_at">, now: number): AttemptState {
   if (attempt.outcome === "FAILED") return "failed";
   if (attempt.outcome === "PENDING_REVIEW") return "succeeded";
-  return attempt.is_current && attempt.collection_status === "PROCESSING" ? "running" : "unknown";
+  if (!attempt.is_current || attempt.collection_status !== "PROCESSING") return "unknown";
+  return isStale(attempt.started_at, now) ? "stalled" : "running";
 }
 
 // ───────────────────────────── 공공데이터 ─────────────────────────────
@@ -173,7 +181,6 @@ const SYNC_ERRORS: Record<string, string> = {
   expired: "10분 안에 끝나지 않아 중단했어요.",
 };
 export type SyncState = { kind: "succeeded" | "failed" | "running" | "stalled"; label: string; detail: string | null };
-const STALE_MS = 10 * 60 * 1000;
 
 /** 조회는 만료 처리를 하지 않으므로(contract 5.15) 10분이 지난 '수집 중'은 멈춘 것으로 알린다. */
 export function syncState(log: Pick<SyncLog, "status" | "error_code" | "started_at">, now: number): SyncState {
@@ -182,7 +189,7 @@ export function syncState(log: Pick<SyncLog, "status" | "error_code" | "started_
     const known = log.error_code !== null && Object.hasOwn(SYNC_ERRORS, log.error_code) ? SYNC_ERRORS[log.error_code]! : null;
     return { kind: "failed", label: "실패", detail: known ?? "실패 이유를 확인할 수 없어요." };
   }
-  return now - Date.parse(log.started_at) > STALE_MS
+  return isStale(log.started_at, now)
     ? { kind: "stalled", label: "끝나지 않음", detail: "시작한 지 10분이 지났어요. 다음 수집 때 실패로 정리돼요." }
     : { kind: "running", label: "수집 중", detail: null };
 }

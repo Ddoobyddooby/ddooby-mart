@@ -1,49 +1,27 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ArrowRight, ChevronDown, ChevronUp, History, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import type { CallResult } from "@/lib/admin/collections-client";
 import { formatKstDateTime } from "@/lib/admin/kst";
-import { mergeById } from "@/lib/admin/list-state";
 import { adminLoginHref } from "@/lib/admin/redirect";
 import { createReviewApi } from "@/lib/admin/review-client";
-import { actionText, changesOf, targetText, type ReviewLog, type ReviewLogPage } from "@/lib/admin/review-log";
+import { EMPTY_HISTORY, actionText, changesOf, createHistoryFeed, targetText, type HistoryState, type ReviewLog } from "@/lib/admin/review-log";
 
 /**
  * 검수 이력(T19). 열 때마다 처음부터 읽는다. 검수 화면과 상태를 나누지 않고, 실패해도 화면을 옮기거나 새로 고치지 않는다
  * (로그인 만료도 링크로만 안내한다). 적용하지 않은 수정과 체크가 그대로 남아야 하기 때문이다.
  */
 export function ReviewHistory({ collectionId }: { collectionId: string }) {
-  const [api] = useState(() => createReviewApi());
   const [open, setOpen] = useState(false);
-  const [page, setPage] = useState<ReviewLogPage | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState<Extract<CallResult<never>, { ok: false }> | null>(null);
-  /** 닫거나 다시 읽기 시작하면 늦게 온 앞 응답을 버린다 */
-  const latest = useRef(0);
-
-  async function load(cursor?: string) {
-    const mine = ++latest.current;
-    setLoading(true);
-    setFailure(null);
-    const result = await api.reviewLogs(collectionId, cursor);
-    if (latest.current !== mine) return;
-    setLoading(false);
-    if (!result.ok) return setFailure(result);
-    setPage((current) => (cursor && current ? { ...result.data, items: mergeById(current.items, result.data.items) } : result.data));
-  }
+  const [{ page, loading, failure }, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
+  const [feed] = useState(() => createHistoryFeed((cursor) => createReviewApi().reviewLogs(collectionId, cursor), setHistory));
 
   function toggle() {
-    if (open) {
-      latest.current += 1;
-      setLoading(false);
-    } else {
-      setPage(null);
-      void load();
-    }
+    if (open) feed.close();
+    else feed.reload();
     setOpen(!open);
   }
 
@@ -59,7 +37,7 @@ export function ReviewHistory({ collectionId }: { collectionId: string }) {
       <div id="review-history" hidden={!open} className="border-t px-5 py-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-muted-foreground">최근에 바꾼 것부터 보여요. 가격 공개는 가격 기록에서 확인해 주세요.</p>
-          <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void load()}>
+          <Button type="button" variant="outline" size="sm" disabled={loading} onClick={feed.reload}>
             <RefreshCw aria-hidden />
             새로고침
           </Button>
@@ -85,14 +63,14 @@ export function ReviewHistory({ collectionId }: { collectionId: string }) {
                 <Link href={adminLoginHref(`/admin/collections/${collectionId}`)}>다시 로그인</Link>
               </Button>
             ) : (
-              <Button type="button" variant="outline" onClick={() => void load(page?.next_cursor ?? undefined)}>
+              <Button type="button" variant="outline" onClick={feed.retry}>
                 다시 시도
               </Button>
             )}
           </div>
         ) : page?.next_cursor ? (
           <div className="flex justify-center pt-4">
-            <Button type="button" variant="outline" onClick={() => void load(page.next_cursor ?? undefined)}>
+            <Button type="button" variant="outline" onClick={feed.more}>
               더 보기
             </Button>
           </div>

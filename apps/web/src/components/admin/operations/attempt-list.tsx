@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { CircleAlert, CircleCheck, CircleHelp, LoaderCircle } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleHelp, Clock, LoaderCircle } from "lucide-react";
 
 import { loadMoreAttemptsAction } from "@/app/admin/operations-actions";
 import { CollectionTypeTag } from "@/components/admin/collections/collection-display";
@@ -18,13 +18,15 @@ const STATE_BADGE = {
   succeeded: { tone: "good", icon: CircleCheck },
   failed: { tone: "bad", icon: CircleAlert },
   running: { tone: "info", icon: LoaderCircle },
+  stalled: { tone: "warn", icon: Clock },
   unknown: { tone: "warn", icon: CircleHelp },
 } as const;
 
 /** 추출 기록 + '더 보기'(시작 시각 최신순). */
-export function AttemptList({ initialPage, failedOnly }: { initialPage: AttemptPage; failedOnly: boolean }) {
+export function AttemptList({ initialPage, readAt, failedOnly }: { initialPage: AttemptPage; readAt: number; failedOnly: boolean }) {
   const [items, setItems] = useState(initialPage.items);
   const [cursor, setCursor] = useState(initialPage.next_cursor);
+  const [moreReadAt, setMoreReadAt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, startLoading] = useTransition();
 
@@ -38,6 +40,7 @@ export function AttemptList({ initialPage, failedOnly }: { initialPage: AttemptP
       if (!result.ok) return setError(result.message);
       setItems((current) => mergeById(current, result.page.items));
       setCursor(result.page.next_cursor);
+      setMoreReadAt(result.readAt);
     });
   }
 
@@ -48,7 +51,7 @@ export function AttemptList({ initialPage, failedOnly }: { initialPage: AttemptP
     <div className="flex flex-col gap-4">
       <ul aria-label="추출 기록" className="flex flex-col divide-y rounded-xl border bg-surface">
         {items.map((item) => (
-          <AttemptRow key={item.id} item={item} />
+          <AttemptRow key={item.id} item={item} now={Math.max(readAt, moreReadAt)} />
         ))}
       </ul>
       {cursor ? (
@@ -66,8 +69,8 @@ export function AttemptList({ initialPage, failedOnly }: { initialPage: AttemptP
   );
 }
 
-export function AttemptRow({ item, compact = false }: { item: AttemptLog; compact?: boolean }) {
-  const state = attemptState(item);
+export function AttemptRow({ item, now, compact = false }: { item: AttemptLog; now: number; compact?: boolean }) {
+  const state = attemptState(item, now);
   const facts: [string, React.ReactNode][] = [["시작", formatKstDateTime(item.started_at) ?? "확인 불가"]];
   if (!compact) {
     if (item.finished_at) facts.push(["끝", formatKstDateTime(item.finished_at) ?? "확인 불가"]);
@@ -84,7 +87,8 @@ export function AttemptRow({ item, compact = false }: { item: AttemptLog; compac
         {item.is_current ? null : <span className="text-xs text-muted-foreground">지난 시도</span>}
       </div>
       {state === "failed" ? <p className="text-sm">{failureReasonText(item.failure_reason)}</p> : null}
-      {!compact && !item.called && state !== "running" ? <p className="text-sm text-muted-foreground">AI로 보내기 전에 멈췄어요.</p> : null}
+      {state === "stalled" ? <p className="text-sm">시작한 지 10분이 지났어요. 수집 상세에서 상태를 확인해 주세요.</p> : null}
+      {!compact && !item.called && (state === "failed" || state === "unknown") ? <p className="text-sm text-muted-foreground">AI로 보내기 전에 멈췄어요.</p> : null}
       <Facts items={facts} />
     </li>
   );

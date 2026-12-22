@@ -3,6 +3,8 @@ import type { Schema } from "@ddooby-mart/api-client";
 
 import { isUuid } from "@/lib/admin/catalog";
 import { COLLECTION_STATUS_LABELS } from "@/lib/admin/collections";
+import type { CallResult } from "@/lib/admin/collections-client";
+import { mergeById } from "@/lib/admin/list-state";
 import { parseCursorPage } from "@/lib/admin/operations";
 import { PRICE_TYPE_LABELS } from "@/lib/admin/prices";
 import { QUANTITY_UNIT_LABELS } from "@/lib/admin/products";
@@ -85,4 +87,39 @@ export function changesOf(log: Pick<ReviewLog, "item_id" | "before_values" | "af
       before: valueText(key, log.before_values[key], log),
       after: valueText(key, log.after_values[key], log),
     }));
+}
+
+// ───────────────────────────── 불러오기 ─────────────────────────────
+
+export type HistoryState = { page: ReviewLogPage | null; loading: boolean; failure: { status: number | null } | null };
+export const EMPTY_HISTORY: HistoryState = { page: null, loading: false, failure: null };
+
+/** 이력 읽기 순서. 닫거나 다시 읽기 시작하면 늦게 온 앞 응답을 버린다. retry는 실패한 바로 그 요청을 다시 보낸다. */
+export function createHistoryFeed(fetchPage: (cursor?: string) => Promise<CallResult<ReviewLogPage>>, onState: (state: HistoryState) => void) {
+  let state = EMPTY_HISTORY;
+  let latest = 0;
+  let lastCursor: string | undefined;
+  const emit = (next: HistoryState) => {
+    state = next;
+    onState(next);
+  };
+  async function load(cursor?: string) {
+    const mine = ++latest;
+    lastCursor = cursor;
+    emit({ page: state.page, loading: true, failure: null });
+    const result = await fetchPage(cursor);
+    if (latest !== mine) return;
+    if (!result.ok) return emit({ page: state.page, loading: false, failure: { status: result.status } });
+    const items = cursor && state.page ? mergeById(state.page.items, result.data.items) : result.data.items;
+    emit({ page: { ...result.data, items }, loading: false, failure: null });
+  }
+  return {
+    reload: () => void load(),
+    more: () => void (state.page?.next_cursor && load(state.page.next_cursor)),
+    retry: () => void load(lastCursor),
+    close: () => {
+      latest += 1;
+      emit(EMPTY_HISTORY);
+    },
+  };
 }
