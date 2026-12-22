@@ -19,14 +19,17 @@ export const SOURCE_LABELS: Record<Offer["source_type"], string> = {
 const amount = (quantity: string, unit: Offer["product"]["quantity_unit"]) =>
   `${formatDecimal(quantity) ?? quantity}${UNIT_LABELS[unit] ?? unit}`;
 
-/** 가격 기록의 규격. 예: "900mL × 2", "10개입", "1망" */
-export function specText({ quantity, quantity_unit, pack_count }: Offer["product"]): string {
+type Spec = { quantity: string | null; quantity_unit: Offer["product"]["quantity_unit"] | null; pack_count: number };
+
+/** 규격. 예: "900mL × 2", "10개입", "1망". 수량을 정하지 않은 상품(신선식품)은 빈 문자열 */
+export function specText({ quantity, quantity_unit, pack_count }: Spec): string {
+  if (quantity === null || quantity_unit === null) return "";
   const base = amount(quantity, quantity_unit) + (quantity_unit === "ea" && quantity !== "1" ? "입" : "");
   return pack_count > 1 ? `${base} × ${pack_count}` : base;
 }
 
 /** 이름 아래 줄. 예: "국산 · 10개입" */
-export function productText(product: Offer["product"]): string {
+export function productText(product: Spec & Pick<Offer["product"], "brand" | "origin">): string {
   return [product.brand, product.origin, specText(product)].filter(Boolean).join(" · ");
 }
 
