@@ -44,7 +44,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(UnhandledErrorMiddleware)
     # 관리자 경로는 성공·오류(500 포함) 모두 no-store. UnhandledError 바깥이라 그 500에도 붙는다.
     # 공개 행사 목록도 같다: 종료·철회된 가격이 캐시에 남지 않게(T21).
-    app.add_middleware(NoStoreMiddleware, prefixes=[ADMIN_PREFIX, f"{API_V1_PREFIX}/promotions"])
+    # 공개 검색(T22)은 목록 경로만. 상품 상세·바코드 조회(T07)의 캐시 헤더는 바꾸지 않는다
+    app.add_middleware(
+        NoStoreMiddleware,
+        prefixes=[ADMIN_PREFIX, f"{API_V1_PREFIX}/promotions"],
+        exact=[f"{API_V1_PREFIX}/products"],
+    )
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,

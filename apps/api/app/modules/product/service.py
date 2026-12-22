@@ -4,23 +4,29 @@
 """
 
 import uuid
+from collections import defaultdict
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
 
 from app.core.barcode import BarcodeError, clean_barcode, to_gtin
-from app.core.cursor import decode_cursor
+from app.core.cursor import KeyType, decode_cursor, invalid_cursor
 from app.core.errors import DEFAULT_MESSAGES, AppError, ErrorDetail
 from app.core.listing import page
 from app.db.connection import Conn, Row
 from app.db.integrity import RULES, integrity_errors
-from app.modules.product import repository
+from app.modules.comparison.engine import FUTURE_SKEW, STALE_AFTER
+from app.modules.comparison.model import PriceRecord
+from app.modules.product import repository, search
 from app.modules.product.schemas import (
     AliasCreate,
     BarcodeCreate,
     ProductCreate,
     ProductUpdate,
 )
+from app.modules.promotion import offers
+from app.modules.promotion import repository as promotion_repository
 from app.modules.region.service import not_found
 
 ADMIN_CURSOR = "admin-products"
@@ -226,3 +232,99 @@ def get_public_by_barcode(conn: Conn, code: str) -> Row:
     if row is None:
         raise not_found()
     return row
+
+
+# ── 공개 검색(T22, contract 5.16절) ──
+
+PUBLIC_CURSOR = "products"
+_CURSOR_TYPES: list[KeyType] = ["str", "sort_order", "sort_order", "str", "uuid"]
+
+
+def _search_cursor(cursor: str | None, expected: str) -> tuple[int, int, str, uuid.UUID] | None:
+    if not cursor:
+        return None
+    issued, priced, rank, name, product_id = decode_cursor(cursor, PUBLIC_CURSOR, _CURSOR_TYPES)
+    # 다른 조건(지역·검색어·카테고리·상품군)에서 받은 커서는 거부한다
+    if issued != expected:
+        raise invalid_cursor()
+    assert isinstance(priced, int) and isinstance(rank, int)
+    assert isinstance(name, str) and isinstance(product_id, uuid.UUID)
+    return priced, rank, name, product_id
+
+
+def search_public(
+    conn: Conn,
+    region: str,
+    filters: dict[str, Any],
+    now: datetime,
+    cursor: str | None,
+    limit: int,
+) -> dict[str, Any]:
+    """filters: q(정리한 검색어 또는 None)·category(code)·group(id).
+
+    쿼리 수는 상품 수와 무관하다: 지역 1 + 후보 1 + 일반가 기록 1 + 행사 가격 1(T21 선별 그대로).
+    """
+    query = search.parse_query(filters["q"])
+    expected = search.fingerprint(region, filters["q"], filters["category"], filters["group"])
+    after = _search_cursor(cursor, expected)
+    found = repository.region_id(conn, region)
+    if found is None:
+        raise not_found()
+    page_meta: dict[str, Any] = {
+        "as_of": now,
+        "query_kind": query.kind,
+        "barcode_issue": query.barcode_issue,
+    }
+    if query.barcode_issue is not None:
+        return {**page_meta, "items": [], "next_cursor": None, "refresh_at": None}
+
+    candidates = repository.search_candidates(
+        conn,
+        {
+            "q": query.text,
+            "category": filters["category"],
+            "group": filters["group"],
+            "gtin": query.gtin,
+        },
+        list(query.words),
+    )
+    utc_now = now.astimezone(UTC)
+    records = repository.regular_records(
+        conn,
+        found,
+        [c["id"] for c in candidates],
+        utc_now - STALE_AFTER,
+        utc_now + FUTURE_SKEW,
+    )
+    by_product: dict[uuid.UUID, list[PriceRecord]] = defaultdict(list)
+    sources: dict[uuid.UUID, str] = {}
+    for r in records:
+        by_product[r["product_id"]].append(search.price_record(r))
+        sources[r["id"]] = r["source_type"]
+    deals: dict[uuid.UUID, list[datetime]] = defaultdict(list)
+    for offer in offers.select(promotion_repository.current_offers(conn, region, now), now):
+        deals[offer["product_id"]].append(offer["display_until"])
+
+    rows: list[dict[str, Any]] = []
+    for c in candidates:
+        regular = search.regular_summary(
+            search.product_info(c), by_product.get(c["id"], []), sources, now
+        )
+        rows.append(
+            {
+                **c,
+                "regular": None if regular is None else regular.summary,
+                "regular_refresh_at": None if regular is None else regular.refresh_at,
+                "on_deal": c["id"] in deals,
+            }
+        )
+    rows.sort(key=search.sort_key)
+    if after is not None:
+        rows = [r for r in rows if search.sort_key(r) > after]
+    items, next_cursor = page(rows, limit, PUBLIC_CURSOR, lambda r: [expected, *search.sort_key(r)])
+    refresh_at = search.earliest(
+        until
+        for item in items
+        for until in [item["regular_refresh_at"], *deals.get(item["id"], [])]
+    )
+    return {**page_meta, "items": items, "next_cursor": next_cursor, "refresh_at": refresh_at}

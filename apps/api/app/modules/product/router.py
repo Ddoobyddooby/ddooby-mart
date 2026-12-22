@@ -1,16 +1,18 @@
 """상품 API (T07).
 
-공개: GET /api/v1/products/{id}, /products/barcode/{code}(실효 활성 상품만). 목록·검색은 T22.
+공개: GET /api/v1/products/{id}, /products/barcode/{code}(실효 활성 상품만).
+공개 검색: GET /api/v1/products(T22, contract 5.16절).
 관리자: /api/v1/admin/products(+ 바코드·별칭 하위 자원).
 """
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 
 from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_responses
-from app.core.fields import clean_text
+from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.modules.product import service
@@ -23,6 +25,8 @@ from app.modules.product.schemas import (
     ProductAdminDetail,
     ProductCreate,
     ProductPublic,
+    ProductSearchItem,
+    ProductSearchPage,
     ProductUpdate,
 )
 
@@ -30,6 +34,8 @@ public_router = APIRouter(tags=["products"])
 admin_router = APIRouter(prefix="/products", tags=["admin-products"])
 
 Q_MAX = 100
+# 공개 검색어: 앞뒤 공백을 뺀 1~100자(contract 5.16). 원문 길이는 공백 여유만 더 받는다
+PUBLIC_Q_RAW_MAX = 300
 
 
 def search_text(
@@ -45,6 +51,50 @@ def search_text(
     except ValueError as exc:
         detail = ErrorDetail(loc=["query", "q"], message=str(exc), type="value_error")
         raise AppError(422, "VALIDATION_ERROR", "입력값이 올바르지 않습니다.", [detail]) from None
+
+
+def public_search_text(
+    q: Annotated[
+        str | None,
+        Query(
+            max_length=PUBLIC_Q_RAW_MAX,
+            description="상품 이름·브랜드·별칭·상품군 이름 또는 규격(1L 등), 바코드 숫자."
+            " 앞뒤 공백을 뺀 1~100자. 비우면 조건 없음",
+        ),
+    ] = None,
+) -> str | None:
+    if q is None or not q.strip():
+        return None
+    return search_text(q.strip())
+
+
+@public_router.get(
+    "/products",
+    response_model=ProductSearchPage,
+    summary="상품 검색(가격 있는 상품 → 일치 정도 → 이름 순)",
+    responses=error_responses(
+        {
+            400: "잘못되었거나 다른 조건의 커서 (BAD_REQUEST)",
+            404: "없거나 비활성인 지역 (NOT_FOUND)",
+        }
+    ),
+)
+def search_products(
+    db: DB,
+    paging: Annotated[PageParams, Depends(page_params)],
+    region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
+    q: Annotated[str | None, Depends(public_search_text)],
+    category: Annotated[
+        str | None, Query(pattern=CODE_PATTERN, description="카테고리 코드")
+    ] = None,
+    group: Annotated[uuid.UUID | None, Query(description="상품군 id")] = None,
+) -> ProductSearchPage:
+    now = datetime.now(UTC)
+    filters = {"q": q, "category": category, "group": group}
+    body = service.search_public(db, region, filters, now, paging.cursor, paging.limit)
+    return ProductSearchPage.model_validate(
+        {**body, "items": [ProductSearchItem.model_validate(r) for r in body["items"]]}
+    )
 
 
 @public_router.get("/products/barcode/{code}", response_model=ProductPublic, summary="바코드 조회")

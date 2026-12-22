@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from typing import Any
 
 from psycopg import sql
@@ -206,3 +207,103 @@ def delete_alias(conn: Conn, product_id: uuid.UUID, alias_id: uuid.UUID) -> bool
         (alias_id, product_id),
     )
     return cur.rowcount == 1
+
+
+# ───────────────────────────── 공개 검색(T22, contract 5.16절) ─────────────────────────────
+
+# 상품 수량 단위의 환산 차원과 배수(comparison.units.CONVERTIBLE과 같다. 단·망·팩은 그 단위 그대로)
+_DIMENSION = sql.SQL(
+    "(case p.quantity_unit when 'kg' then 'g' when 'L' then 'mL' else p.quantity_unit end)"
+)
+_CONVERTED = sql.SQL(
+    "(p.quantity * case p.quantity_unit when 'kg' then 1000 when 'L' then 1000 else 1 end)"
+)
+
+
+def region_id(conn: Conn, region_code: str) -> uuid.UUID | None:
+    row = conn.execute(
+        "select id from app.regions where code = %s and active", (region_code,)
+    ).fetchone()
+    found = row["id"] if row else None
+    return found if isinstance(found, uuid.UUID) else None
+
+
+def _word_condition(i: int, has_spec: bool) -> sql.Composable:
+    """낱말 i: 이름·브랜드·상품군 이름·별칭의 비교 키 부분 일치(strpos라 %·_·\\에 특별한 뜻 없음),
+    또는 규격(환산 수량 = 낱말 수량, 개는 입수도 본다). 별칭은 EXISTS라 상품이 겹치지 않는다."""
+    key = sql.SQL("app.product_text_key({}::text)").format(sql.Placeholder(f"w{i}"))
+    text = sql.SQL(
+        "(strpos(app.product_text_key(p.name), {k}) > 0"
+        " or strpos(coalesce(app.product_text_key(p.brand), ''), {k}) > 0"
+        " or strpos(app.product_text_key(g.name), {k}) > 0"
+        " or exists (select 1 from app.product_aliases a where a.product_id = p.id"
+        "            and strpos(app.product_text_key(a.alias), {k}) > 0)"
+    ).format(k=key)
+    if not has_spec:
+        return sql.SQL("{} )").format(text)
+    dim = sql.SQL("{}::text").format(sql.Placeholder(f"d{i}"))
+    amount = sql.SQL("{}::numeric").format(sql.Placeholder(f"a{i}"))
+    return sql.SQL(
+        "{text} or (p.quantity is not null and {dimension} = {dim} and {converted} = {amount})"
+        " or ({dim} = 'ea' and p.pack_count > 1 and p.pack_count = {amount}))"
+    ).format(text=text, dimension=_DIMENSION, converted=_CONVERTED, dim=dim, amount=amount)
+
+
+def search_candidates(conn: Conn, filters: dict[str, Any], words: list[Any]) -> list[Row]:
+    """검색 조건을 모두 만족하는 실효 활성 상품(상품·상품군·카테고리 활성) 전부.
+
+    filters: category(code)·group(id)·gtin·q(일치 정도용 정리한 검색어, 없으면 None).
+    words: `search.Word` 목록. 일치 정도 = 이름 키가 검색어 키와 같음 0 → 앞부분 1 → 그 밖 2.
+    """
+    params: dict[str, Any] = dict(filters)
+    conditions: list[sql.Composable] = []
+    for i, word in enumerate(words):
+        params[f"w{i}"] = word.text
+        if word.spec is not None:
+            params[f"d{i}"] = word.spec.dimension
+            params[f"a{i}"] = word.spec.amount
+        conditions.append(_word_condition(i, word.spec is not None))
+    word_filter = sql.SQL("").join(sql.SQL(" and {}").format(c) for c in conditions)
+    query = sql.SQL(
+        "select p.id, p.name, p.brand, p.origin, p.group_id, g.name as group_name,"
+        " c.code as category_code, p.product_type, p.quantity, p.quantity_unit, p.pack_count,"
+        " coalesce(p.base_quantity, c.base_quantity) as base_quantity,"
+        " coalesce(p.base_unit, c.base_unit) as base_unit,"
+        " case when %(q)s::text is null then 2"
+        "      when app.product_text_key(p.name) = app.product_text_key(%(q)s) then 0"
+        "      when strpos(app.product_text_key(p.name), app.product_text_key(%(q)s)) = 1 then 1"
+        "      else 2 end as match_rank"
+        "{from_}"
+        " where p.active and g.active and c.active"
+        " and (%(category)s::text is null or c.code = %(category)s)"
+        " and (%(group)s::uuid is null or p.group_id = %(group)s)"
+        " and (%(gtin)s::text is null or p.id ="
+        "      (select b.product_id from app.product_barcodes b where b.gtin = %(gtin)s))"
+        "{words}"
+    ).format(from_=_FROM, words=word_filter)
+    return conn.execute(query, params).fetchall()
+
+
+def regular_records(
+    conn: Conn, region: uuid.UUID, product_ids: list[uuid.UUID], since: datetime, until: datetime
+) -> list[Row]:
+    """일반가 통계 후보(5.4)가 될 수 있는 기록만 읽는다.
+
+    현재(정정·철회 아님) `REGULAR`, 실효 활성 마트·매핑, 관측이 [now - 168시간, now + 5분].
+    그 밖의 기록은 엔진도 제외하므로(stale·future_observed 등) 걸러도 결과가 같다.
+    기간·금액·규격 판정은 엔진이 한다. 지역 활성은 호출 전에 확인한다.
+    """
+    return conn.execute(
+        "select pr.id, pr.store_id, sp.product_id, pr.price_type, pr.sale_price,"
+        " pr.regular_price, pr.quantity, pr.quantity_unit, pr.pack_count, pr.buy_count,"
+        " pr.free_count, pr.conditions, pr.observed_at, pr.valid_from, pr.valid_until,"
+        " ps.source_type"
+        " from app.store_products sp"
+        " join app.stores s on s.id = sp.store_id and s.active and s.region_id = %(region)s"
+        " join app.price_records pr on pr.store_product_id = sp.id and pr.store_id = sp.store_id"
+        " join app.price_sources ps on ps.id = pr.source_id"
+        " where sp.active and sp.product_id = any(%(ids)s)"
+        " and pr.price_type = 'REGULAR' and pr.superseded_at is null and pr.revoked_at is null"
+        " and pr.observed_at >= %(since)s and pr.observed_at <= %(until)s",
+        {"region": region, "ids": product_ids, "since": since, "until": until},
+    ).fetchall()
