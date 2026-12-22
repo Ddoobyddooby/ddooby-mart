@@ -32,7 +32,8 @@
     "api:generate": "pnpm api:openapi && pnpm --filter @ddooby-mart/api-client generate",
     "contract:check": "pnpm api:generate && node scripts/contract-check.mjs",
     "admin:create": "uv --directory apps/api run --locked python -m app.cli.create_admin",
-    "api:role-sql": "uv --directory apps/api run --locked python -m app.cli.api_login_role"
+    "api:role-sql": "uv --directory apps/api run --locked python -m app.cli.api_login_role",
+    "eval:extraction": "uv --directory apps/api run --locked python -m app.cli.evaluate_extraction"
   },
   "devDependencies": {
     "supabase": "3.6.0"
