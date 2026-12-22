@@ -4,10 +4,11 @@
 
 진행 중인 태스크별로 아래 구역을 한 개씩 유지한다. 비어 있는 값은 `확인 필요`, 해당 사항이 없으면 `없음`으로 구분한다. 이 문서만으로 다른 PC의 작업 중단이나 Git 전송을 판단하지 않는다.
 
-## T19 · 구현과 재검증 종료, 사용자 병합 승인 대기
+## T22 · 구현 중
 
-- 2026-12-23 KST · PM claude-main. [PR #50](https://github.com/Ddoobyddooby/ddooby-mart/pull/50) `feat/T19-operations`. 리뷰 통과, 구현을 다시 배정하지 않는다. 병합 여부는 PR에서 확인하고 병합 뒤 이 구역을 제거한다.
-- 결과·미확인·후속은 [TASKS T19](TASKS.md)와 [회고](learning/T19-operations.md)에 있다. T18-F는 실제 연결을 확인한 뒤 운영 화면에 수집 실행 버튼을 더한다.
+- 2026-12-23 KST · PM claude-main. API claude-2 `feat/T22-search`, 화면 claude-1 `feat/T22-search-web`. 화면 브랜치를 API 브랜치로 합쳐 PR 하나로 올린다. 리뷰 claude-review(사용자 지정).
+- 범위와 결정은 [TASKS T22](TASKS.md), 계약은 [5.16](api/contract.md). DB migration과 외부 실호출은 없다.
+- 다음 행동: 두 탭의 완료 보고 → 통합·전체 검사 → 독립 리뷰 → 캡처 확인과 사용자 병합 승인.
 
 ## T18-F · 세트 B 기관별 실통신 확인 대기
 

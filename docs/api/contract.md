@@ -247,7 +247,7 @@
 | `GET /api/v1/products/{id}` | `{id, group_id, group_name, category_code, product_type, name, brand, manufacturer, origin, quantity, quantity_unit, pack_count, base_quantity, base_unit, attributes, barcodes}` | `base_quantity`·`base_unit`은 실효 기준(상품 재정의, 없으면 카테고리). `barcodes`는 GTIN-14 문자열 목록(오름차순) |
 | `GET /api/v1/products/barcode/{code}` | 위와 같음 | 정리 규칙은 아래 바코드와 같다. 형식·체크 숫자·매장 내 범위 422(`loc ["path","code"]`), 미등록·실효 비활성 404. 64자 초과 422 |
 
-공개 상품 목록·검색은 T22.
+공개 상품 목록·검색은 5.16절(T22).
 
 **관리자 API** — `admin_api` 묶음(require_admin, no-store), 비활성 포함
 
@@ -1453,6 +1453,29 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - **ReviewLog**: `{id, seq, item_id, item_no, item_name, admin_name, action, before_values, after_values, product_names, created_at}`. `product_names`는 객체 `{상품 id: 현재 이름 | null}`이고, 전/후 값의 `matched_product_id`에 나온 id만 넣는다. `item_name`은 품목의 현재 `product_name`이다. 수집 반려·완료(`COLLECTION_REJECT`·`COLLECTION_COMPLETE`)는 `item_*`가 null(2026-12-23 claude-main 보충)
 - T20 평가 도구의 비용은 별도 장부라 여기에 없다. 화면에 밝힌다
 - 하지 않는 것: 공공 수집 실행 버튼(T18-F 뒤), 검수 밖 관리자 작업 기록(`audit_logs`), 한도 변경·우회, 자동 새로고침·알림(T38)
+
+## 5.16 공개 상품 검색 (T22, 2026-12-23 claude-main 확정)
+
+`GET /api/v1/products?region=<code>&q=&category=<code>&group=<id>&limit&cursor` — 인증 없음, 읽기 전용, 오류 응답까지 `no-store`. 조건(`q`·`category`·`group`)은 모두 선택이고 함께 주면 모두 만족하는 상품만 낸다.
+
+```json
+{ "as_of": "...", "refresh_at": "...", "query_kind": "text", "barcode_issue": null, "items": [ ... ], "next_cursor": null }
+```
+
+| 필드 | 뜻 |
+|---|---|
+| 항목 | `id, name, brand, origin, group_id, group_name, category_code, quantity, quantity_unit, pack_count, regular, on_deal` |
+| `regular` | 이 지역의 일반가(`REGULAR`) 요약 `{sale_price, unit_price, store_count, observed_at, source_type}` 또는 null. 5.4의 EXACT·REGULAR 대표가 중 비교 값이 가장 낮은 1건과 대표가가 있는 마트 수다. 행사가·회원가·카드가 등은 섞지 않는다(BR-007) |
+| `on_deal` | 5.14 목록에 이 상품이 있으면 true. 같은 선별 함수를 써서 홈과 어긋나지 않게 한다 |
+| `refresh_at` | 이 응답에 쓰인 가격 중 가장 먼저 표시할 수 없게 되는 시각(5.14 `display_until`과 같은 경계, 일반가는 관측 168시간 뒤). 없으면 null. 화면은 이 시각과 화면 복귀 때 다시 조회한다 |
+| `query_kind` · `barcode_issue` | `text`·`barcode` · 바코드일 때만 `invalid`(형식·체크 숫자)·`restricted`(매장 내·쿠폰 범위), 그 밖 null |
+
+- **대상**: 상품·상품군·카테고리가 모두 활성. 이 지역에 가격이 없는 상품도 낸다(사용자 결정). 가격 유무 판정은 `regular`가 있거나 `on_deal`이다
+- **글자 검색**: 앞뒤 공백을 뺀 1~100자. 공백으로 나눈 낱말을 모두 만족해야 한다. 낱말은 이름·브랜드·별칭·상품군 이름의 비교 키(`app.product_text_key`) 부분 일치, 또는 규격(`1L`·`1000ml`·`1.5kg`·`10개` 등 수량+단위, 환산 후 상품 규격과 같음)이다. 글자는 문자 그대로 찾는다(`%`·`_`에 특별한 뜻 없음). 같은 상품은 이름과 별칭에 함께 걸려도 1건이다. 빈 `q`는 조건 없음과 같다
+- **바코드**: 공백·하이픈을 뺀 값이 8·12·13·14자리 숫자이면 바코드로 찾는다. 규칙은 `/products/barcode/{code}`와 같다. 문제가 있어도 200과 빈 목록이며 화면이 상품 이름 검색을 안내한다
+- **정렬**: 가격 있는 상품 → 일치 정도(이름 전체 일치 → 이름 앞부분 일치 → 그 밖) → 이름 → id. 가격이 싼 순서가 아니다. 커서 종류 `products`. 쪽 사이에 가격이 바뀌면 순서가 달라질 수 있어 화면은 id로 중복을 뺀다
+- **오류**: `region` 누락·형식, `q` 101자 이상 422, 없거나 비활성인 지역 404, 깨진 커서·다른 조건의 커서 400, DB 장애 503. 없거나 비활성인 `category`·`group`은 빈 목록이다
+- 오타 허용(`pg_trgm`)은 넣지 않는다. 실제 검색 실패 사례를 본 뒤 다시 정한다. 후보와 가격은 정해진 수의 쿼리로 읽는다(상품마다 추가 쿼리 없음)
 
 ## 6. 상태 확인
 
