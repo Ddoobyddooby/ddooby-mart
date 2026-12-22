@@ -48,7 +48,10 @@ class Settings(BaseSettings):
     ai_fallback_model: str | None = None
     # KST 달력 월 비용 한도(USD, T14a). openai 경로는 유효한 양수가 있어야 켜진다(없으면 503)
     ai_monthly_budget_usd: Decimal | None = None
-    # 아래는 이름만 고정해 둔다. 아직 읽지 않으며 외부 호출도 하지 않는다.
+    # 참고 시세 수집(T18). 기본 disabled(수집 요청은 상태를 바꾸기 전에 503 REFERENCE_UNAVAILABLE).
+    # mock은 로컬·테스트에서 명시(실자료와 origin으로 격리). live는 실제 공공 API 호출 — 키 필요
+    reference_provider: Literal["disabled", "mock", "live"] = "disabled"
+    # 공공 API 키(서버 전용, 요청 URL 쿼리로만 나가며 로그·응답·기록에 남기지 않는다)
     kca_api_key: SecretStr | None = None
     kamis_api_key: SecretStr | None = None
     kamis_api_id: SecretStr | None = None

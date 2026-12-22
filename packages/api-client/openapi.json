@@ -1478,6 +1478,62 @@
         "title": "CursorPage[PromotionAdmin]",
         "type": "object"
       },
+      "CursorPage_ReferenceItem_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReferenceItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CursorPage[ReferenceItem]",
+        "type": "object"
+      },
+      "CursorPage_ReferencePrice_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReferencePrice"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CursorPage[ReferencePrice]",
+        "type": "object"
+      },
       "CursorPage_RegionAdmin_": {
         "properties": {
           "items": {
@@ -1616,6 +1672,34 @@
           "items"
         ],
         "title": "CursorPage[StorePublic]",
+        "type": "object"
+      },
+      "CursorPage_SyncLog_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SyncLog"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CursorPage[SyncLog]",
         "type": "object"
       },
       "DatabaseStatus": {
@@ -5163,6 +5247,224 @@
         "title": "RedactionRequest",
         "type": "object"
       },
+      "ReferenceItem": {
+        "properties": {
+          "attribution": {
+            "description": "출처 표시",
+            "title": "Attribution",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "latest_observed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "저장된 가장 늦은 기준일. 없으면 null",
+            "title": "Latest Observed On"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "live",
+              "mock"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "KAMIS",
+              "KCA"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "source_item_key": {
+            "description": "출처의 품목 키(KAMIS productno, KCA goodId)",
+            "title": "Source Item Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "origin",
+          "source_item_key",
+          "name",
+          "latest_observed_on",
+          "attribution",
+          "created_at"
+        ],
+        "title": "ReferenceItem",
+        "type": "object"
+      },
+      "ReferencePrice": {
+        "properties": {
+          "attribution": {
+            "title": "Attribution",
+            "type": "string"
+          },
+          "collected_at": {
+            "description": "이 값을 마지막으로 저장한 시각",
+            "format": "date-time",
+            "title": "Collected At",
+            "type": "string"
+          },
+          "discount_end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount End"
+          },
+          "discount_start": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Start"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "notice": {
+            "default": "공공 기관이 조사한 참고 시세입니다. 지역 마트의 실판매가 통계(최저·최고·평균)와 합치지 않습니다.",
+            "title": "Notice",
+            "type": "string"
+          },
+          "observed_on": {
+            "description": "관측 기준일(공공 API의 조사일). 수집 시각과 다르다",
+            "format": "date",
+            "title": "Observed On",
+            "type": "string"
+          },
+          "on_discount": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KCA 할인 여부. KAMIS는 null",
+            "title": "On Discount"
+          },
+          "origin": {
+            "enum": [
+              "live",
+              "mock"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "plus_one": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KCA 원플러스원 여부. 할인과 별개. KAMIS는 null",
+            "title": "Plus One"
+          },
+          "price": {
+            "description": "원 단위 정수 문자열",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Price",
+            "type": "string"
+          },
+          "scope_code": {
+            "description": "출처가 알린 범위(KAMIS retail·wholesale, KCA store-<업체 ID>)",
+            "title": "Scope Code",
+            "type": "string"
+          },
+          "scope_label": {
+            "title": "Scope Label",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "KAMIS",
+              "KCA"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "출처가 알린 단위 문자열 그대로. 없으면 null(미확인)",
+            "title": "Unit"
+          }
+        },
+        "required": [
+          "id",
+          "item_id",
+          "source",
+          "origin",
+          "scope_code",
+          "scope_label",
+          "observed_on",
+          "price",
+          "unit",
+          "on_discount",
+          "discount_start",
+          "discount_end",
+          "plus_one",
+          "collected_at",
+          "attribution"
+        ],
+        "title": "ReferencePrice",
+        "type": "object"
+      },
       "RegionAdmin": {
         "properties": {
           "active": {
@@ -5640,6 +5942,202 @@
           }
         },
         "title": "StoreUpdate",
+        "type": "object"
+      },
+      "SyncLog": {
+        "properties": {
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "실패 사유 코드(timeout·network_error·auth_error·rate_limit·upstream_error·invalid_response·empty_response·save_failed·expired). 응답 원문·키·URL은 없다",
+            "title": "Error Code"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "inserted_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inserted Count"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "observed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "성공한 수집의 가장 늦은 기준일(공공 API의 조사일)",
+            "title": "Observed On"
+          },
+          "origin": {
+            "description": "live = 실제 공공 API, mock = 모의 응답(로컬·테스트)",
+            "enum": [
+              "live",
+              "mock"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Name"
+          },
+          "source": {
+            "enum": [
+              "KAMIS",
+              "KCA"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "RUNNING",
+              "SUCCEEDED",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "unchanged_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchanged Count"
+          },
+          "updated_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated Count"
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "origin",
+          "status",
+          "observed_on",
+          "item_count",
+          "inserted_count",
+          "updated_count",
+          "unchanged_count",
+          "error_code",
+          "requested_by_name",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "SyncLog",
+        "type": "object"
+      },
+      "SyncRequest": {
+        "additionalProperties": false,
+        "description": "수집 요청. KAMIS는 파라미터가 없다(본문 생략). KCA는 조사일과 업체·상품 중 하나가\n필요하다.",
+        "properties": {
+          "entp_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,20}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KCA 업체 ID(숫자)",
+            "title": "Entp Id"
+          },
+          "good_id": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{1,20}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KCA 상품 ID(숫자)",
+            "title": "Good Id"
+          },
+          "inspect_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "KCA 조사일(매주 금요일). KAMIS에서는 쓰지 않는다",
+            "title": "Inspect Day"
+          }
+        },
+        "title": "SyncRequest",
         "type": "object"
       },
       "UploadTarget": {
@@ -10966,6 +11464,299 @@
         ]
       }
     },
+    "/api/v1/admin/reference-items": {
+      "get": {
+        "operationId": "admin_list_reference_items_api_v1_admin_reference_items_get",
+        "parameters": [
+          {
+            "description": "출처",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "kamis",
+                    "kca"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "출처",
+              "title": "Source"
+            }
+          },
+          {
+            "description": "이름 부분 일치",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이름 부분 일치",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CursorPage_ReferenceItem_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "참고 품목 목록(관리자)",
+        "tags": [
+          "admin",
+          "admin-reference"
+        ]
+      }
+    },
+    "/api/v1/admin/reference-items/{item_id}/prices": {
+      "get": {
+        "operationId": "admin_list_reference_prices_api_v1_admin_reference_items__item_id__prices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CursorPage_ReferencePrice_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "참고 품목의 기준일별 가격(관리자, 기준일 최신순)",
+        "tags": [
+          "admin",
+          "admin-reference"
+        ]
+      }
+    },
     "/api/v1/admin/regions": {
       "get": {
         "operationId": "admin_list_regions_api_v1_admin_regions_get",
@@ -11291,6 +12082,260 @@
         "tags": [
           "admin",
           "admin-regions"
+        ]
+      }
+    },
+    "/api/v1/admin/sources/sync-logs": {
+      "get": {
+        "operationId": "admin_list_sync_logs_api_v1_admin_sources_sync_logs_get",
+        "parameters": [
+          {
+            "description": "출처",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "kamis",
+                    "kca"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "출처",
+              "title": "Source"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CursorPage_SyncLog_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "수집 기록 목록(관리자, 최신순)",
+        "tags": [
+          "admin",
+          "admin-reference"
+        ]
+      }
+    },
+    "/api/v1/admin/sources/{source}/sync": {
+      "post": {
+        "operationId": "admin_sync_source_api_v1_admin_sources__source__sync_post",
+        "parameters": [
+          {
+            "description": "출처: kamis | kca",
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "description": "출처: kamis | kca",
+              "enum": [
+                "kamis",
+                "kca"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SyncRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncLog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "같은 출처의 수집이 진행 중 (sync_in_progress), 동시 요청 충돌 (retry)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "수집이 꺼져 있거나 이 출처의 설정(키)이 없음 (REFERENCE_UNAVAILABLE), DB 장애"
+          }
+        },
+        "summary": "참고 시세 수동 수집(관리자, T18)",
+        "tags": [
+          "admin",
+          "admin-reference"
         ]
       }
     },

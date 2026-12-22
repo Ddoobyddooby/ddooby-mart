@@ -67,6 +67,7 @@
 | `SERVICE_UNAVAILABLE` | 503 기본 | 일시 장애 |
 | `DATABASE_UNAVAILABLE` | 503 | DB 장애를 모듈 경계에서 바꾼 것 |
 | `STORAGE_UNAVAILABLE` | 503 | Supabase Storage 장애·시간 초과·설정 없음을 모듈 경계에서 바꾼 것 (T11, 5.5절) |
+| `REFERENCE_UNAVAILABLE` | 503 | 참고 시세 수집이 꺼져 있거나 그 출처의 설정(키)이 없음. **상태를 바꾸기 전에** 낸다 (T18, 5.11절) |
 | `VERIFY_BUSY` | 503 | 이미지 처리(검증·가리기) 차례를 기다리다 시간 초과. `Retry-After: 5` (T11 리뷰 1차 5.5절, T12 5.6절) |
 
 새 5xx 코드는 이 표에 적고 `app.core.errors.register_error_codes()`로 등록한다.
@@ -96,7 +97,7 @@
 | 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
 | 429 | `RATE_LIMITED` | 빈도 제한 (PLAN 3.3, 구현 시점 미정) |
 | 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
-| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 5.7) |
+| 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 5.7)·`REFERENCE_UNAVAILABLE`(참고 시세 수집 꺼짐·설정 부족, 5.11) |
 
 - 204는 지금은 쓰지 않는다. 삭제 대신 비활성화(PATCH)를 쓰는 SPEC 흐름에 맞춘다. 예외: T07 바코드·별칭 삭제(`DELETE /admin/products/{id}/barcodes/{barcode_id}`·`/aliases/{alias_id}`)는 204(5.2절).
 - 400과 422 구분: **스키마로 판단할 수 있으면 422**, 서버가 값을 해석해 봐야 알 수 있으면 400, 데이터 상태 때문이면 409.
@@ -1187,6 +1188,72 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 유사 검색(`pg_trgm` 등, 한글 로캘 확인), 짧은 품목명(1~2자)의 부분 일치 과다 — 전체 후보를 가져온 뒤 5개로 자르므로 조회 비용이 후보 수에 따라 늘 수 있다. 정밀도·성능 재검토 | T22 |
 | 이름 키 인덱스(지금은 상품·별칭·라벨 순차 비교 — 품목 500개 × 상품 수가 커지면 `EXPLAIN`으로 확인) | 운영 데이터 규모 확인 때 |
 | 실제 추출 결과로 정확도·오매칭 비율 측정 | T20 |
+
+## 5.11 참고 시세: 참가격(KCA)·KAMIS 수동 수집 (T18, 2026-12-22 사용자 지정 + codex-main 기술 판단 A~E)
+
+> 상태: 구현(2026-12-22, claude-1, 조율 codex-main). 범위: 관리자 수동 수집 → 전용 표 저장 → 관리자 조회. **공개 조회(`GET /products/{id}/reference`)·표준 상품 연결·UI·스케줄은 T27·T38 등 후속**이다. 구현 `app/modules/reference/`, migration `20261224090000_t18_reference_prices.sql`(schema 5.6), 테스트 `tests/test_reference_adapters.py`·`test_reference_service.py`·`tests/db/test_reference_api.py`
+
+### 5.11.1 원칙
+
+- **공공 값은 지역 실판매가와 섞지 않는다(BR-010)**: 별도 표(`reference_items`·`reference_prices`)·별도 경로다. 가격 체크·비교·대표가·지역 통계는 이 표를 읽지 않고, 이 표는 `price_records`·`price_sources`·`stores`·`products`와 FK가 없다. 표준 상품 **자동 매칭 금지**(연결은 T27이 설계)
+- 응답마다 **출처(`attribution`)·관측 기준일(`observed_on`, 공공 API의 조사일)·범위(`scope_label`)**를 싣는다. 수집 시각(`collected_at`)과 다르다. 가격은 원 단위 정수 **문자열**(1.1절)
+- **실자료(`origin=live`)와 모의(`origin=mock`)는 섞지 않는다**: 같은 표에 두되 키·조회에 `origin`이 있어 `REFERENCE_PROVIDER=mock`일 때만 mock 자료가 보인다
+- 단위·기준일·범위·가격이 불명확하면 **임의 해석하지 않고 응답 전체를 거부**하고 기존 값을 그대로 둔다. HTTP 200을 정상으로 보지 않는다(본문의 결과 코드·구조를 검사)
+
+### 5.11.2 설정
+
+| 값 | 동작 |
+|---|---|
+| `REFERENCE_PROVIDER` 없음·빈 값·`disabled`(기본) | 꺼짐: 수집은 **상태를 바꾸기 전에** 503 `REFERENCE_UNAVAILABLE`(외부 호출 0회). 조회는 `live` 자료만 |
+| `mock`(로컬·테스트에서 명시) | 외부 호출 없는 결정적 응답(`[Mock]` 이름, `origin=mock`). 조회도 mock 자료만 |
+| `live` + 출처별 키 | KAMIS는 `KAMIS_API_KEY`·`KAMIS_API_ID` **둘 다**, KCA는 `KCA_API_KEY`가 있어야 그 출처가 켜진다. 없으면 그 출처만 503(**mock으로 대신하지 않는다**) |
+
+키는 서버 환경변수로만 읽고(`SecretStr`) 요청 URL 쿼리로만 보낸다(웹 번들·`NEXT_PUBLIC_*`·응답·로그·기록에 없음). 요청은 **HTTPS만**, 리다이렉트를 따르지 않고, 자동 재시도 없음(연결 5초·쓰기 5초·읽기 20초 — 읽기는 소켓 읽기 한 번 사이의 제한). 본문은 스트림으로 읽고 5MB를 넘는 순간 끊는다(`invalid_response`). 또 **본문 청크를 받을 때마다** 요청 시작부터 30초가 지났는지 보고 넘으면 끊는다(`timeout`). 이 30초는 **요청 전체 상한이 아니다**: DNS 조회와 응답 헤더 수신 단계에는 적용되지 않아(헤더를 조금씩 흘리는 응답은 더 오래 걸릴 수 있다) 전체 시간을 보장하지 않는다. 요청 전체 하드 타임아웃은 후속(T38·R01, 5.11.6). KCA 키는 포털의 **Decoding 키**를 쓴다(Encoding 키는 이중 인코딩된다).
+
+### 5.11.3 엔드포인트(모두 관리자)
+
+| 요청 | 성공 | 오류 |
+|---|---|---|
+| `POST /admin/sources/{kamis\|kca}/sync` 본문(선택) `{inspect_day?, entp_id?, good_id?}` | 200 `SyncLog` | 401·403 · 409 `sync_in_progress`·`retry` · 422 · 503 `REFERENCE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
+| `GET /admin/sources/sync-logs?source=&limit=&cursor=` | 200 `CursorPage<SyncLog>`(시작 시각 최신순) | 400(커서) |
+| `GET /admin/reference-items?source=&q=&limit=&cursor=` | 200 `CursorPage<ReferenceItem>`(등록 최신순, `latest_observed_on`·`attribution`) | 400 |
+| `GET /admin/reference-items/{id}/prices?limit=&cursor=` | 200 `CursorPage<ReferencePrice>`(기준일 최신순) | 400 · 404 |
+
+- 수집 요청 검사(422, 외부 호출·상태 변경 전): **KAMIS**는 본문 값을 받지 않는다. **KCA**는 `inspect_day`(필수, **금요일**, 오늘(KST) 이전)와 `entp_id`·`good_id` 중 하나 이상(숫자)
+- **수집이 실패해도 HTTP는 200**이고 `SyncLog.status = FAILED`·`error_code`가 결과다(관리자 화면이 사유를 본다). `error_code`: `timeout`·`network_error`·`auth_error`·`rate_limit`·`upstream_error`·`invalid_response`·`empty_response`·`save_failed`·`expired`. 응답 원문·키·URL은 어디에도 없다
+- 같은 출처를 동시에 수집하면 두 번째는 409 `sync_in_progress`(외부 호출 없음). 비정상 종료로 `RUNNING`이 남아도 10분이 지나면 다음 수집이 `FAILED expired`로 정리한다. 만료된 수집이 늦게 저장을 끝내면 그 저장은 **전부 롤백**되고 기록은 `FAILED expired` 그대로다(기존 값 보존)
+- 아직 수집된 적이 없으면 목록은 빈 배열이다(빈 상태). 외부 실패는 저장값을 지우거나 덮어쓰지 않아 **마지막으로 성공한 기준일 값이 그대로 조회된다**
+
+### 5.11.4 수집 순서
+
+1. 설정·요청 검사(503·422 — 상태 변경 없음) → 2. 한 트랜잭션: 오래된 `RUNNING` 만료 + `RUNNING` 기록 삽입(동시 수집은 부분 유일 인덱스로 409) → 3. **DB 연결을 닫고** 외부 호출 1회 → 4. 새 연결·한 트랜잭션: 품목·가격 upsert + 기록 `SUCCEEDED`. 한 행이라도 저장하지 못하면 전체 롤백하고 기록만 `FAILED save_failed` → 5. 외부 실패는 저장 없이 기록만 `FAILED`
+- 저장 단위 `(품목, 범위, 기준일)`은 한 행(유일). 재수집은 같은 값이면 행을 건드리지 않고(`unchanged`), 값이 다르면 그 행을 갱신(`updated`), 새 기준일이면 새 행(`inserted`). 건수는 `item_count = inserted + updated + unchanged`
+
+### 5.11.5 출처별 계약과 **미확인** 항목
+
+관찰(공식 문서 열람 2026-12-22)과 추정을 구분한다. **실제 키로 호출해 확인한 것은 없다**(실권한·이용 조건·실응답은 미확인).
+
+| | KAMIS `dailySalesList`(최근일자 도·소매가격, 문서 boardno=6) | KCA `getProductPriceInfoSvc`(생필품 가격 정보 조회, data.go.kr 15158701) |
+|---|---|---|
+| 요청 | `p_cert_key`·`p_cert_id`·`p_returntype=json` | `serviceKey`·`goodInspectDay`(YYYYMMDD, 매주 금요일)·`entpId`/`goodId` 중 하나 이상(응답의 두 ID도 ASCII 숫자 1~20자리만 인정) |
+| 응답 | JSON, 행: `product_cls_code`(01 소매·02 도매)·`productno`·`productName`·`unit`·`lastest_date`·`dpr1`·`result_code`(000 성공) | XML: `resultCode`·`resultMsg`·`result/iros.openapi.service.vo.goodPriceVO`(`goodInspectDay`·`entpId`·`goodId`·`goodPrice`·`plusoneYn`·`goodDcYn`·`goodDcStartDay`·`goodDcEndDay`) |
+| 범위 | 소매·도매(`retail`·`wholesale`) | **점포별**(`store-<entpId>`), 점포 값을 합치지 않는다 |
+| 기준일 | `lastest_date`(`YYYY-MM-DD`만 인정, 오늘(KST) 이후 거부) | `goodInspectDay`(요청한 날짜와 다르면 거부) |
+| 단위 | `unit` 문자열을 그대로 저장(의미 미확인) | 없음(null) |
+| 할인·1+1 | 없음 | `goodDcYn`→`on_discount`, 기간→`discount_start/end`, `plusoneYn`→`plus_one`. **가격을 다시 계산하지 않는다**(1+1 행의 가격이 한 개 값인지 묶음 값인지 미확인) |
+| 출처 표시 | KAMIS 농산물유통정보 | 한국소비자원 참가격(공공누리 1유형 출처표시) |
+
+**미확인(위반하면 거부 + 기존 값 보존, 실호출 전 확인 필요)**: KAMIS — 응답 JSON 최상위 구조(문서에 샘플 없음, 행 목록을 `price` 키로 가정), `lastest_date` 형식, 가격 단위(원으로 가정)와 `unit` 의미, 소매·도매의 지역 범위(문서에 지역 필드 없음 → "소매"·"도매"만 표시), 오류 응답 구조, 호출 한도·이용 약관, `https` 지원(문서 URL은 http, 키 평문 전송을 피하려 https만 쓴다 — 안 되면 `network_error`로 실패). KCA — 성공 `resultCode` 값(`00`으로 가정), 가격 단위(원으로 가정), 할인 기간 날짜 형식, 상품명(가격 응답에 없어 "상품 <goodId>", 상품 조회 `getProductInfoSvc.do`는 후속), 게이트웨이 오류 응답 구조, 일일 호출 한도(개발 계정 2,000건으로 전해지나 문서 확인 못 함).
+
+### 5.11.6 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| 공개 `GET /products/{id}/reference`, 표준 상품 연결(자동 매칭 금지), 상품명 조회 | T27 |
+| 주기 수집(스케줄), 수집 실패 알림 | T38 |
+| 실제 키 발급·실호출로 위 미확인 항목 확인, 호출 한도·이용 약관 확인 | T18-F · T27 착수 전 |
+| 수집 실패를 HTTP 200으로 알리는 방식의 재검토(스케줄러가 상태 코드로 판단하려면) | T38 |
+| 외부 호출의 요청 전체 하드 타임아웃(DNS·헤더 수신 포함, 지금은 본문 청크마다 30초 점검뿐 — 5.11.2) | T38·R01 |
 
 ## 6. 상태 확인
 

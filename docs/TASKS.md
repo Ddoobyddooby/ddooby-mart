@@ -203,10 +203,24 @@
   - QA: 독립 리뷰: 공개 무결성.
   - 넘김(T10): 공개·일괄 공개 등 새 레코드를 만드는 관리자 POST의 idempotency를 정한다. 기본은 T08과 같은 본문 `idempotency_key`([계약](api/contract.md) 7절).
 
-- [ ] **T18** claude-2 — 실제 권한 확인, adapter/mock, 수동 수집·기준일·장애 처리
+- [x] **T18** claude-1 — adapter/mock, 수동 수집·기준일·장애 처리
+  - 배정(2026-12-22 사용자) — PM codex-main, 구현 claude-1, 독립 리뷰 claude-review. T15와 별도 작업 트리에서 진행하며 매칭 모듈은 변경하지 않는다.
+  - 검증 범위(F-06·BR-010) — 관리자 수동 수집·권한 거부, 출처별 기준일·범위, 중복 수집, 장애 시 기존 기준일 유지와 저장값이 없는 경우, 지역 실판매가 통계 분리. 공식 API 권한·이용 조건과 실호출 결과는 모의 검증과 구분한다.
   - 선행: Q01; 담당 경로 후보: `integrations/kamis,kca,reference`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 참고 가격 분리.
+  - 사용자 결정(2026-12-22) — T18은 모의 통신과 DB 검증 범위로 완료한다. [PR #39](https://github.com/Ddoobyddooby/ddooby-mart/pull/39) · [수정 후 CI 4잡 성공, API 2,457건](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50948156323). T19와 Q02는 실키 없이 진행하며 Q02의 외부 장애는 모의 응답으로 검증한다.
+  - 완료 · [개발 회고](learning/T18-reference-prices.md) · [ADR-0009](adr/0009-reference-prices.md) · 구현 d668463 · [CI](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50944928004)
+  - 검증 · DB 공통 계약 실패 2건 → 1b01c88 수정 → [CI 4잡 통과·API 2,445건](https://github.com/Ddoobyddooby/ddooby-mart/actions/runs/50946310752). [독립 리뷰](../.claude-out/T18-review.md) S3 세 건 → 32ac7c8 수정. 재리뷰 1의 DNS·헤더 대기 설명 지적은 0561fd4에서 정정했다. 재리뷰 2 통과, 반영 보류 없음. 실제 기관 권한과 실응답은 미확인이다. 전체 실행 상한 검증은 T38·R01 담당에게 넘긴다.
+  - PM 기술 판단(2026-12-22) — 출처 품목과 관측값은 reference_items·reference_prices에 분리한다. T18은 관리자 수동 수집·조회와 source_sync_logs를 담당한다. 품목 오연결을 피하기 위해 자동 매칭은 하지 않는다. T27에서 상품 연결 기준과 PLAN의 상품별 공개 참고 시세 조회를 다룬다.
+  - 원 조사 단위와 관측일·범위를 유지한다. REFERENCE_PROVIDER 기본값은 disabled로 두고 mock과 live 데이터를 구분한다. 외부 장애나 불명확한 응답이 기존 관측값을 덮어쓰지 않도록 검증한다.
+  - 명세 근거 — [참가격 Swagger](https://www.data.go.kr/data/15158701/openapi.do)의 getProductPriceInfoSvc와 goodPriceVO, [KAMIS 부류별](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=1)·[최근 조사일](https://www.kamis.or.kr/customer/reference/openapi_list.do?action=detail&boardno=6). 실제 계정 권한·실응답은 T18-F에서 확인한다.
+
+- [ ] **T18-F** — 참가격·KAMIS 승인 및 실제 API 통신 검증
+  - 선행: T18. T27 착수 전 두 기관 모두 검증한다(2026-12-22 사용자 결정). 사용자 승인·키 발급 후 개발팀이 격리 환경에서 수행한다.
+  - [계약 5.11.5](api/contract.md)의 이용 조건·출처 표시·호출 한도·승인 상태를 확인한다. 키는 서버에만 설정하고 요청 URL·비밀값·민감한 원문을 기록하지 않는다.
+  - 출처별 HTTPS 실호출로 인증·정상 응답을 확인하고 품목·가격·단위·할인·조사일·범위를 저장값과 관리자 조회값까지 대조한다. 실제 응답과 계약 차이를 수정하고 재검증한다.
+  - 완료 기준: 두 출처의 실행 근거와 결과, 장애 시 기존 기준일 보존·지역 가격 분리 회귀, QA·회고·관련 ADR을 연결한다. 모의 응답으로 실통신을 대체하지 않는다.
 
 - [ ] **T19** claude-1/2 — AI 사용량·비용·실패 내역·대시보드 및 예산 제한
   - 선행: T14,T17,T18; 담당 경로 후보: `admin usage/logs, api jobs`
@@ -257,7 +271,7 @@
   - QA: 시간 경계.
 
 - [ ] **T27** claude-1/2 — 관측 이력 및 별도 공공 시세, 빈 데이터 처리
-  - 선행: T23,T18; 담당 경로 후보: `history/reference UI/API`
+  - 선행: T23,T18,T18-F; 담당 경로 후보: `history/reference UI/API`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 통계 검증.
 

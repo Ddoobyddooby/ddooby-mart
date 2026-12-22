@@ -44,6 +44,8 @@ CHAIN = [
     MIGRATIONS / "20261222090000_t14a_extraction_recovery.sql",
     # T14b는 만료 취소 사유·보관 기한 삭제 기록 열과 그 규칙을 더한다
     MIGRATIONS / "20261223090000_t14b_storage_cleanup.sql",
+    # T18은 참고 시세 표(수집 기록·품목·가격)를 새로 만든다. 기존 표를 바꾸지 않는다
+    MIGRATIONS / "20261224090000_t18_reference_prices.sql",
 ]
 TABLES = (
     "admin_users",

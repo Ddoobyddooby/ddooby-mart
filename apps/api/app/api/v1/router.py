@@ -12,6 +12,7 @@ from app.modules.price_source import router as price_source
 from app.modules.product import router as product
 from app.modules.product_group import router as product_group
 from app.modules.promotion import router as promotion
+from app.modules.reference import router as reference
 from app.modules.region import router as region
 from app.modules.store import router as store
 from app.modules.store_product import router as store_product
@@ -33,6 +34,7 @@ for module in (
     collection,
     extraction,
     matching,
+    reference,
 ):
     admin_api.include_router(module.admin_router)
     api_router.include_router(module.public_router)
