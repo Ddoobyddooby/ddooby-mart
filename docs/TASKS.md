@@ -196,6 +196,9 @@
   - QA: 검수 UX.
   - 2026-12-22 PM claude-main(세트 A), 구현 claude-2(TASKS 표기 claude-1에서 세트 구성으로 변경), 리뷰 codex-review.
   - 디자인 요청(2026-12-22, codex-design): `/admin/collections/[id]` 검수 화면 데스크톱 1440×900 시안 2안 — A 좌우 분할(이미지 뷰어 | 품목 표), B 품목 하나씩(현재 품목 카드 + 이전/다음) — 와 상태 화면(추출 실패: 다시 추출 n/3·가림 수정으로 되돌리기, 처리 중). 담을 정보: 수집 머리(유형·마트·상태·모델·문서 추출 원문), 이미지 1~10장 뷰어(품목 근거 이미지로 이동, 영수증은 가린 본), 품목 필터(미리 선택·후보·보류·매칭 없음·검수 오류), 품목 값과 불확실·검수 오류 표시, T15 매칭 추천(판정 배지·보류 사유·바코드 제외 사유·후보 5개의 신호·규격), 후보 선택·상품 검색·값 수정·새 상품 등록·항목별 보류/반려, 부분 승인 동작 막대(승인=공개 여부는 T17). 산출물 `.codex-out/T16-design/`·`.codex-out/T16-image.md`, 가상 데이터만. 다음: 사용자 시안 선택 → T16 API·UI 범위 확정(후보 상태 변경 API가 T16인지 T17인지 포함) → claude-2 구현.
+  - 결정(2026-12-22 사용자): 시안 **A안 좌우 분할**(왼쪽 근거 이미지 고정 | 오른쪽 품목 표, 행 펼침 수정, 행 체크로 부분 승인). 시안·메모 [A-table.png](../.codex-out/T16-design/A-table.png)·[T16-image.md](../.codex-out/T16-image.md), 상태 화면 `failed.png`·`processing.png`.
+  - claude-main 범위 확정(2026-12-22, [계약](api/contract.md) 5.7.6·5.8.6·5.10.5 넘김 표 기준): **T16** = 품목 값 수정, 관리자 상품 확정(추천 후보·검색·새 상품은 기존 `POST /admin/products` 뒤 선택), 품목 보류·반려·되돌리기, 부분·일괄 **승인(=검수 확정, 공개 아님 — BR-005)**, 수집 반려, 처리 기록 `review_logs`, `collection_items.status` 확장, 추출 실패·처리 중 화면(재시도·되돌리기는 기존 API, `current_attempt_id` 전달). **T17** = 승인 품목 공개(`price_records` 생성), 학습(마트 라벨·별칭), 수집↔가격 출처 연결, `review_completed_at`, 승인 즉시 공개 여부. 계약은 5.12절, ADR은 0010부터.
+  - QA: DB 변경·상태 전이라 codex-review 독립 리뷰 + 세트 B가 비면 claude-review 듀얼 검증(CLAUDE.md 듀얼 기준).
 
 - [ ] **T17** claude-1/2 — 개별/일괄 공개, 승인 조건·트랜잭션·멱등성 검증
   - 선행: T14,T15,T16; 담당 경로 후보: `review and pricing API/UI`
