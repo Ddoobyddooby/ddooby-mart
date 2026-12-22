@@ -241,7 +241,8 @@ def test_signals_and_decisions(env: Env, catalog: Catalog) -> None:
 
     assert summary(got[5]) == ("CANDIDATES", [(n(" Beta 라면"), ["name"])])
     assert got[5]["candidates"][0]["spec"] == "UNKNOWN"
-    assert summary(got[6]) == ("CANDIDATES", [(n("델타"), ["alias"])])
+    # 상품명 "델타"가 품목명 "델타별칭"의 부분 문자열이라 partial도 참(신호는 참인 것 전부)
+    assert summary(got[6]) == ("CANDIDATES", [(n("델타"), ["alias", "partial"])])
 
     label = got[7]
     assert label["decision"] == "PRESELECTED"
