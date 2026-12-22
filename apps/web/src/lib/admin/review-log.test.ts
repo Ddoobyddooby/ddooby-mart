@@ -30,6 +30,7 @@ describe("검수 이력 표시", () => {
     expect(text(log({ action: "REJECT", ...values }))).toEqual(["상태: 검수 대기 → 반려"]);
     const whole = log({ action: "COLLECTION_REJECT", item_id: null, item_no: null, item_name: null, ...values });
     expect(targetText(whole)).toBe("수집 전체");
+    expect(actionText("COLLECTION_COMPLETE")).toBe("검수 완료");
     expect(text(whole)[0]).toMatch(/^상태: .+ → .+$/);
     expect(text(whole)[0]).not.toMatch(/[A-Z_]{4,}/);
   });

@@ -18,7 +18,7 @@ const ACTION_LABELS = {
   REOPEN: "검수 대기로 되돌림",
   COLLECTION_REJECT: "수집 반려",
   COLLECTION_COMPLETE: "검수 완료",
-} as const;
+} as const satisfies Record<Schema<"ReviewLog">["action"], string>;
 
 export type ReviewLog = Schema<"ReviewLog">;
 export type ReviewLogPage = { items: ReviewLog[]; next_cursor: string | null };
