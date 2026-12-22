@@ -23,17 +23,18 @@
 - T16·T17은 검수 완료 시각과 기한 설정, 잠금 경합, 기한 후 가림 변경 차단을 확인한다. T16 재시도·되돌리기는 `current_attempt_id`를 보낸다.
 - R01에서 전용 버킷, 호스팅 Storage 응답, 대량 목록과 요청 제한, 자동 실행 여부를 확인한다. 현재는 관리자 수동 실행만 지원한다.
 
-## T20 · 평가 도구 구현 시작
+## T20 · 1단계 평가 도구 완료, 사진 3장 시험 준비
 
 | 확인 항목 | 최신 상태 |
 |---|---|
 | 마지막 갱신 | 2026-12-22 KST · claude-main |
 | 작업 환경 | macOS · ddooby-mart-claude-2 · AI_PROVIDER=mock, 이 PC에는 OpenAI 키 없음 |
-| 작업 기준 | main `3c339c3` · 브랜치 `feat/T20-evaluation`(로컬, 미전송) |
-| 담당 | PM claude-main · 구현 claude-2 · 리뷰 codex-review |
-| 로컬 전용 변경 | 위 브랜치. 평가 사진·정답은 Git에 올리지 않으므로 PC를 바꾸면 사용자가 따로 옮긴다 |
-| 미결정 | 마트 사용 허락, 합격 기준(결과를 본 뒤) |
+| 작업 기준 | [PR #49](https://github.com/Ddoobyddooby/ddooby-mart/pull/49) · `feat/T20-evaluation` 구현 `1b4bc43`. 병합 여부와 최신 CI는 PR에서 확인 |
+| 담당 | PM claude-main · 구현 claude-2 · 리뷰 codex-review(재리뷰 1은 claude-review 대행, 통과) |
+| 로컬 전용 자료 | 평가 폴더 `~/ddooby-mart-eval`(아직 없음). Git에 올리지 않는다. PC를 바꾸면 사용자가 장부를 포함한 최신 폴더 전체를 옮긴다 |
+| 미결정 | 마트 사용 허락, 합격 기준(결과를 본 뒤), T19 담당 세트 |
 
 ### 다음 행동
 
-- 추출 평가 도구 구현 → codex-review 리뷰 → 사용자가 사진 3장·정답·OpenAI 키 준비 → 실호출 시험.
+- 사용자: 사진 3장(본인 영수증, 허락받은 가격표·전단지), 정답 입력, `apps/api/.env`의 OpenAI 키, 대시보드의 이번 달 사용액 확인.
+- claude-main: 정답 검사 → 전송 없는 계산 → 실호출(모델별 1회) → 채점 결과 보고 → 15장 확대 여부 결정 요청.
