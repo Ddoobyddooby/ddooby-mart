@@ -236,13 +236,13 @@
   - 출처별 HTTPS 실호출로 인증·정상 응답을 확인하고 품목·가격·단위·할인·조사일·범위를 저장값과 관리자 조회값까지 대조한다. 실제 응답과 계약 차이를 수정하고 재검증한다.
   - 완료 기준: 두 출처의 실행 근거와 결과, 장애 시 기존 기준일 보존·지역 가격 분리 회귀, QA·회고·관련 ADR을 연결한다. 모의 응답으로 실통신을 대체하지 않는다.
 
-- [ ] **T19** claude-1/2 — AI 사용량·비용·실패 내역·대시보드 및 예산 제한
+- [x] **T19** claude-1/2 — AI 사용량·비용·실패 내역·대시보드 및 예산 제한
   - 선행: T14,T17,T18; 담당 경로 후보: `admin usage/logs, api jobs`
   - 2026-12-23 PM claude-main(세트 A) · API claude-2 · 화면 claude-1. [계약 5.15](api/contract.md)
   - 결정(2026-12-23 사용자): (1) 운영 이력은 **검수 이력 조회만**. 모든 관리자 작업 기록은 만들지 않는다. (2) 공공데이터는 **상태 조회만**. 수집 실행 버튼은 T18-F에서 실제 연결을 확인한 뒤 더한다.
   - claude-main 확정: DB 구조 변경 없음. 예산 제한은 T14a의 예약 원장을 그대로 쓰고 관리자 홈에 요약, `/admin/operations`에 상세, 수집 상세에 검수 이력을 둔다. 한 영역의 조회 실패가 다른 영역을 가리지 않는다.
   - [개발 회고](learning/T19-operations.md) · [PR #50](https://github.com/Ddoobyddooby/ddooby-mart/pull/50). 새 ADR 없음(기존 원장을 읽기만 한다)
-  - QA · codex-review 사용 한도로 [claude-review 대행](../.claude-out/T19-review.md). 반영 보류 없음, S3 3건 → c6641df·de76f72 수정.
+  - QA · codex-review 사용 한도로 [claude-review 대행](../.claude-out/T19-review.md). 반영 보류 없음, S3 3건 → c6641df·de76f72 수정 → 재리뷰 1 **통과**. aac7d1f CI 4잡 성공.
   - 미확인 · 실제 OpenAI 정산과 공공 API 자료, 실제 API로 본 한도 표시, 운영 규모의 조회 시간, Safari·실기기·스크린리더.
   - 넘김 · 수집 실행 버튼 T18-F, 알림 T38, 조회 시간 R01.
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
