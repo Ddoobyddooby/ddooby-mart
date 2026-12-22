@@ -1,0 +1,39 @@
+/** 브라우저에서 부르는 검수·추출 복구 API(같은 출처 프록시, contract 5.8.5·5.12.2). */
+import type { Schema } from "@ddooby-mart/api-client";
+
+import { BAD_ID, call, type CallResult } from "@/lib/admin/collections-client";
+import { isUuid } from "@/lib/admin/catalog";
+import { parseApproved, parseExtraction, parseItem, parseMatches, type ApproveRef, type Extraction, type ItemPatch, type MatchMap, type ReviewItem } from "@/lib/admin/review";
+
+export type ItemAction = "hold" | "reject" | "reopen";
+
+export type ReviewApi = {
+  extraction(collectionId: string): Promise<CallResult<Extraction>>;
+  matches(collectionId: string): Promise<CallResult<MatchMap>>;
+  updateItem(collectionId: string, itemId: string, body: ItemPatch): Promise<CallResult<ReviewItem>>;
+  /** 보류·반려·되돌리기. version은 화면이 본 값 */
+  transition(collectionId: string, item: Pick<ReviewItem, "id" | "version">, action: ItemAction): Promise<CallResult<ReviewItem>>;
+  /** 체크할 때 본 상품을 확정하고 승인한다. 전부 하거나 하나도 바꾸지 않는다. 승인 = 검수 확정, 공개 아님(BR-005) */
+  approve(collectionId: string, items: ApproveRef[]): Promise<CallResult<ReviewItem[]>>;
+  rejectCollection(collectionId: string): Promise<CallResult<Extraction>>;
+  /** 추출 시작(UPLOADED → PROCESSING). 본문 없음 */
+  startExtraction(collectionId: string): Promise<CallResult<Extraction>>;
+  /** attemptId = 화면이 본 current_attempt_id 그대로(없으면 null). 다르면 409 attempt_mismatch */
+  recover(collectionId: string, action: "retry" | "revert", attemptId: string | null): Promise<CallResult<Extraction>>;
+};
+
+export function createReviewApi(fetchImpl: Parameters<typeof call>[0] = (input, init) => fetch(input, init)): ReviewApi {
+  const guarded = <T>(ids: string[], run: () => Promise<CallResult<T>>): Promise<CallResult<T>> => (ids.every(isUuid) ? run() : Promise.resolve(BAD_ID));
+  return {
+    extraction: (id) => guarded([id], () => call(fetchImpl, "GET", `/${id}/extraction`, parseExtraction)),
+    matches: (id) => guarded([id], () => call(fetchImpl, "GET", `/${id}/matches`, parseMatches)),
+    updateItem: (id, itemId, body) => guarded([id, itemId], () => call(fetchImpl, "PATCH", `/${id}/items/${itemId}`, parseItem, body)),
+    transition: (id, item, action) =>
+      guarded([id, item.id], () => call(fetchImpl, "POST", `/${id}/items/${item.id}/${action}`, parseItem, { version: item.version } satisfies Schema<"ItemVersion">)),
+    approve: (id, items) => guarded([id], () => call(fetchImpl, "POST", `/${id}/items/approve`, parseApproved, { items } satisfies Schema<"ItemsApprove">)),
+    rejectCollection: (id) => guarded([id], () => call(fetchImpl, "POST", `/${id}/reject`, parseExtraction)),
+    startExtraction: (id) => guarded([id], () => call(fetchImpl, "POST", `/${id}/extraction`, parseExtraction)),
+    recover: (id, action, attemptId) =>
+      guarded([id], () => call(fetchImpl, "POST", `/${id}/extraction/${action}`, parseExtraction, { attempt_id: attemptId } satisfies Schema<"AttemptRef">)),
+  };
+}

@@ -41,6 +41,7 @@ DOMAIN_TABLES = (
     "source_sync_logs",  # T18
     "reference_items",  # T18
     "reference_prices",  # T18
+    "review_logs",  # T16
 )
 
 TABLE_PRIVILEGES = ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER")

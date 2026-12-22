@@ -5,9 +5,11 @@ import { Download, EyeOff, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-re
 
 import { RedactionEditor } from "@/components/admin/collections/redaction-editor";
 import { useLeaveGuard } from "@/components/admin/collections/use-leave-guard";
+import { StartExtraction, useExtractionRequest } from "@/components/admin/review/extraction-state";
 import { Button } from "@/components/ui/button";
 import { contentHref, formatBytes } from "@/lib/admin/collections";
 import type { AdminCollection, AdminCollectionImage } from "@/lib/admin/collections-types";
+import { canStartExtraction } from "@/lib/admin/review";
 import { switchDecision } from "@/lib/admin/redaction-switch";
 import { aiReadyCount, REDACTION_STATUS_LABELS, redactionStatus, type RedactionStatus } from "@/lib/admin/redaction";
 import { cn } from "@/lib/utils";
@@ -41,6 +43,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
   // 열려 있는 편집기가 알려 주는 상태. 저장 안 한 변경(dirty)이 있으면 전환 전에 묻고, 저장·해제 중(busy)이면 전환을 막는다
   const [status, setStatus] = useState({ dirty: false, busy: false });
   const [pendingTo, setPendingTo] = useState<{ to: string | null } | null>(null);
+  const extraction = useExtractionRequest(collection.id);
   const guard = useLeaveGuard(editingId !== null && (status.dirty || status.busy));
   const { ready, total } = aiReadyCount({ ...collection, images });
   const receipt = collection.collection_type === "RECEIPT";
@@ -73,6 +76,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
         AI 전송 준비 {ready}/{total}장
         {receipt && ready < total ? <span className="font-normal">· 영수증은 모든 사진의 가림을 마쳐야 해요</span> : null}
       </p>
+      {canStartExtraction(collection.status) ? <StartExtraction collectionId={collection.id} blocked={editingId !== null && (status.dirty || status.busy)} request={extraction} /> : null}
       {pendingTo && !status.busy ? (
         <div role="alertdialog" aria-label="저장하지 않은 변경" className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <p>저장하지 않은 변경이 있어요. {pendingTo.to === null ? "닫으면" : "다른 사진으로 옮기면"} 그린 상자가 사라져요.</p>
@@ -99,7 +103,8 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
           </div>
         </div>
       ) : null}
-      <ol className="grid gap-4 sm:grid-cols-2" aria-label="사진">
+      {/* 추출을 시작하는 동안에는 가림 편집을 막는다: 그때 그린 상자는 상태가 바뀌면 사라진다 */}
+      <ol className={cn("grid gap-4 sm:grid-cols-2", extraction.busy && "opacity-60")} aria-label="사진" inert={extraction.busy}>
         {images.map((image) => {
           const editing = editingId === image.id;
           const redactionState = redactionStatus(collection.collection_type, image);

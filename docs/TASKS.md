@@ -190,7 +190,8 @@
   - 확인 메모(2026-12-22, claude-2 구현, 브랜치 `feat/T15-product-matching` 291715d): 새 모듈 `modules/matching`(`rules.py` 순수 판정·`repository.py` 신호 UNION·`service.py` REPEATABLE READ 한 스냅샷, SELECT 4회), `GET /admin/collections/{id}/matches`(409 `not_reviewable`) → [계약](api/contract.md) 5.10절. migration 없음. 리뷰 반영으로 추가된 미리 선택 조건: 근거 필드(규격 3필드·대조 상품명·1순위 바코드)에 `uncertain_fields` 표시 없음, 다른 활성 상품의 같은 마트 실효 활성 라벨 + 규격 MATCH 없음(있으면 `CANDIDATES`, claude-main 결정 — 보류로 넓히지 않음). 규격은 축별(환산 수량·입수) 비교: 확실한 축이 다르면 MISMATCH, 불확실 축만 다르면 UNKNOWN, 빈 값·비교 불가 단위는 UNKNOWN. CI 수동 실행 run 50946320581 4잡 성공·api-db 2359 passed·skip 0, 로컬(Windows) ruff·pyright·pytest 784 passed(DB 테스트는 CI로만)·순수 65건·contract:check.
   - QA: codex-review 독립 리뷰(오매칭). 1차 **반영 보류** S1(불확실 표시 무시 미리 선택)·S2(경쟁 마트 라벨) → 37f57fe. 재리뷰 1: 보류 해제, 새 S2(규격 일괄 UNKNOWN이 확실한 불일치를 가림) → 291715d. 재리뷰 2 **통과**. 원문 [codex-review](../.codex-out/T15-review.md). 미확인: 실제 자료 추천 정확도(T20), 대량 카탈로그 성능, 로컬 DB 테스트. 넘김: T16(세트 A, claude-2) 화면은 `decision`·`hold_reasons`·`spec`·`barcode_excluded` 표시와 확정, 구현 전 codex-design 시안·사용자 선택 필요. T17 확정 매칭을 마트 라벨·별칭으로 저장. T22 짧은 품목명 부분 일치 정밀도·조회 비용·이름 키 인덱스·유사 검색.
 
-- [ ] **T16** claude-1 — 원본 대조·수정·보류·반려·부분 승인 UI
+- [x] **T16** claude-2 — 원본 대조·수정·보류·반려·부분 승인 UI
+  - [개발 회고](learning/T16-review-screen.md) · [ADR-0010](adr/0010-review-confirmation.md)
   - 선행: T11,T13,T15; 담당 경로 후보: `web/admin/reviews`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 검수 UX.
@@ -199,12 +200,15 @@
   - 결정(2026-12-22 사용자): 시안 **A안 좌우 분할**(왼쪽 근거 이미지 고정 | 오른쪽 품목 표, 행 펼침 수정, 행 체크로 부분 승인). 시안·메모 [A-table.png](../.codex-out/T16-design/A-table.png)·[T16-image.md](../.codex-out/T16-image.md), 상태 화면 `failed.png`·`processing.png`.
   - claude-main 범위 확정(2026-12-22, [계약](api/contract.md) 5.7.6·5.8.6·5.10.5 넘김 표 기준): **T16** = 품목 값 수정, 관리자 상품 확정(추천 후보·검색·새 상품은 기존 `POST /admin/products` 뒤 선택), 품목 보류·반려·되돌리기, 부분·일괄 **승인(=검수 확정, 공개 아님 — BR-005)**, 수집 반려, 처리 기록 `review_logs`, `collection_items.status` 확장, 추출 실패·처리 중 화면(재시도·되돌리기는 기존 API, `current_attempt_id` 전달). **T17** = 승인 품목 공개(`price_records` 생성), 학습(마트 라벨·별칭), 수집↔가격 출처 연결, `review_completed_at`, 승인 즉시 공개 여부. 계약은 5.12절, ADR은 0010부터.
   - QA: DB 변경·상태 전이라 codex-review 독립 리뷰 + 세트 B가 비면 claude-review 듀얼 검증(CLAUDE.md 듀얼 기준).
+  - 확인(2026-12-22 claude-main): 추출 시작 버튼은 T16(계약 5.8.6). 승인은 요청이 관리자가 본 `{item_id, version, product_id}`를 싣고 한 트랜잭션에서 확정 → 승인(codex 권고 채택, ADR-0010). 수집 반려는 되돌릴 수 없고 이미지 중복 해시를 푼다(claude-2 결정, 두 리뷰어 타당). API·관리자 웹 동시 배포 필요(품목 status 4값).
+  - QA: 사용자 결정으로 **듀얼 리뷰**. codex-review 1차 **반영 보류** S1-1(옛 추천을 새 버전으로 확정)·S1-2(바뀐 품목 체크 승계)·S2(승인 중 비활성화 422)·S3(계약 REJECTED) / claude-review 1차 지적 S2-1(불확실 품목 모두 선택)·S3 4건 → bba8954·2f221f2(이력 seq) → 재리뷰 1 **둘 다 통과**, 보류 해제. 원문 [codex](../.codex-out/T16-review.md)·[claude](../.codex-out/T16-review-claude.md). CI run 50988599784 4잡 통과(api-db 2582). 미확인: 실제 로그인·API와 이어진 화면, 500건 성능, 스크린리더, 동시 부하·교착 재현.
 
 - [ ] **T17** claude-1/2 — 개별/일괄 공개, 승인 조건·트랜잭션·멱등성 검증
   - 선행: T14,T15,T16; 담당 경로 후보: `review and pricing API/UI`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 공개 무결성.
   - 넘김(T10): 공개·일괄 공개 등 새 레코드를 만드는 관리자 POST의 idempotency를 정한다. 기본은 T08과 같은 본문 `idempotency_key`([계약](api/contract.md) 7절).
+  - 넘김(T16, [계약](api/contract.md) 5.12.6): 반려 수집의 보관 기한 설정과 **기존 REJECTED 수집 소급**(개인정보 원본 무기한 보관 위험, 두 리뷰어 공통), 공개 뒤 품목 잠금, 승인 즉시 공개 여부(사용자 결정), 마트 라벨·별칭 학습, `review_completed_at`, 수집↔가격 출처 연결.
 
 - [x] **T18** claude-1 — adapter/mock, 수동 수집·기준일·장애 처리
   - 배정(2026-12-22 사용자) — PM codex-main, 구현 claude-1, 독립 리뷰 claude-review. T15와 별도 작업 트리에서 진행하며 매칭 모듈은 변경하지 않는다.

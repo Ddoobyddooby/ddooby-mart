@@ -141,7 +141,7 @@ describe("응답 파싱", () => {
   it("모르는 상태·유형은 거부", () => {
     expect(parseCollection({ ...collection, status: "DONE" })).toBeNull();
     // AI 추출 상태(T13)는 아는 상태다
-    for (const status of ["PROCESSING", "PENDING_REVIEW", "FAILED"]) expect(parseCollection({ ...collection, status })).not.toBeNull();
+    for (const status of ["PROCESSING", "PENDING_REVIEW", "FAILED", "REJECTED"]) expect(parseCollection({ ...collection, status })).not.toBeNull();
     expect(parseCollection({ ...collection, collection_type: "MANUAL" })).toBeNull();
     expect(parseCollection({ ...collection, images: [{ ...image(1), status: "DONE" }] })).toBeNull();
   });

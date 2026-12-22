@@ -197,6 +197,14 @@ export async function loadMoreProductsAction(
   return result.ok ? { ok: true, page: result.value } : moreFailure(result.status, "/admin/products");
 }
 
+/** 검수 화면(T16)의 상품 검색: 활성 상품 첫 쪽만. 더 있으면 검색어를 좁힌다. */
+export async function searchProductsAction(q: unknown): Promise<MoreResult<Product>> {
+  const query = parseQuery(q);
+  if (!query) return { ok: false, message: "검색어를 확인해 주세요." };
+  const result = await listProducts({ filter: "active", q: query });
+  return result.ok ? { ok: true, page: result.value } : moreFailure(result.status, "/admin/collections");
+}
+
 export async function loadMoreStoreProductsAction(productId: string, cursor: string): Promise<MoreResult<StoreProduct>> {
   if (!isUuid(productId) || !isValidCursor(cursor)) return { ok: false, message: INVALID.formError ?? "" };
   const result = await listStoreProducts({ productId, cursor });

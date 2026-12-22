@@ -27,11 +27,11 @@ export type CollectionsApi = {
 };
 
 const BASE = "/api/v1/admin/collections";
-const BAD_ID: CallResult<never> = { ok: false, status: null, error: null };
+export const BAD_ID: CallResult<never> = { ok: false, status: null, error: null };
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
-async function call<T>(fetchImpl: FetchLike, method: "GET" | "POST" | "PUT" | "DELETE", path: string, parse: (data: unknown) => T | null, body?: unknown, signal?: AbortSignal): Promise<CallResult<T>> {
+export async function call<T>(fetchImpl: FetchLike, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, parse: (data: unknown) => T | null, body?: unknown, signal?: AbortSignal): Promise<CallResult<T>> {
   let response: Response;
   try {
     response = await fetchImpl(`${BASE}${path}`, {

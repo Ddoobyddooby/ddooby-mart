@@ -16,6 +16,7 @@ from typing import Any, cast
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from app.core.config import get_settings
 from app.modules.collection import repository as collection_repository
@@ -656,7 +657,16 @@ def test_api_role_cannot_edit_or_delete_candidates(env: Env) -> None:
     with extractor(env):
         start(env, cid)
     with api_conn(env) as conn:
-        with violates(cast(Any, conn), PRIVILEGE):
+        # 값 수정은 T16이 열었다. 근거·버전은 권한이 없고, 처리자 없는 수정은 트리거가 막는다
+        for column in ("evidence_images", "version", "reviewed_at"):
+            with violates(cast(Any, conn), PRIVILEGE):
+                conn.execute(
+                    sql.SQL(
+                        "update app.collection_items set {0} = {0} where collection_id = %s"
+                    ).format(sql.Identifier(column)),
+                    (cid,),
+                )
+        with violates(cast(Any, conn), INTEGRITY, "collection_items_review_rules"):
             conn.execute(
                 "update app.collection_items set sale_price = 1 where collection_id = %s", (cid,)
             )
@@ -689,9 +699,12 @@ def collection_in(env: Env, status: str) -> str:
     cid, _ = ready_flyer(env)
     if status == "PROCESSING":
         to_processing(env, cid)
-    elif status in ("PENDING_REVIEW", "FAILED"):
-        with extractor(env, response(item()) if status == "PENDING_REVIEW" else response()):
-            assert start(env, cid).json()["status"] == status
+    elif status in ("PENDING_REVIEW", "FAILED", "REJECTED"):
+        with extractor(env, response() if status == "FAILED" else response(item())):
+            assert start(env, cid).status_code == 200
+        if status == "REJECTED":
+            assert env.client.post(f"{C}/{cid}/reject").status_code == 200
+        assert status_of(env, cid)[0] == status
     return cid
 
 

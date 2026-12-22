@@ -18,7 +18,7 @@ from decimal import Decimal
 
 from psycopg import sql
 
-from app.db.connection import Conn
+from app.db.connection import Conn, Row
 
 _GROUP_RETRIES = 3
 
@@ -120,6 +120,43 @@ def lock_store_product(conn: Conn, store_product_id: uuid.UUID) -> StoreProductL
         pack_count=pack,
         base_unit=base,
     )
+
+
+def _share_all(conn: Conn, table: str, ids: set[uuid.UUID], columns: str) -> dict[uuid.UUID, Row]:
+    query = sql.SQL(
+        "select {cols} from app.{table} where id = any(%s) order by id for share"
+    ).format(
+        cols=sql.SQL(", ").join(sql.Identifier(c) for c in columns.split()),
+        table=sql.Identifier(table),
+    )
+    return {row["id"]: row for row in conn.execute(query, (list(ids),)).fetchall()}
+
+
+def lock_products(conn: Conn, product_ids: set[uuid.UUID]) -> dict[uuid.UUID, Row]:
+    """여러 상품을 카테고리 → 상품군 → 상품, 같은 표 안에서는 id 순으로 잠근다(T16 승인).
+
+    잠근 뒤 읽은 값이라 커밋할 때까지 바뀌지 않는다. `active`는 실효 활성, 없는 상품은 빠진다.
+    """
+    parents = conn.execute(
+        "select p.group_id, g.category_id from app.products p"
+        " join app.product_groups g on g.id = p.group_id where p.id = any(%s)",
+        (list(product_ids),),
+    ).fetchall()
+    categories = _share_all(conn, "categories", {r["category_id"] for r in parents}, "id active")
+    group_columns = "id active category_id"
+    groups = _share_all(conn, "product_groups", {r["group_id"] for r in parents}, group_columns)
+    products = _share_all(conn, "products", product_ids, "id active group_id quantity")
+    # 잠그기 전에 다른 상품군으로 옮겨진 상품(같은 카테고리 안에서만 옮긴다, T07)
+    moved = {p["group_id"] for p in products.values()} - groups.keys()
+    if moved:
+        groups |= _share_all(conn, "product_groups", moved, group_columns)
+
+    def active(product: Row) -> bool:
+        group = groups[product["group_id"]]
+        category = categories.get(group["category_id"])
+        return bool(product["active"] and group["active"] and category and category["active"])
+
+    return {pid: {**product, "active": active(product)} for pid, product in products.items()}
 
 
 _PROMOTION_COLUMNS = (

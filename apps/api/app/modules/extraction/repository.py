@@ -28,10 +28,17 @@ KST_MONTH = (
 )
 # 금액은 numeric으로 읽는다(API Won은 Decimal을 받는다)
 ITEM_SELECT = (
-    "select id, item_no, status, product_name, brand, quantity, quantity_unit, pack_count, barcode,"
-    " price_type, sale_price::numeric as sale_price, regular_price::numeric as regular_price,"
-    " buy_count, free_count, bundle_quantity, condition_description, evidence_images,"
-    " uncertain_fields from app.collection_items"
+    "select i.id, i.item_no, i.status, i.version, i.product_name, i.brand, i.quantity,"
+    " i.quantity_unit, i.pack_count, i.barcode, i.price_type, i.sale_price::numeric as sale_price,"
+    " i.regular_price::numeric as regular_price, i.buy_count, i.free_count, i.bundle_quantity,"
+    " i.condition_description, i.evidence_images, i.uncertain_fields, i.matched_product_id,"
+    " p.name as matched_name, p.brand as matched_brand, p.quantity as matched_quantity,"
+    " p.quantity_unit as matched_quantity_unit, p.pack_count as matched_pack_count,"
+    " (p.active and g.active and c.active) as matched_active"
+    " from app.collection_items i"
+    " left join app.products p on p.id = i.matched_product_id"
+    " left join app.product_groups g on g.id = p.group_id"
+    " left join app.categories c on c.id = g.category_id"
 )
 
 
@@ -45,9 +52,14 @@ def attempts(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
     ).fetchall()
 
 
-def items(conn: Conn, collection_id: uuid.UUID) -> list[Row]:
+def items(
+    conn: Conn, collection_id: uuid.UUID, item_ids: list[uuid.UUID] | None = None
+) -> list[Row]:
+    """`item_ids`가 None이면 전부. 그 수집의 것이 아닌 id는 결과에 없다."""
     return conn.execute(
-        f"{ITEM_SELECT} where collection_id = %s order by item_no", (collection_id,)
+        f"{ITEM_SELECT} where i.collection_id = %(cid)s"
+        " and (%(ids)s::uuid[] is null or i.id = any(%(ids)s::uuid[])) order by i.item_no",
+        {"cid": collection_id, "ids": item_ids},
     ).fetchall()
 
 

@@ -4,6 +4,7 @@ import { adminApi } from "@/lib/admin/catalog-server";
 import { parseCollection, parseCollectionPage, type CollectionPage } from "@/lib/admin/collections";
 import type { AdminCollection, CollectionStatus, CollectionType } from "@/lib/admin/collections-types";
 import type { Fetched } from "@/lib/admin/products-server";
+import { parseExtraction, parseMatches, type Extraction, type MatchMap } from "@/lib/admin/review";
 
 export type CollectionListQuery = { collectionType?: CollectionType; storeId?: string; status?: CollectionStatus };
 
@@ -31,4 +32,20 @@ export async function getCollection(id: string): Promise<Fetched<AdminCollection
   if (!result.ok) return { ok: false, status: result.status };
   const collection = parseCollection(result.data);
   return collection && collection.images ? { ok: true, value: collection } : { ok: false, status: null };
+}
+
+/** 추출 상태·품목(contract 5.7.5). */
+export async function getExtraction(id: string): Promise<Fetched<Extraction>> {
+  if (!isUuid(id)) return { ok: false, status: 404 };
+  const result = await adminApi({ method: "GET", path: `/api/v1/admin/collections/${id}/extraction` });
+  if (!result.ok) return { ok: false, status: result.status };
+  const extraction = parseExtraction(result.data);
+  return extraction ? { ok: true, value: extraction } : { ok: false, status: null };
+}
+
+/** 매칭 추천(contract 5.10). 실패해도 검수는 할 수 있어 null로 준다(화면에서 다시 불러온다). */
+export async function getMatches(id: string): Promise<MatchMap | null> {
+  if (!isUuid(id)) return null;
+  const result = await adminApi({ method: "GET", path: `/api/v1/admin/collections/${id}/matches` });
+  return result.ok ? parseMatches(result.data) : null;
 }

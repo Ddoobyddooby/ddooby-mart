@@ -352,6 +352,7 @@ def _cleanup(conn: psycopg.Connection[tuple[object, ...]], store_id: str, region
     real_storage().delete(paths)
     # T13 추출 후보·T14a 사용 기록·시도(FK restrict)부터 지운다. 수집 → 시도 FK는 지연 검사라
     # 같은 트랜잭션에서 수집까지 지우면 된다
+    conn.execute("delete from app.review_logs where collection_id = any(%s::uuid[])", (ids,))
     conn.execute("delete from app.collection_items where collection_id = any(%s::uuid[])", (ids,))
     conn.execute(
         "delete from app.ai_usage_logs where attempt_id in (select id from app.extraction_attempts"

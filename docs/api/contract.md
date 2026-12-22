@@ -55,7 +55,7 @@
 |---|---|
 | `code` | 클라이언트가 분기에 쓰는 값. 대문자 스네이크. **공개한 뒤 의미를 바꾸지 않는다** |
 | `message` | 사람이 읽는 한국어 설명. 문구는 바뀔 수 있으니 분기에 쓰지 않는다 |
-| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). T08 가격·행사 오류는 `existing_price_id`·`latest_price_id`·`new_promotion_id`·`price_ids`가 붙을 수 있다(5.3절). T11 수집 오류는 `existing_collection_id`·`existing_image_id`·`image_ids`가 붙을 수 있다(5.5절). 다른 오류에는 이 키들이 없다 |
+| `details` | 필드 단위 오류. 주로 422. 없으면 `[]`. 항목은 `{loc, message, type}`이고, 바코드 중복 409에서 연결된 상품을 실제로 찾았을 때만 `product_id`(이미 연결된 상품, 관리자 전용)가 더 붙는다(T07 계약 보완 1, 리뷰 1차). T08 가격·행사 오류는 `existing_price_id`·`latest_price_id`·`new_promotion_id`·`price_ids`가 붙을 수 있다(5.3절). T11 수집 오류는 `existing_collection_id`·`existing_image_id`·`image_ids`가 붙을 수 있다(5.5절). T16 일괄 승인 거부에는 `item_id`가 붙는다(5.12절). 다른 오류에는 이 키들이 없다 |
 | `request_id` | 응답 헤더 `X-Request-ID`와 같다 |
 
 - **5xx 응답의 `message`는 항상 status별 기본 문구**다. `HTTPException(500, detail=...)`의 detail, `AppError` 5xx의 message·details는 응답에 싣지 않는다(내부 문자열이 섞일 수 있음). `AppError` 5xx의 `code`는 **등록된 공개 코드**(아래 표)일 때만 유지하고, 등록되지 않은 값은 형식이 맞아도 상태별 기본 코드로 바꾼다. 로그에도 등록된 코드만 남긴다(미등록이면 `code_registered=False`와 대체 코드). 4xx `AppError`의 `code`는 형식(`[A-Z][A-Z0-9_]{0,63}`)만 본다.
@@ -715,7 +715,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | 항목 | 담당 |
 |---|---|
 | `UPLOADING` 만료, 고아·취소 객체 청소, 보관 기한 삭제(5.5.5·5.5.6 규칙) | T14b: **처리**(5.9) |
-| 수집 상태 확장(`PROCESSING`·`PENDING_REVIEW` 등), `UPLOADED` 이후 취소·반려 | T13: **상태 확장 처리**(5.7). 취소·반려 T14·T16 |
+| 수집 상태 확장(`PROCESSING`·`PENDING_REVIEW` 등), `UPLOADED` 이후 취소·반려 | T13: **상태 확장 처리**(5.7). `PENDING_REVIEW` 수집 반려 T16: **처리**(5.12) |
 | 영수증 가린 본(`redacted/`) | T12: **처리**(5.6) |
 | 수집 ↔ 가격 출처 연결, `review_completed_at` 기록 시점 | T17 |
 | 목록용 작은 썸네일 — 만들지 않음(claude-main 확인). 필요하면 `variant=thumbnail` 추가 | T16 UI가 필요할 때 |
@@ -870,7 +870,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ### 5.7.1 상태와 호출 순서
 
-수집 상태: `UPLOADED → PROCESSING → PENDING_REVIEW | FAILED`. `PENDING_REVIEW`는 끝(승인·반려는 T16). `FAILED`의 재시도·되돌리기·`PROCESSING` 만료는 **T14a 5.8절**이 더했고, 시작 처리 순서도 5.8.2가 대체한다(시도 식별자·비용 예약·외부 호출 중 연결 반납). DB 트리거가 허용 전이를 강제한다(schema 5.3·5.4).
+수집 상태: `UPLOADED → PROCESSING → PENDING_REVIEW | FAILED`. `PENDING_REVIEW` 뒤의 검수·수집 반려(`REJECTED`)는 T16 5.12절. `FAILED`의 재시도·되돌리기·`PROCESSING` 만료는 **T14a 5.8절**이 더했고, 시작 처리 순서도 5.8.2가 대체한다(시도 식별자·비용 예약·외부 호출 중 연결 반납). DB 트리거가 허용 전이를 강제한다(schema 5.3·5.4).
 
 `POST /admin/collections/{id}/extraction` 처리 순서(T12 넘김 5.6.5·5.6.8):
 1. (autocommit) 수집이 없으면 404. `UPLOADED`가 아니면 409 `not_extractable`. 표시용 `ai_ready`(5.6.3)가 false면 409 `not_ai_ready` — 가림 안 된 영수증을 상태를 바꾸지 않고 돌려보낸다(`FAILED`가 T13에서 끝이라 고칠 수 없게 되는 것을 막는다). 진짜 판정은 3의 관문이 다시 한다
@@ -936,7 +936,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 | type | 조건 |
 |---|---|
-| `missing` | `product_name`·`price_type`·`sale_price`가 null(판매가 null = 가격 확정 불가). MULTIBUY의 `buy_count`·`free_count`, BULK의 `bundle_quantity`, MEMBER·CARD의 `condition_description`(공백만도) |
+| `missing` | `product_name`(공백뿐이어도)·`price_type`·`sale_price`가 null(판매가 null = 가격 확정 불가). MULTIBUY의 `buy_count`·`free_count`, BULK의 `bundle_quantity`, MEMBER·CARD의 `condition_description`(공백만도) |
 | `out_of_range` | 금액이 1~99,999,999 밖(판독한 0·음수 포함). `buy_count`·`free_count` 1~99 밖, `bundle_quantity` 2~99 밖, `quantity` ≤ 0, `pack_count` 1~999 밖 |
 | `below_sale` | `regular_price` < `sale_price`(같으면 허용, 판매가가 범위 밖이면 비교하지 않음) |
 | `not_allowed` | MULTIBUY 밖의 `buy_count`·`free_count`, BULK 밖의 `bundle_quantity`, REGULAR의 `condition_description` |
@@ -951,7 +951,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 요청 | 성공 | 오류 |
 |---|---|---|
 | `POST /admin/collections/{id}/extraction` | 200 추출 상태(아래). `PENDING_REVIEW` 또는 `FAILED`(만료·교체된 경우 `PROCESSING`, 5.8) | 404 · 409 `not_extractable`·`not_ai_ready`·`attempts_exhausted`·`budget_exceeded`·`retry` · 503 `AI_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
-| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`가 아니면 `items: []`) | 404 |
+| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`·`REJECTED`가 아니면 `items: []`. 반려한 수집은 읽기용으로 계속 준다, 5.12.2) | 404 |
 
 ```json
 { "collection_id": "…", "status": "PENDING_REVIEW", "failure_reason": null,
@@ -966,7 +966,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 - **조회 일관성**: 후보는 `PENDING_REVIEW` 전이와 같은 트랜잭션에서만 생기고 T13에서 `PENDING_REVIEW`는 끝이므로, 먼저 읽은 상태가 `PENDING_REVIEW`일 때만 후보를 읽는다. 동시에 처리가 끝나도 `PROCESSING` + 완료 후보가 섞여 나오지 않는다
 - 금액(`sale_price`·`regular_price`)은 숫자 문자열(1.1절 `Won`), 범위 밖(0·음수)도 그대로. `quantity`는 `DecimalStr`(모델이 준 실수의 십진 표현, 예 `"120.0"`)
-- `document`는 `PENDING_REVIEW`일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
+- `document`는 `PENDING_REVIEW`·`REJECTED`(5.12.2)일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
 - 수집 목록·상세의 `status`에 `PROCESSING`·`PENDING_REVIEW`·`FAILED`가 추가된다(응답 enum 확장, 7.1절 판정 대상). 목록 `status` 필터도 같다
 - 새 5xx 코드 `AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 등록부에 추가)
 - 기존 엔드포인트 영향: 가리기 PUT·DELETE는 `PROCESSING` 이후 409 `not_redactable`(5.6.4 그대로, DB 트리거도 거부)
@@ -978,7 +978,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 구체 모델명 확정(공식 Models 페이지·실제 호출)·`.env.example` 기재, 실호출 스모크(합성 가격표 1장, 사용자 승인 뒤) | claude-main 지시 |
 | 처리 중 잠금·만료 복구(`PROCESSING` 고착), 재시도 제한·`FAILED` 이후 재시도·되돌리기(관문 차단 사유는 재시도 가능하게 — `ai_ready` 확인과 전이 사이에 가림이 해제되면 `FAILED redaction_required`가 될 수 있다, 리뷰 1차 S3-2), 비용 예약·사용량 기록(`ai_usage_logs`)·송신 뒤 끊김 정산, 지연 응답 무효화 | T14a에서 처리(5.8절) |
 | 후보 ↔ 상품 매칭 | T15 |
-| 검수 화면·승인·반려 상태(`collection_items.status` 확장), 추출 상태 화면(지금 웹은 배지 라벨만) | T16 |
+| 검수 화면·승인·반려 상태(`collection_items.status` 확장), 추출 상태 화면 | T16: **처리**(5.12) |
 | 공개(`price_records.collection_item_id` INSERT 권한, 행사 마지막 날 → 다음 날 00:00 KST) | T17 |
 | 실제 모델 정확도·지시 저항성·지연·실비 평가 | T20 |
 
@@ -1069,7 +1069,8 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 항목 | 담당 |
 |---|---|
 | 저장소 청소(만료 `UPLOADING`·고아·보관 기한), 정리 실행에서 `expire_stale(conn, None)` 호출 | T14b: **처리**(5.9) |
-| 추출·재시도·되돌리기 화면, 사용량 표시 | T16(화면)·F-10 |
+| 추출 시작·재시도·되돌리기 화면 | T16: **처리**. 시작 버튼은 `UPLOADED`에서만 보이고 조건 판정은 서버가 한다. 웹 프록시는 응답 헤더를 15초만 기다리므로, 끊긴 시작·재시도는 실패로 단정하지 않고 상태를 다시 읽는다 |
+| 사용량 표시 | F-10 |
 | 예상 토큰 상수·단가 실측 보정, 오류 응답 과금 여부 확인 | T20 |
 | 배포 프록시 요청 시간 제한 확인 | 배포(R01) |
 
@@ -1140,6 +1141,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 필드 | 뜻 |
 |---|---|
 | `item_id`, `item_no` | 품목 |
+| `item_version` | 추천을 계산한 품목의 `version`(T16). 품목 조회(5.7.5)와는 다른 스냅샷이므로, 화면은 지금 품목의 `version`과 같을 때만 추천을 보이고 쓴다 |
 | `decision` | `PRESELECTED` · `CANDIDATES` · `HOLD` · `NO_MATCH` |
 | `preselected_product_id` | `PRESELECTED`일 때만, 그 밖 null |
 | `hold_reasons` | `HOLD`일 때만(그 밖 빈 배열): `barcode_conflict` · `spec_mismatch_only` · `inactive_only` (이 순서) |
@@ -1183,7 +1185,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 | 항목 | 담당 |
 |---|---|
-| 추천 화면, 관리자 확정·변경 | T16 |
+| 추천 화면, 관리자 확정·변경 | T16: 확정·변경 API **처리**(5.12) |
 | 확정 매칭의 학습(마트 라벨·별칭 등록), 공개 때 마트별 상품 매핑 생성 | T17 |
 | 유사 검색(`pg_trgm` 등, 한글 로캘 확인), 짧은 품목명(1~2자)의 부분 일치 과다 — 전체 후보를 가져온 뒤 5개로 자르므로 조회 비용이 후보 수에 따라 늘 수 있다. 정밀도·성능 재검토 | T22 |
 | 이름 키 인덱스(지금은 상품·별칭·라벨 순차 비교 — 품목 500개 × 상품 수가 커지면 `EXPLAIN`으로 확인) | 운영 데이터 규모 확인 때 |
@@ -1254,6 +1256,70 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 실제 키 발급·실호출로 위 미확인 항목 확인, 호출 한도·이용 약관 확인 | T18-F · T27 착수 전 |
 | 수집 실패를 HTTP 200으로 알리는 방식의 재검토(스케줄러가 상태 코드로 판단하려면) | T38 |
 | 외부 호출의 요청 전체 하드 타임아웃(DNS·헤더 수신 포함, 지금은 본문 청크마다 30초 점검뿐 — 5.11.2) | T38·R01 |
+
+## 5.12 검수: 품목 수정·승인·반려, 수집 반려 (T16, 2026-12-22)
+
+> 상태: 구현(2026-12-22, claude-2). 범위: **검수 확정까지**. 승인은 공개가 아니다(BR-005) — 가격 기록·학습(라벨·별칭)·`review_completed_at`·가격 출처 연결은 T17. 구현 `app/modules/review/`, migration `20261225090000_t16_review.sql`(schema 5.7), 테스트 `tests/test_review_rules.py`·`tests/db/test_review_api.py`
+
+### 5.12.1 상태
+
+품목(`items[].status`):
+
+| 지금 | 할 수 있는 것 → 다음 상태 |
+|---|---|
+| `PENDING_REVIEW` | 수정(그대로) · `hold` → `HELD` · `reject` → `REJECTED` · `approve` → `APPROVED` |
+| `HELD` | 수정(그대로) · `reopen` → `PENDING_REVIEW` · `reject` → `REJECTED` · `approve` → `APPROVED` |
+| `REJECTED` · `APPROVED` | `reopen` → `PENDING_REVIEW`만. 값 수정은 되돌린 뒤에(승인한 값 = 관리자가 본 값) |
+
+수집: `PENDING_REVIEW → REJECTED`(수집 반려, **되돌릴 수 없음**). 품목은 수집이 `PENDING_REVIEW`일 때만 바뀐다. 반려해도 품목 상태는 그대로 남으므로, 승인된 품목이라도 수집이 `REJECTED`면 공개 대상이 아니다. 반려한 수집의 이미지는 중복 판정에서 풀린다(마트를 잘못 고른 경우 등 같은 사진을 새 수집으로 다시 올릴 수 있게. 반려한 수집은 공개되지 않으므로 중복 공개는 생기지 않는다).
+
+### 5.12.2 엔드포인트(모두 관리자, `/admin/collections/{collection_id}` 아래)
+
+| 요청 | 본문 | 성공 | 오류 |
+|---|---|---|---|
+| `PATCH /items/{item_id}` | `{version, …바꿀 필드}` | 200 품목 | 404 · 409 `not_reviewable`·`version_mismatch`·`invalid_transition`·`retry` · 422(`inactive` 포함) |
+| `POST /items/{item_id}/hold`·`/reject`·`/reopen` | `{version}` | 200 품목 | 404 · 409 같음 |
+| `POST /items/approve` | `{items: [{item_id, version, product_id}]}` 1~500개, 중복 `item_id` 422 | 200 `{items}`(요청한 품목, `item_no` 순) | 404 · 409(5.12.4) |
+| `POST /reject` | 없음 | 200 추출 상태(5.7.5 모양) | 404 · 409 `not_reviewable`·`retry` |
+
+- 품목 응답은 추출 결과(5.7.5)의 품목과 같은 모양이고 필드가 늘었다: `status`(4종), `version`, `matched_product`(확정 상품 `{id, name, brand, quantity, quantity_unit, pack_count, active}` 또는 null), `approval_errors`(승인을 막는 오류). `GET …/extraction`에도 같이 실린다. `REJECTED` 수집은 `document`·`items`를 읽기용으로 계속 준다(5.7.5의 "`PENDING_REVIEW`일 때만"을 넓힘). `GET …/matches`는 여전히 `PENDING_REVIEW`만
+- `PATCH`: **보낸 필드만** 바꾼다. null은 비움(`matched_product_id: null` = 확정 해제). 바꿀 수 있는 필드는 추출 필드 13개와 `matched_product_id`뿐이다(근거 이미지 불변). 보낸 필드는 관리자가 확인한 값으로 보고 `uncertain_fields`에서 뺀다(값이 같아도). 한 필드의 형식·범위는 가격 입력(5.3)·상품(5.2)과 같은 규칙으로 422, 필드 사이 규칙(유형별 필수·정상가 < 판매가)은 저장하고 `review_errors`로 돌려준다
+- 확정 상품은 상품·상품군·카테고리가 모두 활성이어야 한다. 없거나 비활성이면 422 `inactive`(`["body","matched_product_id"]`). 새 상품은 기존 `POST /admin/products`로 만든 뒤 고른다
+
+### 5.12.3 동시 수정·반복 요청
+
+- `version`은 품목이 바뀔 때마다 DB가 1씩 올린다. 요청이 본 값과 다르면 409 `version_mismatch`이고 아무것도 바꾸지 않는다. 판정 순서는 수집 상태 → 버전 → 품목 상태
+- **같은 상태로의 반복 요청**: 버전이 맞고 이미 그 상태면 200(버전·이력 그대로). 응답을 잃고 옛 버전으로 다시 보내면 409 `version_mismatch` — 다시 읽으면 된다. 버전을 먼저 보는 이유: 그 사이 다른 관리자가 값을 고쳐 승인했다면, 못 본 값을 "승인됨"으로 답하면 안 된다. 수집 반려는 버전이 없고 이미 `REJECTED`면 200
+- 모든 변경은 수집 행을 먼저 `FOR UPDATE`로 잠근다(재시도·되돌리기 5.8, 취소 5.5와 같은 순서). 멱등 키는 쓰지 않는다(새 레코드를 만들지 않는다. 공개는 T17)
+
+### 5.12.4 승인
+
+전부 승인하거나 하나도 바꾸지 않는다. 막히면 409 `CONFLICT`이고 `details`에 **막힌 이유 전부**를 `{loc: ["body","items",<요청 순번>,<필드>], type, item_id}`로 준다: `item_not_found`(이 수집의 품목 아님) · `version_mismatch` · `invalid_transition`(반려한 품목, 이미 승인한 품목에 다른 상품) · `approval_errors`의 type.
+
+`approval_errors` = 아래 전부(비어 있어야 승인 가능, DB도 같은 규칙으로 막는다):
+
+| 막는 것 | 막지 않는 것 |
+|---|---|
+| 5.7.4의 품목 검수 오류 중 바코드를 뺀 전부 | 바코드 오류(`value_error`·`invalid_check_digit`·`restricted_barcode`): 매칭 신호일 뿐 가격에 쓰지 않는다. 저울 라벨처럼 정상인 경우도 있다 |
+| `matched_product_id` `missing`(확정 상품 없음)·`inactive` | 불확실 표시(`uncertain_fields`): 화면이 접힌 행에도 알리고, "모두 선택"은 불확실·보류 품목을 빼고 고른다(하나씩만 체크) |
+| 확정 상품에 규격이 없으면(무게를 재서 파는 신선식품) `quantity`·`quantity_unit` `missing` | 문서 오류(관측 일시·행사 기간), `PROMOTION`의 행사 연결: 공개할 때 본다(T17) |
+
+- **상품 확정과 승인은 한 트랜잭션**이다. `product_id`는 관리자가 화면에서 본 상품(확정 상품 또는 '미리 선택' 추천)이고 필수다. 품목의 확정 상품과 다르면 먼저 확정(이력 `SELECT_PRODUCT`)하고 승인(`APPROVE`)하므로 `version`이 2 오른다. 막히면 확정도 남지 않는다. 서버는 추천을 스스로 고르지 않는다
+- 승인 조건은 저장된 상품이 아니라 요청의 `product_id`로 본다. 상품을 카테고리 → 상품군 → 상품, 같은 표 안에서는 id 순으로 `FOR SHARE`로 잠근 뒤 활성 여부를 읽으므로, 승인 도중 비활성화돼도 409 + 품목별 `inactive`다(`PATCH`의 상품 확정은 422 `inactive` 그대로)
+- 화면은 체크할 때의 `version`·상품을 그대로 보낸다. 다시 읽은 품목의 `version`이나 상품이 체크할 때와 다르면 체크를 푼다
+
+### 5.12.5 이력
+
+모든 변경은 `review_logs`에 관리자·동작·바뀐 필드의 전/후 값을 남긴다(불변). 처음 고칠 때의 "전" 값이 AI 원값이다. 순서는 `seq`로 본다(시각은 한 요청 안에서 같다). 조회 API는 아직 없다.
+
+### 5.12.6 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| 공개: `PENDING_REVIEW` 수집의 `APPROVED` 품목만 `price_records`로, 멱등 키, 공개 뒤 품목·수집 잠금(되돌리기·수집 반려 금지) | T17 |
+| 공개 때 확인할 것: 행사 연결·기간, 관측 일시, 품목 규격 ≠ 상품 규격(`spec_mismatch`), 규격 없는 상품의 단위가 기준 단위와 맞는지, 마트별 상품 활성 | T17 |
+| 확정 매칭 학습(라벨·별칭), `review_completed_at`·`originals_delete_after`(반려한 수집의 보관 기한 포함 — 지금은 null이라 지우지 않는다. 기존 `REJECTED` 소급 포함) | T17 |
+| 검수 이력 조회 | T19(감사 기록) |
 
 ## 6. 상태 확인
 

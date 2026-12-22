@@ -4,7 +4,8 @@
 가능한 값으로 고치지 않는다, 사용자 결정 2026-12-21). 저장된 값에서 매번 계산한다(규칙이 바뀌어도
 저장값은 그대로). 규칙은 가격 입력 검증(price/service.py `_rule_errors`)·상품 규격과 같은 기준이다.
 
-오류는 `{field, type}`. type: `missing`(공개에 필요한 값이 null) · `out_of_range` · `below_sale` ·
+오류는 `{field, type}`. type: `missing`(공개에 필요한 값이 null, 상품명은 공백뿐이어도) ·
+`out_of_range` · `below_sale` ·
 `not_allowed`(그 가격 유형에 쓰지 않는 값) ·
 `unknown_unit` · `invalid_format` · `range`(기간 순서) ·
 바코드 검사 type(`value_error`·`invalid_check_digit`·`restricted_barcode`).
@@ -35,7 +36,8 @@ def item_errors(item: Mapping[str, object]) -> list[ReviewError]:
     kind = item["price_type"]
     sale, regular = item["sale_price"], item["regular_price"]
 
-    if item["product_name"] is None:
+    name = item["product_name"]
+    if name is None or (isinstance(name, str) and not name.strip()):
         errors.append(_err("product_name", "missing"))
     if kind is None:
         errors.append(_err("price_type", "missing"))
@@ -96,6 +98,23 @@ def item_errors(item: Mapping[str, object]) -> list[ReviewError]:
             clean_barcode(barcode)
         except BarcodeError as exc:
             errors.append(_err("barcode", exc.type))
+    return errors
+
+
+def approval_errors(item: Mapping[str, object]) -> list[ReviewError]:
+    """승인을 막는 오류(T16, contract 5.12.4).
+
+    DB도 같은 규칙으로 막는다(collection_items_approved_valid·_quantity·_product_active).
+    바코드 오류는 매칭 신호의 문제일 뿐 가격에 쓰지 않으므로 막지 않는다.
+    """
+    errors = [e for e in item_errors(item) if e["field"] != "barcode"]
+    if item["matched_product_id"] is None:
+        errors.append(_err("matched_product_id", "missing"))
+    elif item["matched_active"] is not True:
+        errors.append(_err("matched_product_id", "inactive"))
+    elif item["matched_quantity"] is None:
+        # 규격 없는 상품(무게를 재서 파는 신선식품)은 품목의 내용량이 가격 규격이 된다
+        errors += [_err(f, "missing") for f in ("quantity", "quantity_unit") if item[f] is None]
     return errors
 
 
