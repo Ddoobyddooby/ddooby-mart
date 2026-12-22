@@ -699,12 +699,17 @@ def collection_in(env: Env, status: str) -> str:
     cid, _ = ready_flyer(env)
     if status == "PROCESSING":
         to_processing(env, cid)
-    elif status in ("PENDING_REVIEW", "FAILED", "REJECTED"):
+    elif status in ("PENDING_REVIEW", "FAILED", "REJECTED", "COMPLETED"):
         with extractor(env, response() if status == "FAILED" else response(item())):
-            assert start(env, cid).status_code == 200
+            started = start(env, cid)
+        assert started.status_code == 200
         if status == "REJECTED":
             assert env.client.post(f"{C}/{cid}/reject").status_code == 200
-        assert status_of(env, cid)[0] == status
+        if status == "COMPLETED":  # 모두 반려하고 완료. 공개한 수집은 test_publish_api
+            refs = [{"item_id": i["id"], "version": i["version"]} for i in started.json()["items"]]
+            r = env.client.post(f"{C}/{cid}/complete", json={"reject_items": refs})
+            assert r.status_code == 200, r.text
+    assert status_of(env, cid)[0] == status  # 새 상태가 늘면 여기서 알려 준다
     return cid
 
 

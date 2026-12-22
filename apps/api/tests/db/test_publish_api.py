@@ -15,6 +15,7 @@ from tests.db.helpers import INTEGRITY, PRIVILEGE, UNIQUE, violates
 from tests.db.test_collection_api import (  # noqa: F401 — 픽스처를 쓴다
     C,
     Env,
+    collection_objects,
     collector,  # pyright: ignore[reportUnusedImport]
     env,  # pyright: ignore[reportUnusedImport]
     err,
@@ -418,6 +419,13 @@ def test_completion_rejects_remaining_items(env: Env, catalog: Catalog) -> None:
         env.client.get(f"{C}/{cid}/matches"),
     ):
         assert err(r) == (409, "CONFLICT", "not_reviewable")
+    # 공개하고 완료한 수집은 취소·확정으로도 바뀌지 않고 사진도 남는다
+    before, objects = env.client.get(f"{C}/{cid}").json(), collection_objects(cid)
+    assert objects
+    for action in ("cancel", "finalize"):
+        r = env.client.post(f"{C}/{cid}/{action}")
+        assert err(r) == (409, "CONFLICT", "not_uploading"), action
+    assert env.client.get(f"{C}/{cid}").json() == before and collection_objects(cid) == objects
     # 공개한 사진은 다시 올릴 수 없다(중복 판정을 풀지 않는다, BR-009)
     images = env.client.get(f"{C}/{cid}").json()["images"]
     assert all(env.image_row(i["id"])["released_at"] is None for i in images)
