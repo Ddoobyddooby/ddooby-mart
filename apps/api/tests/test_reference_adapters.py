@@ -247,7 +247,7 @@ def test_endless_body_is_cut_at_the_size_limit_without_reading_it_all(
     assert KEY not in caplog.text and info.value.__cause__ is None
 
 
-def test_slow_trickle_hits_the_total_deadline(
+def test_slow_body_trickle_is_cut_at_the_body_deadline(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     ticks = itertools.count(0.0, 7.0)  # 청크마다 7초가 지나는 것처럼(단계별 read 20초는 안 넘음)
@@ -259,7 +259,7 @@ def test_slow_trickle_hits_the_total_deadline(
         KcaSource(KEY, streaming(stream)).fetch(FetchParams(DAY, "1"))
 
     assert info.value.code == "timeout"
-    assert stream.closed and stream.sent < 10  # 전체 30초에서 끊는다
+    assert stream.closed and stream.sent < 10  # 본문 청크 점검에서 30초를 넘기면 끊는다
     assert KEY not in caplog.text and "serviceKey" not in caplog.text
 
 
@@ -272,7 +272,9 @@ def test_body_in_many_chunks_under_limits_is_read_whole() -> None:
     assert len(got) == 1 and stream.closed
 
 
-def test_total_deadline_is_well_under_the_running_expiry() -> None:
+def test_body_phase_bound_is_well_under_the_running_expiry() -> None:
+    # 본문 수신 단계만의 상한: 마지막 점검 직후 청크 하나를 read 제한까지 기다릴 수 있다.
+    # DNS·헤더 수신 단계는 이 계산에 들어가지 않는다(요청 전체 하드 타임아웃은 T38·R01)
     worst = provider.TOTAL_SECONDS + (provider.TIMEOUT.read or 0)
     assert worst <= 60 < 10 * 60
 

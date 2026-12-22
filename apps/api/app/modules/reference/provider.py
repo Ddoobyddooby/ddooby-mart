@@ -41,9 +41,12 @@ FailureCode = Literal[
 ]
 
 TIMEOUT = httpx2.Timeout(connect=5.0, read=20.0, write=5.0, pool=5.0)
-# 단계별 제한(TIMEOUT)만으로는 조금씩 계속 흘리는 응답의 전체 시간에 상한이 없다.
-# 요청 전체 상한을 따로 둔다(RUNNING 만료 10분·배포 프록시 제한보다 충분히 짧게).
-# 청크 사이에서 검사하므로 최악은 TOTAL_SECONDS + read(20초)
+# 단계별 제한(TIMEOUT)만으로는 조금씩 계속 흘리는 본문의 수신 시간에 상한이 없다.
+# 그래서 요청 시작부터 잰 시간(TOTAL_SECONDS)을 **본문 청크를 받을 때마다** 검사해 넘으면 끊는다.
+# 이것은 요청 전체의 하드 타임아웃이 아니다: DNS 조회(OS 해석기, httpx 제한 밖)와 응답 헤더 수신
+# (read 20초는 소켓 읽기 한 번 사이의 제한이라 헤더를 조금씩 흘리면 길어질 수 있다)에는 이 상한이
+# 적용되지 않는다. 헤더까지 받은 뒤 첫 청크에서 이미 넘었으면 그때 timeout이 된다.
+# 요청 전체 하드 타임아웃(별도 스레드·프로세스 경계 등)은 T38·R01 후속
 TOTAL_SECONDS = 30.0
 MAX_BODY_BYTES = 5_000_000
 MAX_PRICE_WON = 100_000_000
@@ -110,9 +113,10 @@ def fail(source: Source, code: FailureCode, status: int | None = None) -> Refere
 def http_get(
     source: Source, url: str, params: dict[str, str], transport: httpx2.BaseTransport | None
 ) -> bytes:
-    """GET 한 번. 200이 아니면 실패. 본문은 스트림으로 읽으며 크기(`MAX_BODY_BYTES`)·전체 시간
-    (`TOTAL_SECONDS`)을 넘는 순간 끊는다(넘친 본문을 메모리에 다 올리지 않는다). 예외에 요청 URL이
-    들어 있을 수 있어 잇지 않는다."""
+    """GET 한 번. 200이 아니면 실패. 본문은 스트림으로 읽으며 크기(`MAX_BODY_BYTES`)를 넘거나,
+    청크를 받을 때 요청 시작부터 `TOTAL_SECONDS`가 지났으면 끊는다(넘친 본문을 메모리에 다 올리지
+    않는다). DNS·헤더 수신 단계에는 이 시간 상한이 없다(위 주석). 예외에 요청 URL이 들어 있을 수
+    있어 잇지 않는다."""
     if not url.startswith("https://"):
         raise fail(source, "upstream_error")
     deadline = time.monotonic() + TOTAL_SECONDS
