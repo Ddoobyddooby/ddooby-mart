@@ -3,13 +3,50 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CircleAlert, Clock, LoaderCircle, RefreshCw, RotateCcw, ShieldAlert } from "lucide-react";
+import { ArrowLeft, CircleAlert, Clock, LoaderCircle, RefreshCw, RotateCcw, ScanText, ShieldAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { adminLoginHref } from "@/lib/admin/redirect";
-import { failureView, recoveryFailureText, type Extraction } from "@/lib/admin/review";
-import { createReviewApi } from "@/lib/admin/review-client";
+import type { CallResult } from "@/lib/admin/collections-client";
+import { extractionFailureText, failureView, type Extraction } from "@/lib/admin/review";
+import { createReviewApi, type ReviewApi } from "@/lib/admin/review-client";
 import { cn } from "@/lib/utils";
+
+/** 추출 시작·재시도·되돌리기 공통. 실패해도 상태를 다시 읽는다: 추출이 길어 응답만 끊겼으면 '처리 중'으로 바뀌어 있다. */
+function useExtractionRequest(collectionId: string) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function send(request: (api: ReviewApi) => Promise<CallResult<Extraction>>) {
+    setBusy(true);
+    setError(null);
+    const result = await request(createReviewApi());
+    setBusy(false);
+    if (!result.ok && result.status === 401) return router.push(adminLoginHref(`/admin/collections/${collectionId}`));
+    if (!result.ok) setError(extractionFailureText(result));
+    router.refresh();
+  }
+  return { busy, error, send };
+}
+
+/** 올림 완료 수집의 'AI 추출 시작'. blocked: 저장하지 않은 가림 변경이 있다(시작하면 사라진다). */
+export function StartExtraction({ collectionId, blocked }: { collectionId: string; blocked: boolean }) {
+  const { busy, error, send } = useExtractionRequest(collectionId);
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <Button type="button" disabled={busy || blocked} aria-busy={busy} onClick={() => void send((api) => api.startExtraction(collectionId))}>
+        {busy ? <LoaderCircle aria-hidden className="animate-spin" /> : <ScanText aria-hidden />}
+        {busy ? "추출하는 중…" : "추출 시작"}
+      </Button>
+      {blocked ? <p className="text-sm text-muted-foreground">가림 변경을 저장하거나 버린 뒤 시작할 수 있어요.</p> : null}
+      {error ? (
+        <p role="alert" className="text-sm font-medium text-red-700">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function StateCard({ icon: Icon, tone, title, children, actions, error }: { icon: typeof Clock; tone: "good" | "bad"; title: string; children: React.ReactNode; actions?: React.ReactNode; error?: string | null }) {
   return (
@@ -63,21 +100,9 @@ export function ProcessingState() {
 
 /** 추출 실패. 다시 추출 / 가림 수정으로 되돌리기 / 목록만 — 해당하는 하나만 보인다. */
 export function FailedState({ extraction }: { extraction: Extraction }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, send } = useExtractionRequest(extraction.collection_id);
   const view = failureView(extraction);
-
-  async function recover(action: "retry" | "revert") {
-    setBusy(true);
-    setError(null);
-    const result = await createReviewApi().recover(extraction.collection_id, action, extraction.current_attempt_id);
-    setBusy(false);
-    if (!result.ok && result.status === 401) return router.push(adminLoginHref(`/admin/collections/${extraction.collection_id}`));
-    if (!result.ok) setError(recoveryFailureText(result));
-    // 실패해도 다시 읽는다: 추출이 길어 응답만 끊겼으면 '처리 중'으로 바뀌어 있다
-    router.refresh();
-  }
+  const recover = (action: "retry" | "revert") => send((api) => api.recover(extraction.collection_id, action, extraction.current_attempt_id));
 
   return (
     <StateCard

@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { parseErrorBody } from "./api";
+import { COLLECTION_STATUSES } from "./collections";
 import {
   EMPTY_DRAFT,
   REVIEW_FILTERS,
   approvalBlockers,
   buildPatch,
   canApprove,
+  canStartExtraction,
   errorText,
   failureView,
   fieldApplies,
@@ -17,7 +19,7 @@ import {
   parseExtraction,
   parseMatches,
   preselectedId,
-  recoveryFailureText,
+  extractionFailureText,
   reviewCounts,
   rowKeyAction,
   type FailureReason,
@@ -214,6 +216,30 @@ describe("수정 본문", () => {
   });
 });
 
+describe("추출 시작", () => {
+  it("올림 완료 수집에서만 보인다", () => {
+    expect(COLLECTION_STATUSES.filter(canStartExtraction)).toEqual(["UPLOADED"]);
+  });
+
+  it("기존 시작 경로를 본문 없이 부른다", async () => {
+    const fetchImpl = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => new Response("{}", { status: 409 }));
+    await createReviewApi(fetchImpl).startExtraction(C);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect([init.method, url, init.body]).toEqual(["POST", `/api/v1/admin/collections/${C}/extraction`, undefined]);
+  });
+
+  it("서버가 거절한 이유를 보여 주고, 끊긴 응답은 실패로 단정하지 않는다", () => {
+    const text = (type: string) => extractionFailureText(conflict({ loc: ["body"], type }));
+    expect(text("not_ai_ready")).toContain("가림을 마치지 않은");
+    expect(text("budget_exceeded")).toContain("한도를 넘어");
+    expect(text("attempts_exhausted")).toContain("횟수를 모두");
+    expect(text("not_extractable")).toContain("시작할 수 없는 상태");
+    expect(extractionFailureText({ status: 503, error: { code: "AI_UNAVAILABLE", details: [] } })).toContain("설정이 없어");
+    expect(extractionFailureText({ status: null, error: null })).toContain("이미 진행 중일 수 있으니");
+  });
+});
+
 describe("추출 실패 화면", () => {
   const view = (failure_reason: FailureReason | null, attempts_used = 1) => failureView({ failure_reason, attempts_used, attempts_limit: 3 });
 
@@ -236,9 +262,9 @@ describe("추출 실패 화면", () => {
   });
 
   it("응답이 끊긴 재시도는 실패로 단정하지 않고, 409는 이유를 알린다", () => {
-    expect(recoveryFailureText({ status: 503, error: { code: "SERVICE_UNAVAILABLE", details: [] } })).toContain("이미 진행 중일 수 있으니");
-    expect(recoveryFailureText({ status: 503, error: { code: "AI_UNAVAILABLE", details: [] } })).toContain("설정이 없어");
-    expect(recoveryFailureText(conflict({ loc: ["body", "attempt_id"], type: "attempt_mismatch" }))).toContain("다른 시도");
+    expect(extractionFailureText({ status: 503, error: { code: "SERVICE_UNAVAILABLE", details: [] } })).toContain("이미 진행 중일 수 있으니");
+    expect(extractionFailureText({ status: 503, error: { code: "AI_UNAVAILABLE", details: [] } })).toContain("설정이 없어");
+    expect(extractionFailureText(conflict({ loc: ["body", "attempt_id"], type: "attempt_mismatch" }))).toContain("다른 시도");
   });
 });
 

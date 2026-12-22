@@ -327,7 +327,12 @@ export function failureView(extraction: Pick<Extraction, "failure_reason" | "att
   return { action, title, reason, remaining };
 }
 
-const RECOVERY_TEXT: Record<string, string> = {
+/** '추출 시작'을 보일 상태. 가림·횟수·한도는 서버가 판정하고 거절 이유를 돌려준다(화면에서 다시 판정하지 않는다). */
+export const canStartExtraction = (status: Extraction["status"]): boolean => status === "UPLOADED";
+
+const EXTRACTION_ERROR_TEXT: Record<string, string> = {
+  not_ai_ready: "가림을 마치지 않은 영수증처럼 AI로 보낼 수 없는 사진이 있어요. 사진을 확인한 뒤 다시 시작해 주세요.",
+  not_extractable: "지금은 추출을 시작할 수 없는 상태예요. 최신 상태로 다시 불러왔어요.",
   attempt_mismatch: "그 사이 다른 시도가 있었어요. 최신 상태로 다시 불러왔어요.",
   key_unchanged: "서버의 AI 키가 그대로라 다시 시도할 수 없어요. 키를 바꾼 뒤 눌러 주세요.",
   budget_exceeded: "이번 달 AI 사용 한도를 넘어 추출할 수 없어요.",
@@ -337,13 +342,13 @@ const RECOVERY_TEXT: Record<string, string> = {
   not_revertible: "지금은 되돌릴 수 없는 상태예요.",
 };
 
-/** 재시도·되돌리기 실패 문구. 추출은 프록시 대기 시간(15초)보다 길 수 있어, 끊겨도 실패로 단정하지 않는다. */
-export function recoveryFailureText(result: { status: number | null; error: ApiErrorBody | null }): string {
+/** 시작·재시도·되돌리기 실패 문구. 추출은 프록시 대기 시간(15초)보다 길 수 있어, 끊겨도 실패로 단정하지 않는다. */
+export function extractionFailureText(result: { status: number | null; error: ApiErrorBody | null }): string {
   if (result.status === 403) return "이 계정에는 관리자 권한이 없어요.";
   if (result.status === 404) return "수집을 찾을 수 없어요.";
   if (result.error?.code === "AI_UNAVAILABLE") return "서버에 AI 추출 설정이 없어 지금은 추출할 수 없어요.";
   const type = result.error?.details[0]?.type;
-  if (type && RECOVERY_TEXT[type]) return RECOVERY_TEXT[type];
+  if (type && EXTRACTION_ERROR_TEXT[type]) return EXTRACTION_ERROR_TEXT[type];
   return "처리 결과를 확인하지 못했어요. 이미 진행 중일 수 있으니 새로고침으로 상태를 확인해 주세요.";
 }
 

@@ -5,9 +5,11 @@ import { Download, EyeOff, ShieldAlert, ShieldCheck, ShieldOff } from "lucide-re
 
 import { RedactionEditor } from "@/components/admin/collections/redaction-editor";
 import { useLeaveGuard } from "@/components/admin/collections/use-leave-guard";
+import { StartExtraction } from "@/components/admin/review/extraction-state";
 import { Button } from "@/components/ui/button";
 import { contentHref, formatBytes } from "@/lib/admin/collections";
 import type { AdminCollection, AdminCollectionImage } from "@/lib/admin/collections-types";
+import { canStartExtraction } from "@/lib/admin/review";
 import { switchDecision } from "@/lib/admin/redaction-switch";
 import { aiReadyCount, REDACTION_STATUS_LABELS, redactionStatus, type RedactionStatus } from "@/lib/admin/redaction";
 import { cn } from "@/lib/utils";
@@ -73,6 +75,7 @@ export function RedactionGallery({ collection }: { collection: AdminCollection }
         AI 전송 준비 {ready}/{total}장
         {receipt && ready < total ? <span className="font-normal">· 영수증은 모든 사진의 가림을 마쳐야 해요</span> : null}
       </p>
+      {canStartExtraction(collection.status) ? <StartExtraction collectionId={collection.id} blocked={editingId !== null && (status.dirty || status.busy)} /> : null}
       {pendingTo && !status.busy ? (
         <div role="alertdialog" aria-label="저장하지 않은 변경" className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           <p>저장하지 않은 변경이 있어요. {pendingTo.to === null ? "닫으면" : "다른 사진으로 옮기면"} 그린 상자가 사라져요.</p>

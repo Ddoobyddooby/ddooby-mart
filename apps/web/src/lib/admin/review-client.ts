@@ -16,6 +16,8 @@ export type ReviewApi = {
   /** 전부 승인하거나 하나도 바꾸지 않는다. 승인 = 검수 확정, 공개 아님(BR-005) */
   approve(collectionId: string, items: Pick<ReviewItem, "id" | "version">[]): Promise<CallResult<ReviewItem[]>>;
   rejectCollection(collectionId: string): Promise<CallResult<Extraction>>;
+  /** 추출 시작(UPLOADED → PROCESSING). 본문 없음 */
+  startExtraction(collectionId: string): Promise<CallResult<Extraction>>;
   /** attemptId = 화면이 본 current_attempt_id 그대로(없으면 null). 다르면 409 attempt_mismatch */
   recover(collectionId: string, action: "retry" | "revert", attemptId: string | null): Promise<CallResult<Extraction>>;
 };
@@ -33,6 +35,7 @@ export function createReviewApi(fetchImpl: Parameters<typeof call>[0] = (input, 
         call(fetchImpl, "POST", `/${id}/items/approve`, parseApproved, { items: items.map(({ id: itemId, version }) => ({ id: itemId, version })) } satisfies Schema<"ItemsApprove">),
       ),
     rejectCollection: (id) => guarded([id], () => call(fetchImpl, "POST", `/${id}/reject`, parseExtraction)),
+    startExtraction: (id) => guarded([id], () => call(fetchImpl, "POST", `/${id}/extraction`, parseExtraction)),
     recover: (id, action, attemptId) =>
       guarded([id], () => call(fetchImpl, "POST", `/${id}/extraction/${action}`, parseExtraction, { attempt_id: attemptId } satisfies Schema<"AttemptRef">)),
   };
