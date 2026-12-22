@@ -3,6 +3,7 @@ import type { Schema } from "@ddooby-mart/api-client";
 
 import { BAD_ID, call, type CallResult } from "@/lib/admin/collections-client";
 import { isUuid } from "@/lib/admin/catalog";
+import { parseReviewLogPage, type ReviewLogPage } from "@/lib/admin/review-log";
 import { parseExtraction, parseItem, parseItemList, parseMatches, type ApproveRef, type Extraction, type ItemPatch, type ItemRef, type MatchMap, type PublishBody, type ReviewItem } from "@/lib/admin/review";
 
 export type ItemAction = "hold" | "reject" | "reopen";
@@ -10,6 +11,8 @@ export type ItemAction = "hold" | "reject" | "reopen";
 export type ReviewApi = {
   extraction(collectionId: string): Promise<CallResult<Extraction>>;
   matches(collectionId: string): Promise<CallResult<MatchMap>>;
+  /** 검수 이력(최신순, contract 5.15) */
+  reviewLogs(collectionId: string, cursor?: string): Promise<CallResult<ReviewLogPage>>;
   updateItem(collectionId: string, itemId: string, body: ItemPatch): Promise<CallResult<ReviewItem>>;
   /** 보류·반려·되돌리기. version은 화면이 본 값 */
   transition(collectionId: string, item: Pick<ReviewItem, "id" | "version">, action: ItemAction): Promise<CallResult<ReviewItem>>;
@@ -31,6 +34,7 @@ export function createReviewApi(fetchImpl: Parameters<typeof call>[0] = (input, 
   return {
     extraction: (id) => guarded([id], () => call(fetchImpl, "GET", `/${id}/extraction`, parseExtraction)),
     matches: (id) => guarded([id], () => call(fetchImpl, "GET", `/${id}/matches`, parseMatches)),
+    reviewLogs: (id, cursor) => guarded([id], () => call(fetchImpl, "GET", `/${id}/review-logs?${new URLSearchParams({ limit: "20", ...(cursor ? { cursor } : {}) })}`, parseReviewLogPage)),
     updateItem: (id, itemId, body) => guarded([id, itemId], () => call(fetchImpl, "PATCH", `/${id}/items/${itemId}`, parseItem, body)),
     transition: (id, item, action) =>
       guarded([id, item.id], () => call(fetchImpl, "POST", `/${id}/items/${item.id}/${action}`, parseItem, { version: item.version } satisfies Schema<"ItemVersion">)),
