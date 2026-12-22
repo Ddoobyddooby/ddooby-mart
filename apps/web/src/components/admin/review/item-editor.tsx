@@ -19,6 +19,7 @@ import {
   draftText,
   errorText,
   fieldApplies,
+  fieldChanged,
   fieldText,
   isDirty,
   isOpen,
@@ -54,6 +55,11 @@ const LAYOUT: { field: ItemField; span: string }[] = [
 const DECIMAL_FIELDS: readonly ItemField[] = ["quantity"];
 const NUMBER_FIELDS: readonly ItemField[] = ["pack_count", "sale_price", "regular_price", "buy_count", "free_count", "bundle_quantity", "barcode"];
 
+function savedText(item: ReviewItem, field: ItemField): string {
+  if (field === "price_type" && item.price_type) return PRICE_TYPE_LABELS[item.price_type];
+  return fieldText(item, field).trim() || "없음";
+}
+
 /** 펼친 행: 추출값 수정 + 매칭 추천 + 품목 동작. 승인·반려한 품목은 읽기만 하고 되돌린 뒤 고친다. */
 export function ItemEditor({
   item,
@@ -64,6 +70,7 @@ export function ItemEditor({
   busy,
   onDraft,
   onApply,
+  onDiscard,
   onAction,
 }: {
   item: ReviewItem;
@@ -75,6 +82,7 @@ export function ItemEditor({
   busy: boolean;
   onDraft: (draft: Draft) => void;
   onApply: () => void;
+  onDiscard: () => void;
   onAction: (action: ItemAction) => void;
 }) {
   const id = useId();
@@ -100,13 +108,14 @@ export function ItemEditor({
     const value = draftText(item, draft, name);
     const uncertain = item.uncertain_fields.includes(name);
     const problem = fieldErrors[name];
+    const changed = fieldChanged(item, draft, name);
     const wrong = Boolean(problem) || warnings.some((error) => error.field === name);
     const shared = {
       id: inputId,
       value,
       disabled: locked || busy || (!fieldApplies(name, priceType) && value === ""),
       "aria-invalid": wrong || undefined,
-      "aria-describedby": [problem ? `${inputId}-error` : "", uncertain ? `${inputId}-uncertain` : ""].filter(Boolean).join(" ") || undefined,
+      "aria-describedby": [problem ? `${inputId}-error` : "", changed ? `${inputId}-saved` : "", uncertain ? `${inputId}-uncertain` : ""].filter(Boolean).join(" ") || undefined,
       className: cn("h-9 px-2 text-sm", uncertain && "border-dashed border-amber-700", wrong && "bg-red-50"),
       onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setValue(name, event.target.value),
     };
@@ -130,13 +139,19 @@ export function ItemEditor({
         ) : (
           <Input {...shared} type="text" autoComplete="off" inputMode={DECIMAL_FIELDS.includes(name) ? "decimal" : NUMBER_FIELDS.includes(name) ? "numeric" : undefined} />
         )}
+        {/* 다른 관리자가 먼저 고쳤을 때(409) 비교할 수 있게 지금 저장된 값을 함께 보인다 */}
+        {changed ? (
+          <span id={`${inputId}-saved`} className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            저장된 값: {savedText(item, name)}
+          </span>
+        ) : null}
         {uncertain ? (
           <span id={`${inputId}-uncertain`} className="text-xs text-amber-900">
             {locked ? (
               "AI가 확신하지 못한 값"
             ) : (
               <label className="inline-flex items-center gap-1">
-                <input type="checkbox" className="accent-primary" disabled={busy} checked={draft.confirmed.includes(name) || value.trim() !== fieldText(item, name).trim()} onChange={() => toggleConfirmed(name)} />
+                <input type="checkbox" className="accent-primary" disabled={busy} checked={draft.confirmed.includes(name) || changed} onChange={() => toggleConfirmed(name)} />
                 AI 불확실 · 확인함
               </label>
             )}
@@ -225,6 +240,11 @@ export function ItemEditor({
             <Button type="button" variant="outline" size="sm" className="h-9 text-red-700" disabled={busy} onClick={() => onAction("reject")}>
               반려
             </Button>
+            {dirty ? (
+              <Button type="button" variant="ghost" size="sm" className="h-9" disabled={busy} onClick={onDiscard}>
+                수정 버리기
+              </Button>
+            ) : null}
             <Button type="submit" size="sm" className="h-9" disabled={busy || !dirty}>
               {busy ? <LoaderCircle aria-hidden className="animate-spin" /> : null}
               수정 적용

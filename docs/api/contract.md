@@ -936,7 +936,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 | type | 조건 |
 |---|---|
-| `missing` | `product_name`·`price_type`·`sale_price`가 null(판매가 null = 가격 확정 불가). MULTIBUY의 `buy_count`·`free_count`, BULK의 `bundle_quantity`, MEMBER·CARD의 `condition_description`(공백만도) |
+| `missing` | `product_name`(공백뿐이어도)·`price_type`·`sale_price`가 null(판매가 null = 가격 확정 불가). MULTIBUY의 `buy_count`·`free_count`, BULK의 `bundle_quantity`, MEMBER·CARD의 `condition_description`(공백만도) |
 | `out_of_range` | 금액이 1~99,999,999 밖(판독한 0·음수 포함). `buy_count`·`free_count` 1~99 밖, `bundle_quantity` 2~99 밖, `quantity` ≤ 0, `pack_count` 1~999 밖 |
 | `below_sale` | `regular_price` < `sale_price`(같으면 허용, 판매가가 범위 밖이면 비교하지 않음) |
 | `not_allowed` | MULTIBUY 밖의 `buy_count`·`free_count`, BULK 밖의 `bundle_quantity`, REGULAR의 `condition_description` |
@@ -951,7 +951,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 요청 | 성공 | 오류 |
 |---|---|---|
 | `POST /admin/collections/{id}/extraction` | 200 추출 상태(아래). `PENDING_REVIEW` 또는 `FAILED`(만료·교체된 경우 `PROCESSING`, 5.8) | 404 · 409 `not_extractable`·`not_ai_ready`·`attempts_exhausted`·`budget_exceeded`·`retry` · 503 `AI_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
-| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`가 아니면 `items: []`) | 404 |
+| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`·`REJECTED`가 아니면 `items: []`. 반려한 수집은 읽기용으로 계속 준다, 5.12.2) | 404 |
 
 ```json
 { "collection_id": "…", "status": "PENDING_REVIEW", "failure_reason": null,
@@ -966,7 +966,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 - **조회 일관성**: 후보는 `PENDING_REVIEW` 전이와 같은 트랜잭션에서만 생기고 T13에서 `PENDING_REVIEW`는 끝이므로, 먼저 읽은 상태가 `PENDING_REVIEW`일 때만 후보를 읽는다. 동시에 처리가 끝나도 `PROCESSING` + 완료 후보가 섞여 나오지 않는다
 - 금액(`sale_price`·`regular_price`)은 숫자 문자열(1.1절 `Won`), 범위 밖(0·음수)도 그대로. `quantity`는 `DecimalStr`(모델이 준 실수의 십진 표현, 예 `"120.0"`)
-- `document`는 `PENDING_REVIEW`일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
+- `document`는 `PENDING_REVIEW`·`REJECTED`(5.12.2)일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
 - 수집 목록·상세의 `status`에 `PROCESSING`·`PENDING_REVIEW`·`FAILED`가 추가된다(응답 enum 확장, 7.1절 판정 대상). 목록 `status` 필터도 같다
 - 새 5xx 코드 `AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 등록부에 추가)
 - 기존 엔드포인트 영향: 가리기 PUT·DELETE는 `PROCESSING` 이후 409 `not_redactable`(5.6.4 그대로, DB 트리거도 거부)
@@ -1141,6 +1141,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 필드 | 뜻 |
 |---|---|
 | `item_id`, `item_no` | 품목 |
+| `item_version` | 추천을 계산한 품목의 `version`(T16). 품목 조회(5.7.5)와는 다른 스냅샷이므로, 화면은 지금 품목의 `version`과 같을 때만 추천을 보이고 쓴다 |
 | `decision` | `PRESELECTED` · `CANDIDATES` · `HOLD` · `NO_MATCH` |
 | `preselected_product_id` | `PRESELECTED`일 때만, 그 밖 null |
 | `hold_reasons` | `HOLD`일 때만(그 밖 빈 배열): `barcode_conflict` · `spec_mismatch_only` · `inactive_only` (이 순서) |
@@ -1278,7 +1279,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 |---|---|---|---|
 | `PATCH /items/{item_id}` | `{version, …바꿀 필드}` | 200 품목 | 404 · 409 `not_reviewable`·`version_mismatch`·`invalid_transition`·`retry` · 422(`inactive` 포함) |
 | `POST /items/{item_id}/hold`·`/reject`·`/reopen` | `{version}` | 200 품목 | 404 · 409 같음 |
-| `POST /items/approve` | `{items: [{id, version}]}` 1~500개, 중복 id 422 | 200 `{items}`(요청한 품목, `item_no` 순) | 404 · 409(5.12.4) |
+| `POST /items/approve` | `{items: [{item_id, version, product_id}]}` 1~500개, 중복 `item_id` 422 | 200 `{items}`(요청한 품목, `item_no` 순) | 404 · 409(5.12.4) |
 | `POST /reject` | 없음 | 200 추출 상태(5.7.5 모양) | 404 · 409 `not_reviewable`·`retry` |
 
 - 품목 응답은 추출 결과(5.7.5)의 품목과 같은 모양이고 필드가 늘었다: `status`(4종), `version`, `matched_product`(확정 상품 `{id, name, brand, quantity, quantity_unit, pack_count, active}` 또는 null), `approval_errors`(승인을 막는 오류). `GET …/extraction`에도 같이 실린다. `REJECTED` 수집은 `document`·`items`를 읽기용으로 계속 준다(5.7.5의 "`PENDING_REVIEW`일 때만"을 넓힘). `GET …/matches`는 여전히 `PENDING_REVIEW`만
@@ -1293,17 +1294,19 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 ### 5.12.4 승인
 
-전부 승인하거나 하나도 바꾸지 않는다. 막히면 409 `CONFLICT`이고 `details`에 **막힌 이유 전부**를 `{loc: ["body","items",<요청 순번>,<필드>], type, item_id}`로 준다: `item_not_found`(이 수집의 품목 아님) · `version_mismatch` · `invalid_transition`(반려한 품목) · `approval_errors`의 type.
+전부 승인하거나 하나도 바꾸지 않는다. 막히면 409 `CONFLICT`이고 `details`에 **막힌 이유 전부**를 `{loc: ["body","items",<요청 순번>,<필드>], type, item_id}`로 준다: `item_not_found`(이 수집의 품목 아님) · `version_mismatch` · `invalid_transition`(반려한 품목, 이미 승인한 품목에 다른 상품) · `approval_errors`의 type.
 
 `approval_errors` = 아래 전부(비어 있어야 승인 가능, DB도 같은 규칙으로 막는다):
 
 | 막는 것 | 막지 않는 것 |
 |---|---|
 | 5.7.4의 품목 검수 오류 중 바코드를 뺀 전부 | 바코드 오류(`value_error`·`invalid_check_digit`·`restricted_barcode`): 매칭 신호일 뿐 가격에 쓰지 않는다. 저울 라벨처럼 정상인 경우도 있다 |
-| `matched_product_id` `missing`(확정 상품 없음)·`inactive` | 불확실 표시(`uncertain_fields`): 화면이 알린다 |
+| `matched_product_id` `missing`(확정 상품 없음)·`inactive` | 불확실 표시(`uncertain_fields`): 화면이 접힌 행에도 알리고, "모두 선택"은 불확실·보류 품목을 빼고 고른다(하나씩만 체크) |
 | 확정 상품에 규격이 없으면(무게를 재서 파는 신선식품) `quantity`·`quantity_unit` `missing` | 문서 오류(관측 일시·행사 기간), `PROMOTION`의 행사 연결: 공개할 때 본다(T17) |
 
-검수 화면은 매칭 추천의 '미리 선택' 상품을 승인 직전에 `PATCH`로 확정한 뒤, 받은 `version`으로 승인한다. 관리자가 고른 품목만이고, 승인이 막히면 확정한 상품은 남고 승인된 품목은 없다.
+- **상품 확정과 승인은 한 트랜잭션**이다. `product_id`는 관리자가 화면에서 본 상품(확정 상품 또는 '미리 선택' 추천)이고 필수다. 품목의 확정 상품과 다르면 먼저 확정(이력 `SELECT_PRODUCT`)하고 승인(`APPROVE`)하므로 `version`이 2 오른다. 막히면 확정도 남지 않는다. 서버는 추천을 스스로 고르지 않는다
+- 승인 조건은 저장된 상품이 아니라 요청의 `product_id`로 본다. 상품을 카테고리 → 상품군 → 상품, 같은 표 안에서는 id 순으로 `FOR SHARE`로 잠근 뒤 활성 여부를 읽으므로, 승인 도중 비활성화돼도 409 + 품목별 `inactive`다(`PATCH`의 상품 확정은 422 `inactive` 그대로)
+- 화면은 체크할 때의 `version`·상품을 그대로 보낸다. 다시 읽은 품목의 `version`이나 상품이 체크할 때와 다르면 체크를 푼다
 
 ### 5.12.5 이력
 
@@ -1315,7 +1318,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 |---|---|
 | 공개: `PENDING_REVIEW` 수집의 `APPROVED` 품목만 `price_records`로, 멱등 키, 공개 뒤 품목·수집 잠금(되돌리기·수집 반려 금지) | T17 |
 | 공개 때 확인할 것: 행사 연결·기간, 관측 일시, 품목 규격 ≠ 상품 규격(`spec_mismatch`), 규격 없는 상품의 단위가 기준 단위와 맞는지, 마트별 상품 활성 | T17 |
-| 확정 매칭 학습(라벨·별칭), `review_completed_at`·`originals_delete_after`(반려한 수집의 보관 기한 포함 — 지금은 null이라 지우지 않는다) | T17 |
+| 확정 매칭 학습(라벨·별칭), `review_completed_at`·`originals_delete_after`(반려한 수집의 보관 기한 포함 — 지금은 null이라 지우지 않는다. 기존 `REJECTED` 소급 포함) | T17 |
 | 검수 이력 조회 | T19(감사 기록) |
 
 ## 6. 상태 확인

@@ -57,17 +57,20 @@ class ItemVersion(CreateModel):
     version: Version
 
 
-class ItemRef(ItemVersion):
-    id: uuid.UUID
+class ApproveItem(ItemVersion):
+    item_id: uuid.UUID
+    product_id: uuid.UUID = Field(
+        description="관리자가 화면에서 본 상품. 아직 확정 전이면 승인과 함께 확정한다"
+    )
 
 
 class ItemsApprove(CreateModel):
-    items: list[ItemRef] = Field(min_length=1, max_length=MAX_ITEMS)
+    items: list[ApproveItem] = Field(min_length=1, max_length=MAX_ITEMS)
 
     @field_validator("items")
     @classmethod
-    def _unique(cls, value: list[ItemRef]) -> list[ItemRef]:
-        if len({ref.id for ref in value}) != len(value):
+    def _unique(cls, value: list[ApproveItem]) -> list[ApproveItem]:
+        if len({ref.item_id for ref in value}) != len(value):
             raise ValueError("같은 품목을 두 번 보낼 수 없습니다")
         return value
 

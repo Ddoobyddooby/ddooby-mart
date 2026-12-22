@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.modules.extraction.review import approval_errors
-from app.modules.review.schemas import ItemRef, ItemsApprove, ItemUpdate
+from app.modules.review.schemas import ApproveItem, ItemsApprove, ItemUpdate
 from app.modules.review.service import approval_failures
 
 PRODUCT = uuid.uuid4()
@@ -47,6 +47,8 @@ def row(**changes: Any) -> dict[str, Any]:
     [
         ({}, []),
         ({"barcode": "12345"}, []),  # 바코드 오류는 막지 않는다
+        ({"product_name": ""}, [("product_name", "missing")]),
+        ({"product_name": " \u3000 "}, [("product_name", "missing")]),
         ({"sale_price": None}, [("sale_price", "missing")]),
         ({"sale_price": Decimal(0)}, [("sale_price", "out_of_range")]),
         ({"price_type": None}, [("price_type", "missing")]),
@@ -68,14 +70,45 @@ def test_approval_failures_name_every_blocked_item() -> None:
     stale, rejected, broken = row(version=3), row(status="REJECTED"), row(sale_price=None)
     rows = {r["id"]: r for r in (ok, held, approved, stale, rejected, broken)}
     unknown = uuid.uuid4()
-    refs = [ItemRef(id=i, version=1) for i in (*rows, unknown)]
-    got = [(d.loc, d.type, d.item_id) for d in approval_failures(refs, rows)]
+    products = {PRODUCT: {"active": True, "quantity": Decimal(120)}}
+    refs = [ApproveItem(item_id=i, version=1, product_id=PRODUCT) for i in (*rows, unknown)]
+    got = [(d.loc, d.type, d.item_id) for d in approval_failures(refs, rows, products)]
     assert got == [
         (["body", "items", 3, "version"], "version_mismatch", stale["id"]),
-        (["body", "items", 4, "id"], "invalid_transition", rejected["id"]),
+        (["body", "items", 4, "item_id"], "invalid_transition", rejected["id"]),
         (["body", "items", 5, "sale_price"], "missing", broken["id"]),
-        (["body", "items", 6, "id"], "item_not_found", unknown),
+        (["body", "items", 6, "item_id"], "item_not_found", unknown),
     ]
+
+
+@pytest.mark.parametrize(
+    ("item", "product", "expected"),
+    [
+        # 저장된 상품·활성 여부가 아니라 요청이 고른, 잠근 상품으로 판정한다
+        ({"matched_product_id": None, "matched_active": None}, {"active": True}, []),
+        ({"matched_active": True}, {"active": False}, [("matched_product_id", "inactive")]),
+        ({"matched_active": True}, None, [("matched_product_id", "inactive")]),
+        (
+            {},
+            {"active": True, "quantity": None},
+            [("quantity", "missing"), ("quantity_unit", "missing")],
+        ),
+        ({"status": "APPROVED"}, None, []),
+        (
+            {"status": "APPROVED", "matched_product_id": uuid.uuid4()},
+            {"active": True},
+            [("product_id", "invalid_transition")],
+        ),
+    ],
+)
+def test_approval_uses_requested_product(
+    item: dict[str, Any], product: dict[str, Any] | None, expected: list[tuple[str, str]]
+) -> None:
+    target = row(**item)
+    products = {} if product is None else {PRODUCT: {"quantity": Decimal(120), **product}}
+    refs = [ApproveItem(item_id=target["id"], version=1, product_id=PRODUCT)]
+    got = approval_failures(refs, {target["id"]: target}, products)
+    assert [(d.loc[3], d.type) for d in got] == expected
 
 
 @pytest.mark.parametrize(
@@ -101,7 +134,8 @@ def test_item_update_keeps_only_sent_fields() -> None:
 
 
 def test_approve_rejects_duplicates_and_empty() -> None:
-    ref = {"id": str(uuid.uuid4()), "version": 1}
-    for items in ([], [ref, ref]):
+    ref = {"item_id": str(uuid.uuid4()), "version": 1, "product_id": str(PRODUCT)}
+    no_product = {k: v for k, v in ref.items() if k != "product_id"}
+    for items in ([], [ref, ref], [no_product]):
         with pytest.raises(ValidationError):
             ItemsApprove.model_validate({"items": items})

@@ -11,13 +11,14 @@ from typing import Literal
 from app.core.errors import DEFAULT_MESSAGES, AppError, ErrorDetail
 from app.db.connection import Conn, Row
 from app.db.integrity import integrity_errors, transient_errors
+from app.db.locks import lock_products
 from app.modules.admin.actor import admin_id
 from app.modules.admin.repository import AdminUser
 from app.modules.extraction import repository as extraction
 from app.modules.extraction import review
 from app.modules.extraction.service import item_view, not_found, read_snapshot
 from app.modules.review import repository
-from app.modules.review.schemas import ItemRef, ItemUpdate
+from app.modules.review.schemas import ApproveItem, ItemUpdate
 
 Action = Literal["hold", "reject", "reopen"]
 
@@ -124,8 +125,13 @@ def transition(
         return item_view(row)
 
 
-def approval_failures(refs: list[ItemRef], rows: dict[uuid.UUID, Row]) -> list[ErrorDetail]:
-    """승인할 수 없는 이유 전부(품목마다 0개 이상). 비어 있으면 모두 승인할 수 있다."""
+def approval_failures(
+    refs: list[ApproveItem], rows: dict[uuid.UUID, Row], products: dict[uuid.UUID, Row]
+) -> list[ErrorDetail]:
+    """승인할 수 없는 이유 전부(품목마다 0개 이상). 비어 있으면 모두 승인할 수 있다.
+
+    상품은 품목에 저장된 것이 아니라 요청이 고른 것으로 본다(products = 잠근 상품).
+    """
     failures: list[ErrorDetail] = []
 
     def fail(index: int, field: str, kind: str, message: str) -> None:
@@ -134,36 +140,57 @@ def approval_failures(refs: list[ItemRef], rows: dict[uuid.UUID, Row]) -> list[E
                 loc=["body", "items", index, field],
                 message=message,
                 type=kind,
-                item_id=refs[index].id,
+                item_id=refs[index].item_id,
             )
         )
 
     for index, ref in enumerate(refs):
-        row = rows.get(ref.id)
+        row = rows.get(ref.item_id)
         if row is None:
-            fail(index, "id", "item_not_found", "이 수집의 품목이 아닙니다.")
+            fail(index, "item_id", "item_not_found", "이 수집의 품목이 아닙니다.")
         elif row["version"] != ref.version:
             fail(index, "version", "version_mismatch", VERSION_MESSAGE)
         elif row["status"] == "REJECTED":
-            fail(index, "id", "invalid_transition", "반려한 품목은 되돌린 뒤 승인할 수 있습니다.")
-        elif row["status"] != "APPROVED":
-            for error in review.approval_errors(row):
+            message = "반려한 품목은 되돌린 뒤 승인할 수 있습니다."
+            fail(index, "item_id", "invalid_transition", message)
+        elif row["status"] == "APPROVED":
+            if row["matched_product_id"] != ref.product_id:
+                message = "승인한 품목의 상품은 되돌린 뒤 바꿀 수 있습니다."
+                fail(index, "product_id", "invalid_transition", message)
+        else:
+            product = products.get(ref.product_id)
+            chosen = {
+                **row,
+                "matched_product_id": ref.product_id,
+                "matched_active": product is not None and product["active"],
+                "matched_quantity": product and product["quantity"],
+            }
+            for error in review.approval_errors(chosen):
                 fail(index, error["field"], error["type"], "승인하기 전에 고쳐야 하는 값입니다.")
     return failures
 
 
 def approve(
-    conn: Conn, admin: AdminUser, collection_id: uuid.UUID, refs: list[ItemRef]
+    conn: Conn, admin: AdminUser, collection_id: uuid.UUID, refs: list[ApproveItem]
 ) -> dict[str, object]:
-    """전부 승인하거나 하나도 바꾸지 않는다."""
-    ids = [ref.id for ref in refs]
+    """관리자가 본 상품을 확정하고 승인한다. 전부 하거나 하나도 바꾸지 않는다."""
+    ids = [ref.item_id for ref in refs]
     with transient_errors(), integrity_errors(), conn.transaction():
         actor = admin_id(conn, admin)
         _require_reviewable(_lock(conn, collection_id))
         rows = {row["id"]: row for row in extraction.items(conn, collection_id, ids)}
-        failures = approval_failures(refs, rows)
+        # 판정부터 커밋까지 상품이 비활성으로 바뀌지 않게 잠근 뒤 활성 여부를 읽는다
+        products = lock_products(conn, {ref.product_id for ref in refs})
+        failures = approval_failures(refs, rows, products)
         if failures:
             raise _conflict(*failures)
+        choices = [
+            (ref.item_id, ref.product_id)
+            for ref in refs
+            if rows[ref.item_id]["matched_product_id"] != ref.product_id
+        ]
+        if choices:
+            repository.select_products(conn, actor, choices)
         pending = [row["id"] for row in rows.values() if row["status"] != "APPROVED"]
         if pending:
             repository.update_items(conn, pending, actor, {"status": "APPROVED"})

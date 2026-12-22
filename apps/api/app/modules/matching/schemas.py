@@ -32,6 +32,9 @@ class MatchCandidate(BaseModel):
 class ItemMatch(BaseModel):
     item_id: uuid.UUID
     item_no: int
+    item_version: int = Field(
+        description="추천을 계산한 품목 version. 지금 품목과 다르면 낡은 추천이다(쓰지 않는다)"
+    )
     decision: Decision
     preselected_product_id: uuid.UUID | None = Field(description="PRESELECTED일 때만")
     hold_reasons: list[HoldReason] = Field(description="HOLD일 때만(그 밖에는 빈 배열)")

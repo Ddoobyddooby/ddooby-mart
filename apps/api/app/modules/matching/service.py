@@ -79,6 +79,7 @@ def matches(conn: Conn, collection_id: uuid.UUID) -> dict[str, object]:
             {
                 "item_id": row["id"],
                 "item_no": row["item_no"],
+                "item_version": row["version"],
                 "decision": result.decision,
                 "preselected_product_id": result.preselected,
                 "hold_reasons": list(result.hold_reasons),

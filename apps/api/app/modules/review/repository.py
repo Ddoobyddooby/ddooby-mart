@@ -20,6 +20,17 @@ def update_items(
     )
 
 
+def select_products(
+    conn: Conn, admin: uuid.UUID, choices: list[tuple[uuid.UUID, uuid.UUID]]
+) -> None:
+    """(품목, 상품) 확정. 상태 변경과는 다른 UPDATE여야 한다(DB 규칙·이력이 둘을 나눈다)."""
+    conn.execute(
+        "update app.collection_items i set matched_product_id = t.product_id, reviewed_by = %s"
+        " from unnest(%s::uuid[], %s::uuid[]) as t(item_id, product_id) where i.id = t.item_id",
+        (admin, [item for item, _ in choices], [product for _, product in choices]),
+    )
+
+
 def reject_collection(conn: Conn, collection_id: uuid.UUID, admin: uuid.UUID) -> None:
     conn.execute(
         "update app.collections set status = 'REJECTED'"

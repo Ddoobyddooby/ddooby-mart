@@ -275,7 +275,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 품목 승인(부분·일괄, 전부 아니면 전무. 공개가 아니다, T16) */
+        /** 품목 상품 확정·승인(부분·일괄, 전부 아니면 전무. 공개가 아니다, T16) */
         post: operations["admin_approve_items_api_v1_admin_collections__collection_id__items_approve_post"];
         delete?: never;
         options?: never;
@@ -1083,6 +1083,25 @@ export interface components {
              * Format: uuid
              */
             id: string;
+        };
+        /** ApproveItem */
+        ApproveItem: {
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             * @description 관리자가 화면에서 본 상품. 아직 확정 전이면 승인과 함께 확정한다
+             */
+            product_id: string;
+            /**
+             * Version
+             * @description 화면이 본 품목 version. 다르면 409
+             */
+            version: number;
         };
         /** ApprovedItems */
         ApprovedItems: {
@@ -2048,23 +2067,15 @@ export interface components {
             /** Item No */
             item_no: number;
             /**
+             * Item Version
+             * @description 추천을 계산한 품목 version. 지금 품목과 다르면 낡은 추천이다(쓰지 않는다)
+             */
+            item_version: number;
+            /**
              * Preselected Product Id
              * @description PRESELECTED일 때만
              */
             preselected_product_id: string | null;
-        };
-        /** ItemRef */
-        ItemRef: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /**
-             * Version
-             * @description 화면이 본 품목 version. 다르면 409
-             */
-            version: number;
         };
         /**
          * ItemUpdate
@@ -2119,7 +2130,7 @@ export interface components {
         /** ItemsApprove */
         ItemsApprove: {
             /** Items */
-            items: components["schemas"]["ItemRef"][];
+            items: components["schemas"]["ApproveItem"][];
         };
         /** LiveResponse */
         LiveResponse: {

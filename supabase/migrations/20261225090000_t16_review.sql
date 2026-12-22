@@ -214,7 +214,7 @@ alter table app.collection_items
   -- NULL 비교가 CHECK를 통과하지 않게 전체를 is true로 본다
   add constraint collection_items_approved_valid check (status <> 'APPROVED' or (
     matched_product_id is not null
-    and product_name is not null
+    and app.clean_text(product_name) is not null
     and price_type is not null
     and sale_price between 1 and 99999999
     and (regular_price is null or regular_price between sale_price and 99999999)

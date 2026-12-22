@@ -55,7 +55,7 @@ export function parseMatches(raw: unknown): MatchMap | null {
   if (!isRecord(raw) || !Array.isArray(raw.items)) return null;
   const out: Record<string, ItemMatch> = {};
   for (const entry of raw.items) {
-    if (!isRecord(entry) || !isUuid(entry.item_id) || !Array.isArray(entry.candidates) || !Array.isArray(entry.hold_reasons)) return null;
+    if (!isRecord(entry) || !isUuid(entry.item_id) || !Number.isInteger(entry.item_version) || !Array.isArray(entry.candidates) || !Array.isArray(entry.hold_reasons)) return null;
     out[entry.item_id] = entry as unknown as ItemMatch;
   }
   return out;
@@ -141,6 +141,15 @@ export function refOfProduct(product: Product): ProductRef {
 /** 아직 결정하지 않은 품목(검수 대기·보류). 승인·반려한 품목은 되돌린 뒤에만 바뀐다. */
 export const isOpen = (item: ReviewItem) => item.status === "PENDING_REVIEW" || item.status === "HELD";
 
+/**
+ * 이 품목의 추천. 품목과 추천은 따로 조회하므로 계산한 version이 지금 품목과 같을 때만 쓴다
+ * (다르면 옛 값으로 고른 상품을 새 값에 확정하게 된다).
+ */
+export function matchOf(item: ReviewItem, matches: MatchMap | null): ItemMatch | undefined {
+  const match = matches?.[item.id];
+  return match?.item_version === item.version ? match : undefined;
+}
+
 /** 남은 매칭 판정. 상품을 확정했거나 승인·반려한 품목은 할 일이 없으므로 null. */
 export function openDecision(item: ReviewItem, match: ItemMatch | undefined): ItemMatch["decision"] | null {
   return isOpen(item) && item.matched_product === null ? (match?.decision ?? null) : null;
@@ -191,6 +200,37 @@ export function canApprove(item: ReviewItem, match: ItemMatch | undefined, dirty
   return isOpen(item) && !dirty && approvalBlockers(item, match).length === 0;
 }
 
+/** 승인하면 확정될 상품: 이미 확정한 상품 또는 '미리 선택'. */
+export function approvalProductId(item: ReviewItem, match: ItemMatch | undefined): string | null {
+  return item.matched_product?.id ?? preselectedId(item, match);
+}
+
+/** '모두 선택'이 고르는 품목. 보류했거나 AI가 확신하지 못한 품목은 관리자가 하나씩 보고 체크한다. */
+export function canBulkSelect(item: ReviewItem, match: ItemMatch | undefined, dirty: boolean): boolean {
+  return item.status === "PENDING_REVIEW" && item.uncertain_fields.length === 0 && canApprove(item, match, dirty);
+}
+
+export type ApproveRef = Schema<"ApproveItem">;
+/** 품목 id → 체크할 때 본 version·상품. 승인은 이 값을 그대로 보낸다. */
+export type Checks = Readonly<Record<string, ApproveRef>>;
+
+export function withCheck(checks: Checks, item: ReviewItem, match: ItemMatch | undefined, on: boolean): Checks {
+  const next = { ...checks };
+  delete next[item.id];
+  const productId = approvalProductId(item, match);
+  if (on && productId !== null) next[item.id] = { item_id: item.id, version: item.version, product_id: productId };
+  return next;
+}
+
+/** 품목·추천이 바뀐 뒤: version이나 상품이 체크할 때와 다르면 체크를 푼다(필터로 가려진 품목도). */
+export function keepChecks(checks: Checks, items: ReviewItem[], matches: MatchMap | null): Checks {
+  const same = items.filter((item) => {
+    const check = checks[item.id];
+    return check && check.version === item.version && check.product_id === approvalProductId(item, matchOf(item, matches));
+  });
+  return Object.fromEntries(same.map((item) => [item.id, checks[item.id]!]));
+}
+
 // ───────────────────────────── 수정 ─────────────────────────────
 
 /** 아직 적용하지 않은 수정. confirmed: 값은 그대로지만 원본과 맞다고 확인한 불확실 필드. product null = 확정 해제 */
@@ -210,8 +250,12 @@ export function fieldApplies(field: ItemField, priceType: string): boolean {
 
 const INTEGER_FIELDS: readonly ItemField[] = ["pack_count", "buy_count", "free_count", "bundle_quantity"];
 
+/** 초안이 지금 저장된 값과 다른 칸인지. */
+export const fieldChanged = (item: ReviewItem, draft: Draft, field: ItemField): boolean => draftText(item, draft, field).trim() !== fieldText(item, field).trim();
+
+/** 확인 표시는 아직 불확실한 칸에만 뜻이 있다(다른 관리자가 이미 고쳤으면 못 본 값을 확인한 것이 된다). */
 function changedFields(item: ReviewItem, draft: Draft): ItemField[] {
-  return ITEM_FIELDS.filter((field) => draft.confirmed.includes(field) || draftText(item, draft, field).trim() !== fieldText(item, field).trim());
+  return ITEM_FIELDS.filter((field) => (draft.confirmed.includes(field) && item.uncertain_fields.includes(field)) || fieldChanged(item, draft, field));
 }
 
 export function isDirty(item: ReviewItem, draft: Draft | undefined): boolean {

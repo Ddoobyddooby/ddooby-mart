@@ -1,6 +1,8 @@
 # ruff: noqa: F811 — T11·T15 픽스처(collector·env·catalog)를 가져와 같은 이름의 인자로 쓴다
 """검수(품목 수정·보류·반려·승인, 수집 반려)를 실제 DB로 확인 (T16, docs/api/contract.md 5.12절)."""
 
+import threading
+import time
 import uuid
 from typing import Any, LiteralString, cast
 
@@ -46,8 +48,15 @@ def act(env: Env, cid: str, it: dict[str, Any], action: str) -> httpx2.Response:
     return env.client.post(f"{C}/{cid}/items/{it['id']}/{action}", json={"version": it["version"]})
 
 
-def approve(env: Env, cid: str, *its: dict[str, Any]) -> httpx2.Response:
-    refs = [{"id": it["id"], "version": it["version"]} for it in its]
+def approve(
+    env: Env, cid: str, *its: dict[str, Any], product: uuid.UUID | None = None
+) -> httpx2.Response:
+    """product를 주지 않으면 이미 확정한 상품으로(없으면 없는 상품 id) 승인한다."""
+
+    def seen(it: dict[str, Any]) -> str:
+        return str(product or (it["matched_product"] or {"id": uuid.uuid4()})["id"])
+
+    refs = [{"item_id": it["id"], "version": it["version"], "product_id": seen(it)} for it in its]
     return env.client.post(f"{C}/{cid}/items/approve", json={"items": refs})
 
 
@@ -186,6 +195,85 @@ def test_bulk_approve_is_all_or_nothing(env: Env, catalog: Catalog) -> None:
     assert err(approve(env, str(uuid.uuid4()), first))[0] == 404
 
 
+def test_approve_selects_seen_product_in_one_transaction(env: Env, catalog: Catalog) -> None:
+    cid = reviewed(env, item(), item(sale_price=None))
+    good, bad = items(env, cid)
+    product = catalog.ids["알파"]
+    # 형제 품목이 막히면 상품 확정도 남지 않는다
+    r = approve(env, cid, good, bad, product=product)
+    assert r.status_code == 409
+    assert [(d["item_id"], d["loc"][3]) for d in r.json()["error"]["details"]] == [
+        (bad["id"], "sale_price")
+    ]
+    assert items(env, cid) == [good, bad] and logs(env, cid) == []
+
+    (done,) = ok(approve(env, cid, good, product=product))["items"]
+    assert done["status"] == "APPROVED" and done["version"] == 3
+    assert done["matched_product"]["id"] == str(product)
+    assert [g[0] for g in logs(env, cid)] == ["SELECT_PRODUCT", "APPROVE"]
+    # 승인한 품목의 상품은 승인 요청으로 바뀌지 않는다
+    r = approve(env, cid, done, product=catalog.ids["델타"])
+    assert err(r) == (409, "CONFLICT", "invalid_transition")
+    assert err(approve(env, cid, bad, product=uuid.uuid4()))[0] == 409
+
+
+def test_matches_carry_item_version(env: Env, catalog: Catalog) -> None:
+    cid = reviewed(env, item(), item())
+    first, _ = items(env, cid)
+    ok(patch(env, cid, first, brand="농심"))
+    got = ok(env.client.get(f"{C}/{cid}/matches"))["items"]
+    assert [(m["item_id"], m["item_version"]) for m in got] == [
+        (it["id"], it["version"]) for it in items(env, cid)
+    ]
+    assert [m["item_version"] for m in got] == [2, 1]
+
+
+DEACTIVATE: dict[str, LiteralString] = {
+    "product": "update app.products set active = false where id = %s",
+    "group": "update app.product_groups set active = false"
+    " where id = (select group_id from app.products where id = %s)",
+    "category": "update app.categories set active = false where id = (select g.category_id"
+    " from app.products p join app.product_groups g on g.id = p.group_id where p.id = %s)",
+}
+
+
+@pytest.mark.parametrize("level", list(DEACTIVATE))
+def test_deactivation_during_approval_reports_items(env: Env, catalog: Catalog, level: str) -> None:
+    """비활성화가 먼저 잠그고 승인이 기다린다 → 커밋된 값으로 다시 읽어 409 + 품목 상세."""
+    cid = reviewed(env, item(), item(sale_price=None))
+    its = items(env, cid)
+    product = catalog.ids["델타"]
+    result: list[httpx2.Response] = []
+    thread = threading.Thread(
+        target=lambda: result.append(approve(env, cid, *its, product=product))
+    )
+    with env.migration_connect() as holder, env.migration_connect() as observer:
+        observer.autocommit = True
+        holder.execute(DEACTIVATE[level], (product,))
+        thread.start()
+        try:
+            deadline = time.monotonic() + 10
+            blocked = None
+            while blocked is None and time.monotonic() < deadline:
+                blocked = observer.execute(
+                    "select 1 from pg_stat_activity where %s = any(pg_blocking_pids(pid))",
+                    (holder.info.backend_pid,),
+                ).fetchone()
+                time.sleep(0.01)
+        finally:
+            holder.commit()
+            thread.join(timeout=20)
+        assert blocked is not None, "승인이 비활성화를 기다리지 않았다"
+    (r,) = result
+    assert r.status_code == 409, r.text
+    assert [(d["loc"], d["type"], d["item_id"]) for d in r.json()["error"]["details"]] == [
+        (["body", "items", 0, "matched_product_id"], "inactive", its[0]["id"]),
+        (["body", "items", 1, "sale_price"], "missing", its[1]["id"]),
+        (["body", "items", 1, "matched_product_id"], "inactive", its[1]["id"]),
+    ]
+    assert items(env, cid) == its and logs(env, cid) == []
+
+
 def test_product_deactivated_before_approval(env: Env, catalog: Catalog) -> None:
     cid = reviewed(env, item())
     product = catalog.ids["델타"]
@@ -206,6 +294,8 @@ def test_product_deactivated_before_approval(env: Env, catalog: Catalog) -> None
 VARIANTS: list[dict[str, Any]] = [
     {},
     {"product_name": None},
+    {"product_name": ""},
+    {"product_name": " \u3000 "},
     {"price_type": None},
     {"sale_price": None},
     {"sale_price": 0},

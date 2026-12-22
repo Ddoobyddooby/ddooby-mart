@@ -4,7 +4,8 @@
 가능한 값으로 고치지 않는다, 사용자 결정 2026-12-21). 저장된 값에서 매번 계산한다(규칙이 바뀌어도
 저장값은 그대로). 규칙은 가격 입력 검증(price/service.py `_rule_errors`)·상품 규격과 같은 기준이다.
 
-오류는 `{field, type}`. type: `missing`(공개에 필요한 값이 null) · `out_of_range` · `below_sale` ·
+오류는 `{field, type}`. type: `missing`(공개에 필요한 값이 null, 상품명은 공백뿐이어도) ·
+`out_of_range` · `below_sale` ·
 `not_allowed`(그 가격 유형에 쓰지 않는 값) ·
 `unknown_unit` · `invalid_format` · `range`(기간 순서) ·
 바코드 검사 type(`value_error`·`invalid_check_digit`·`restricted_barcode`).
@@ -35,7 +36,8 @@ def item_errors(item: Mapping[str, object]) -> list[ReviewError]:
     kind = item["price_type"]
     sale, regular = item["sale_price"], item["regular_price"]
 
-    if item["product_name"] is None:
+    name = item["product_name"]
+    if name is None or (isinstance(name, str) and not name.strip()):
         errors.append(_err("product_name", "missing"))
     if kind is None:
         errors.append(_err("price_type", "missing"))

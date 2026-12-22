@@ -6,15 +6,20 @@ import {
   EMPTY_DRAFT,
   REVIEW_FILTERS,
   approvalBlockers,
+  approvalProductId,
   buildPatch,
   canApprove,
+  canBulkSelect,
   canStartExtraction,
   errorText,
   failureView,
   fieldApplies,
+  fieldChanged,
   inFilter,
   isDirty,
+  keepChecks,
   mapReviewFailure,
+  matchOf,
   openDecision,
   parseExtraction,
   parseMatches,
@@ -22,12 +27,13 @@ import {
   extractionFailureText,
   reviewCounts,
   rowKeyAction,
+  withCheck,
   type FailureReason,
   type ItemMatch,
   type ProductRef,
   type ReviewItem,
 } from "./review";
-import { approveWithPreselected, createReviewApi } from "./review-client";
+import { createReviewApi } from "./review-client";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const C = uuid(900);
@@ -43,7 +49,7 @@ function item(n: number, over: Partial<ReviewItem> = {}): ReviewItem {
   };
 }
 function match(n: number, decision: ItemMatch["decision"], over: Partial<ItemMatch> = {}): ItemMatch {
-  return { item_id: uuid(n), item_no: n, decision, preselected_product_id: decision === "PRESELECTED" ? P : null, hold_reasons: [], barcode_excluded: null, candidates: [], ...over };
+  return { item_id: uuid(n), item_no: n, item_version: 1, decision, preselected_product_id: decision === "PRESELECTED" ? P : null, hold_reasons: [], barcode_excluded: null, candidates: [], ...over };
 }
 const filtersOf = (target: ReviewItem, recommendation?: ItemMatch) => REVIEW_FILTERS.filter((name) => inFilter(name, target, recommendation));
 const conflict = (...details: unknown[]) => ({ status: 409, error: parseErrorBody({ error: { code: "CONFLICT", details } }) });
@@ -97,6 +103,81 @@ describe("승인 가능 여부", () => {
   });
 });
 
+describe("모두 선택", () => {
+  it("검수 대기이고 확실한 품목만 고른다. 보류·불확실 품목은 하나씩만 체크할 수 있다", () => {
+    const ready = item(1, { matched_product: product, approval_errors: [] });
+    const held = { ...ready, status: "HELD" as const };
+    const uncertain = item(1, { uncertain_fields: ["sale_price"] });
+    expect(canBulkSelect(ready, undefined, false)).toBe(true);
+    expect(canBulkSelect(item(1), match(1, "PRESELECTED"), false)).toBe(true);
+    expect([canBulkSelect(held, undefined, false), canApprove(held, undefined, false)]).toEqual([false, true]);
+    expect([canBulkSelect(uncertain, match(1, "PRESELECTED"), false), canApprove(uncertain, match(1, "PRESELECTED"), false)]).toEqual([false, true]);
+    expect(canBulkSelect(ready, undefined, true)).toBe(false);
+  });
+});
+
+describe("추천과 품목의 version (리뷰 S1-1)", () => {
+  it("늦게 온 옛 추천은 새 품목에 쓰지 않고, 다시 받은 추천만 쓴다", async () => {
+    // 추천은 v1에서 계산됐지만 응답이 늦고, 그 사이 품목은 v2로 바뀌어 먼저 도착한다
+    let current = match(1, "PRESELECTED", { item_version: 1 });
+    let release = () => {};
+    const delayed = new Promise<void>((resolve) => (release = resolve));
+    const api = createReviewApi(async (url) => {
+      if (!url.endsWith("/matches")) return new Response(JSON.stringify({ collection_id: C, status: "PENDING_REVIEW", attempts_used: 1, attempts_limit: 3, current_attempt_id: null, items: [item(1, { version: 2 })] }));
+      const body = JSON.stringify({ items: [current] });
+      await delayed;
+      return new Response(body);
+    });
+    const load = async () => {
+      const [extraction, matches] = await Promise.all([api.extraction(C).finally(release), api.matches(C)]);
+      if (!extraction.ok || !matches.ok) throw new Error("응답 모양이 다르다");
+      return { target: extraction.data.items[0]!, matches: matches.data };
+    };
+
+    const stale = await load();
+    expect(matchOf(stale.target, stale.matches)).toBeUndefined();
+    expect(canApprove(stale.target, matchOf(stale.target, stale.matches), false)).toBe(false);
+    expect(withCheck({}, stale.target, matchOf(stale.target, stale.matches), true)).toEqual({});
+
+    current = match(1, "PRESELECTED", { item_version: 2, preselected_product_id: uuid(501) });
+    const fresh = await load();
+    expect(approvalProductId(fresh.target, matchOf(fresh.target, fresh.matches))).toBe(uuid(501));
+  });
+});
+
+describe("체크 유지 (리뷰 S1-2)", () => {
+  const ready = (n: number, over: Partial<ReviewItem> = {}) => item(n, { matched_product: product, approval_errors: [], ...over });
+  const preselect = (n: number, productId = P, version = 1) => match(n, "PRESELECTED", { preselected_product_id: productId, item_version: version });
+  const checks = withCheck(withCheck(withCheck({}, ready(1), undefined, true), ready(2), undefined, true), item(3), preselect(3), true);
+  const matches = { [uuid(3)]: preselect(3) };
+
+  it("바뀐 것이 없으면 유지한다", () => {
+    expect(keepChecks(checks, [ready(1), ready(2), item(3)], matches)).toEqual(checks);
+  });
+
+  it("가격·상태가 바뀌어 version이 오른 품목은 필터에 가려져 있어도 푼다(409 뒤 다시 승인해도 보내지 않는다)", () => {
+    const changed = ready(1, { version: 2, sale_price: "9900" });
+    expect(filtersOf(changed)).not.toContain("preselected");
+    const next = keepChecks(checks, [changed, ready(2, { version: 2, status: "HELD" }), item(3)], matches);
+    expect(Object.keys(next)).toEqual([uuid(3)]);
+  });
+
+  it("version이 같아도 추천 상품만 바뀌거나 추천을 잃으면 푼다", () => {
+    const items = [ready(1), ready(2), item(3)];
+    for (const next of [{ [uuid(3)]: preselect(3, uuid(501)) }, { [uuid(3)]: match(3, "CANDIDATES") }, null]) {
+      expect(Object.keys(keepChecks(checks, items, next))).toEqual([uuid(1), uuid(2)]);
+    }
+  });
+
+  it("한 번 풀린 체크는 값이 되돌아와도 살아나지 않고, 다시 체크하면 새 값을 보낸다", () => {
+    const other = { [uuid(3)]: preselect(3, uuid(501)) };
+    const dropped = keepChecks(checks, [item(3)], other);
+    expect(keepChecks(dropped, [item(3)], matches)).toEqual({});
+    expect(withCheck(dropped, item(3), other[uuid(3)], true)).toEqual({ [uuid(3)]: { item_id: uuid(3), version: 1, product_id: uuid(501) } });
+    expect(withCheck(checks, ready(1), undefined, false)).not.toHaveProperty(uuid(1));
+  });
+});
+
 describe("부분 승인 요청", () => {
   function server(respond: (url: string, body: Record<string, unknown>) => { status?: number; body: unknown }) {
     const calls: { method: string; url: string; body: Record<string, unknown> }[] = [];
@@ -109,31 +190,19 @@ describe("부분 승인 요청", () => {
     return { api, calls };
   }
 
-  it("고른 품목의 id·version만 보내고, 미리 선택은 먼저 확정해 새 version으로 승인한다", async () => {
-    const confirmed = item(1, { matched_product: product, approval_errors: [], version: 4 });
+  it("체크할 때 본 version·상품을 한 요청으로 보낸다", async () => {
+    const confirmed = item(1, { matched_product: { ...product, id: uuid(501) }, approval_errors: [], version: 4 });
     const suggested = item(2, { version: 7 });
-    const { api, calls } = server((url) => (url.endsWith("/approve") ? { body: { items: [{ ...confirmed, status: "APPROVED", version: 5 }, { ...suggested, status: "APPROVED", version: 9 }] } } : { body: { ...suggested, matched_product: product, version: 8 } }));
-    const outcome = await approveWithPreselected(api, C, [
-      { item: confirmed, preselected: null },
-      { item: suggested, preselected: P },
-    ]);
+    const checks = withCheck(withCheck({}, confirmed, undefined, true), suggested, match(2, "PRESELECTED", { item_version: 7 }), true);
+    const { api, calls } = server(() => ({ body: { items: [{ ...confirmed, status: "APPROVED", version: 5 }] } }));
+    expect((await api.approve(C, Object.values(checks))).ok).toBe(true);
     expect(calls).toEqual([
-      { method: "PATCH", url: `/api/v1/admin/collections/${C}/items/${uuid(2)}`, body: { version: 7, matched_product_id: P } },
-      { method: "POST", url: `/api/v1/admin/collections/${C}/items/approve`, body: { items: [{ id: uuid(1), version: 4 }, { id: uuid(2), version: 8 }] } },
+      {
+        method: "POST",
+        url: `/api/v1/admin/collections/${C}/items/approve`,
+        body: { items: [{ item_id: uuid(1), version: 4, product_id: uuid(501) }, { item_id: uuid(2), version: 7, product_id: P }] },
+      },
     ]);
-    expect(outcome.failed).toBeNull();
-    expect(outcome.changed.map((changed) => changed.status)).toEqual(["APPROVED", "APPROVED"]);
-  });
-
-  it("상품 확정이 막히면 승인을 보내지 않고 막힌 품목을 알린다", async () => {
-    const { api, calls } = server((url) => (url.endsWith(uuid(1)) ? { body: item(1, { matched_product: product, version: 2 }) } : { status: 409, body: { error: { code: "CONFLICT", details: [{ loc: ["body", "version"], type: "version_mismatch" }] } } }));
-    const outcome = await approveWithPreselected(api, C, [
-      { item: item(1), preselected: P },
-      { item: item(2), preselected: P },
-    ]);
-    expect(calls.some(({ url }) => url.endsWith("/approve"))).toBe(false);
-    expect(outcome).toMatchObject({ failedItemId: uuid(2), failed: { status: 409 } });
-    expect(outcome.changed).toHaveLength(1);
   });
 
   it("보류·반려·되돌리기는 본 version을, 재시도·되돌리기는 본 시도 id를 보낸다", async () => {
@@ -207,8 +276,16 @@ describe("수정 본문", () => {
   it("되돌려 놓은 값은 수정이 아니다", () => {
     expect(isDirty(item(1), { values: { product_name: "품목 1" }, confirmed: [] })).toBe(false);
     expect(isDirty(item(1), { ...EMPTY_DRAFT, product: null })).toBe(false);
-    expect(isDirty(item(1), { ...EMPTY_DRAFT, confirmed: ["brand"] })).toBe(true);
+    expect(isDirty(item(1, { uncertain_fields: ["brand"] }), { ...EMPTY_DRAFT, confirmed: ["brand"] })).toBe(true);
     expect(isDirty(item(1), { ...EMPTY_DRAFT, product })).toBe(true);
+  });
+
+  it("409 뒤 다시 받은 값과 초안을 칸마다 비교하고, 이미 고쳐진 불확실 칸의 확인은 보내지 않는다", () => {
+    const draft = { values: { sale_price: "3900" }, confirmed: ["brand" as const] };
+    const reloaded = item(1, { version: 2, sale_price: "4100", brand: "다른 관리자가 고친 값" });
+    expect([fieldChanged(reloaded, draft, "sale_price"), fieldChanged(reloaded, draft, "brand")]).toEqual([true, false]);
+    expect(buildPatch(reloaded, draft)).toEqual({ ok: true, body: { version: 2, sale_price: "3900" } });
+    expect(isDirty(item(1, { version: 2, sale_price: "3900" }), draft)).toBe(false);
   });
 
   it("유형에 맞는 칸만 쓴다", () => {
@@ -277,6 +354,7 @@ describe("응답 모양·문구·키보드", () => {
     expect(parseExtraction({ ...extraction, items: [{ ...item(1), version: "1" }] })).toBeNull();
     expect(parseMatches({ items: [match(1, "HOLD")] })?.[uuid(1)]?.decision).toBe("HOLD");
     expect(parseMatches({ items: [{ item_id: "x" }] })).toBeNull();
+    expect(parseMatches({ items: [{ ...match(1, "HOLD"), item_version: undefined }] })).toBeNull();
   });
 
   it("검수 오류를 칸 이름과 함께 풀어 쓴다", () => {

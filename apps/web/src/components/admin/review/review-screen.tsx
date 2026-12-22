@@ -19,18 +19,23 @@ import {
   FILTER_LABELS,
   REVIEW_FILTERS,
   approvalBlockers,
+  approvalProductId,
   buildPatch,
   canApprove,
+  canBulkSelect,
   errorText,
   inFilter,
   isDirty,
   isOpen,
+  keepChecks,
   mapReviewFailure,
+  matchOf,
   openDecision,
-  preselectedId,
   productSpec,
   reviewCounts,
   rowKeyAction,
+  withCheck,
+  type Checks,
   type Draft,
   type Extraction,
   type FieldMessages,
@@ -39,7 +44,7 @@ import {
   type ReviewFilter,
   type ReviewItem,
 } from "@/lib/admin/review";
-import { approveWithPreselected, createReviewApi, type ItemAction } from "@/lib/admin/review-client";
+import { createReviewApi, type ItemAction } from "@/lib/admin/review-client";
 import { cn } from "@/lib/utils";
 
 const ACTION_DONE: Record<ItemAction, string> = { hold: "보류했어요", reject: "반려했어요", reopen: "검수 대기로 되돌렸어요" };
@@ -59,7 +64,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
   const [activeId, setActiveId] = useState<string | null>(extraction.items[0]?.id ?? null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [position, setPosition] = useState(extraction.items[0]?.evidence_images[0] ?? 1);
-  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [checked, setChecked] = useState<Checks>({});
   const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const [fieldErrors, setFieldErrors] = useState<{ itemId: string; errors: FieldMessages } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,11 +74,13 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
 
   const readOnly = extraction.status !== "PENDING_REVIEW";
   const dirtyOf = (item: ReviewItem) => isDirty(item, drafts[item.id]);
-  const visible = items.filter((item) => inFilter(filter, item, matches?.[item.id]));
-  const approvable = (item: ReviewItem) => !readOnly && canApprove(item, matches?.[item.id], dirtyOf(item));
-  const selected = items.filter((item) => checked.has(item.id) && approvable(item));
-  const visibleApprovable = visible.filter(approvable);
-  const allChecked = visibleApprovable.length > 0 && visibleApprovable.every((item) => checked.has(item.id));
+  const visible = items.filter((item) => inFilter(filter, item, matchOf(item, matches)));
+  const approvable = (item: ReviewItem) => !readOnly && canApprove(item, matchOf(item, matches), dirtyOf(item));
+  const selected = items.filter((item) => checked[item.id] && approvable(item));
+  const bulk = readOnly ? [] : visible.filter((item) => canBulkSelect(item, matchOf(item, matches), dirtyOf(item)));
+  const allChecked = bulk.length > 0 && bulk.every((item) => checked[item.id]);
+  // 못 받았거나, 품목과 다른 시점에 계산된 추천(matchOf)
+  const staleMatches = !readOnly && items.some((item) => isOpen(item) && !matchOf(item, matches));
   const counts = reviewCounts(items);
   const active = items.find((item) => item.id === activeId);
   // 필터로 가려진 품목 대신 첫 행이 Tab 초점을 받는다
@@ -106,22 +113,27 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
     },
     [activate],
   );
-  const check = useCallback((itemId: string, on: boolean) => {
-    setChecked((current) => {
-      const next = new Set(current);
-      if (on) next.add(itemId);
-      else next.delete(itemId);
-      return next;
-    });
-  }, []);
+  const check = useCallback((item: ReviewItem, match: ItemMatch | undefined, on: boolean) => setChecked((current) => withCheck(current, item, match, on)), []);
   const focusRow = (itemId: string) => requestAnimationFrame(() => document.getElementById(rowId(itemId))?.focus());
 
+  /** 품목·추천은 여기로만 바꾼다: 체크할 때 본 것과 달라진 품목의 체크를 함께 푼다. */
+  const commit = (nextItems: ReviewItem[], nextMatches: MatchMap | null) => {
+    setItems(nextItems);
+    setMatches(nextMatches);
+    setChecked((current) => keepChecks(current, nextItems, nextMatches));
+  };
+  /** 추천은 품목 version마다 다시 계산한다. 받지 못했으면 옛 추천을 버린다. */
+  const loadMatches = async () => {
+    const result = await api.matches(collection.id);
+    return result.ok ? result.data : null;
+  };
+
   /** 바뀐 품목 반영. 필터에서 빠진 행이 초점을 갖고 있었으면 같은 자리의 행으로 옮긴다. */
-  const applyChanged = (changed: ReviewItem[], nextMatches: MatchMap | null = matches) => {
+  const applyChanged = (changed: ReviewItem[], nextMatches: MatchMap | null) => {
     const byId = new Map(changed.map((item) => [item.id, item]));
     const next = items.map((item) => byId.get(item.id) ?? item);
-    setItems(next);
-    const nextVisible = next.filter((item) => inFilter(filter, item, nextMatches?.[item.id]));
+    commit(next, nextMatches);
+    const nextVisible = next.filter((item) => inFilter(filter, item, matchOf(item, nextMatches)));
     if (!activeId || nextVisible.some((item) => item.id === activeId)) return;
     const neighbor = nextVisible[Math.min(Math.max(0, visible.findIndex((item) => item.id === activeId)), nextVisible.length - 1)];
     if (!neighbor) return;
@@ -136,11 +148,9 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
     });
 
   const reload = async () => {
-    const [nextExtraction, nextMatches] = await Promise.all([api.extraction(collection.id), api.matches(collection.id)]);
+    const [nextExtraction, nextMatches] = await Promise.all([api.extraction(collection.id), loadMatches()]);
     if (nextExtraction.ok && nextExtraction.data.status !== extraction.status) return router.refresh();
-    if (nextExtraction.ok) setItems(nextExtraction.data.items);
-    // 받지 못했으면 옛 추천을 버린다: 바뀐 값에 옛 '미리 선택'을 확정하면 안 된다
-    setMatches(nextMatches.ok ? nextMatches.data : null);
+    commit(nextExtraction.ok ? nextExtraction.data.items : items, nextMatches);
     if (!nextExtraction.ok) setNotice({ kind: "alert", text: "최신 상태를 불러오지 못했어요. 화면을 새로 고친 뒤 확인해 주세요." });
   };
 
@@ -162,11 +172,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
       const result = await api.updateItem(collection.id, item.id, patch.body);
       if (!result.ok) return fail(result, item.id);
       dropDraft(item.id);
-      // 추천은 품목 값으로 계산하므로 다시 받는다
-      const next = await api.matches(collection.id);
-      const nextMatches = next.ok ? next.data : null;
-      setMatches(nextMatches);
-      applyChanged([result.data], nextMatches);
+      applyChanged([result.data], await loadMatches());
       setNotice({ kind: "status", text: `${item.item_no}번 수정을 적용했어요.` });
     });
 
@@ -175,25 +181,19 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
       const result = await api.transition(collection.id, item, action);
       if (!result.ok) return fail(result, item.id);
       if (action === "reject") dropDraft(item.id);
-      applyChanged([result.data]);
+      applyChanged([result.data], await loadMatches());
       setNotice({ kind: "status", text: `${item.item_no}번을 ${ACTION_DONE[action]}.` });
     });
 
   const approve = () =>
     run(async () => {
-      const targets = selected.map((item) => ({ item, preselected: preselectedId(item, matches?.[item.id]) }));
-      const { changed, failed, failedItemId } = await approveWithPreselected(api, collection.id, targets);
-      applyChanged(changed);
-      const blocked = items.find((item) => item.id === failedItemId);
-      if (blocked) {
-        // 상품을 확정하다 막힌 품목을 펼쳐 이유를 그 자리에 보인다
-        setFilter("all");
-        activate(blocked);
-        setExpandedId(blocked.id);
-      }
-      if (failed) return fail(failed, failedItemId);
-      setChecked(new Set());
-      setNotice({ kind: "status", text: `${changed.length}개를 승인했어요. 아직 공개되지 않아요.` });
+      const result = await api.approve(
+        collection.id,
+        selected.map((item) => checked[item.id]!),
+      );
+      if (!result.ok) return fail(result);
+      applyChanged(result.data, matches);
+      setNotice({ kind: "status", text: `${result.data.length}개를 승인했어요. 아직 공개되지 않아요.` });
     });
 
   const rejectCollection = () =>
@@ -259,16 +259,16 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
         <div role="group" aria-label="품목 필터" className="flex flex-wrap gap-2">
           {REVIEW_FILTERS.map((name) => (
             <Button key={name} type="button" size="sm" className="h-9" variant={filter === name ? "default" : "outline"} aria-pressed={filter === name} onClick={() => setFilter(name)}>
-              {FILTER_LABELS[name]} {items.filter((item) => inFilter(name, item, matches?.[item.id])).length}
+              {FILTER_LABELS[name]} {items.filter((item) => inFilter(name, item, matchOf(item, matches))).length}
             </Button>
           ))}
         </div>
         <p className="text-sm text-muted-foreground">↑ ↓ 품목 이동 · Enter 펼치기</p>
       </div>
 
-      {matches === null && !readOnly ? (
+      {staleMatches ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
-          매칭 추천을 불러오지 못했어요. 상품을 검색해 고를 수는 있어요.
+          최신 매칭 추천을 불러오지 못한 품목이 있어요. 상품을 검색해 고를 수는 있어요.
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>
             <RefreshCw aria-hidden />
             추천 다시 불러오기
@@ -296,11 +296,12 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
                 <th scope="col" className="w-10 px-3 py-2">
                   <input
                     type="checkbox"
-                    aria-label="보이는 품목 중 승인할 수 있는 것 모두 선택"
+                    aria-label="보이는 품목 모두 선택(보류·AI 불확실 품목 제외)"
+                    title="보류·AI 불확실 품목은 하나씩 확인하고 선택해 주세요"
                     className="size-4 accent-primary"
-                    disabled={busy || visibleApprovable.length === 0}
+                    disabled={busy || bulk.length === 0}
                     checked={allChecked}
-                    onChange={() => visibleApprovable.forEach((item) => check(item.id, !allChecked))}
+                    onChange={() => bulk.forEach((item) => check(item, matchOf(item, matches), !allChecked))}
                   />
                 </th>
                 {["번호", "상품명 원문", "판매가", "매칭 판정", "검수"].map((label) => (
@@ -315,7 +316,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
             </thead>
             <tbody>
               {visible.map((item) => {
-                const match = matches?.[item.id];
+                const match = matchOf(item, matches);
                 const expanded = expandedId === item.id;
                 return (
                   <ItemRows
@@ -324,7 +325,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
                     match={match}
                     dirty={dirtyOf(item)}
                     selectable={approvable(item) && !busy}
-                    checked={checked.has(item.id) && approvable(item)}
+                    checked={item.id in checked && approvable(item)}
                     active={activeId === item.id}
                     tabStop={tabStopId === item.id}
                     expanded={expanded}
@@ -341,6 +342,10 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
                         busy={busy}
                         onDraft={(draft) => setDrafts((current) => ({ ...current, [item.id]: draft }))}
                         onApply={() => void applyDraft(item)}
+                        onDiscard={() => {
+                          dropDraft(item.id);
+                          setFieldErrors(null);
+                        }}
                         onAction={(action) => void act(item, action)}
                       />
                     ) : null}
@@ -416,15 +421,15 @@ type RowProps = {
   tabStop: boolean;
   expanded: boolean;
   onToggle: (item: ReviewItem) => void;
-  onCheck: (itemId: string, on: boolean) => void;
+  onCheck: (item: ReviewItem, match: ItemMatch | undefined, on: boolean) => void;
   children: React.ReactNode;
 };
 
 /** 품목 한 줄 + 펼친 줄. 최대 500줄이라 입력할 때마다 모든 줄을 다시 그리지 않게 memo한다(닫힌 줄의 children은 null). */
 const ItemRows = memo(function ItemRows({ item, match, dirty, selectable, checked, active, tabStop, expanded, onToggle, onCheck, children }: RowProps) {
   const decision = openDecision(item, match);
-  const preselected = preselectedId(item, match);
-  const product = item.matched_product ?? match?.candidates.find((candidate) => candidate.product_id === preselected);
+  const productId = approvalProductId(item, match);
+  const product = item.matched_product ?? match?.candidates.find((candidate) => candidate.product_id === productId);
   const blocked = isOpen(item) && !selectable ? (dirty ? "수정을 먼저 적용해 주세요" : approvalBlockers(item, match).map(errorText).join(", ")) : "";
   const editorId = `${rowId(item.id)}-editor`;
   return (
@@ -446,7 +451,7 @@ const ItemRows = memo(function ItemRows({ item, match, dirty, selectable, checke
             className="size-4 accent-primary"
             disabled={!selectable}
             checked={checked}
-            onChange={(event) => onCheck(item.id, event.target.checked)}
+            onChange={(event) => onCheck(item, match, event.target.checked)}
           />
         </td>
         <td className="px-2 py-2 text-muted-foreground tabular-nums">{item.item_no}</td>

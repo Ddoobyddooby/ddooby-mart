@@ -102,7 +102,7 @@ def admin_reopen_item(
 @admin_router.post(
     "/items/approve",
     response_model=ApprovedItems,
-    summary="품목 승인(부분·일괄, 전부 아니면 전무. 공개가 아니다, T16)",
+    summary="품목 상품 확정·승인(부분·일괄, 전부 아니면 전무. 공개가 아니다, T16)",
     responses=error_responses(
         {
             404: NOT_FOUND,

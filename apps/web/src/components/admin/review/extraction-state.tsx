@@ -13,25 +13,27 @@ import { createReviewApi, type ReviewApi } from "@/lib/admin/review-client";
 import { cn } from "@/lib/utils";
 
 /** 추출 시작·재시도·되돌리기 공통. 실패해도 상태를 다시 읽는다: 추출이 길어 응답만 끊겼으면 '처리 중'으로 바뀌어 있다. */
-function useExtractionRequest(collectionId: string) {
+export function useExtractionRequest(collectionId: string) {
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  // 응답 뒤 새 상태를 받을 때까지도 진행 중으로 본다(그 사이 연 가림 편집은 화면이 바뀌며 사라진다)
+  const [refreshing, startRefresh] = useTransition();
   const [error, setError] = useState<string | null>(null);
   async function send(request: (api: ReviewApi) => Promise<CallResult<Extraction>>) {
-    setBusy(true);
+    setSending(true);
     setError(null);
     const result = await request(createReviewApi());
-    setBusy(false);
+    setSending(false);
     if (!result.ok && result.status === 401) return router.push(adminLoginHref(`/admin/collections/${collectionId}`));
     if (!result.ok) setError(extractionFailureText(result));
-    router.refresh();
+    startRefresh(() => router.refresh());
   }
-  return { busy, error, send };
+  return { busy: sending || refreshing, error, send };
 }
 
 /** 올림 완료 수집의 'AI 추출 시작'. blocked: 저장하지 않은 가림 변경이 있다(시작하면 사라진다). */
-export function StartExtraction({ collectionId, blocked }: { collectionId: string; blocked: boolean }) {
-  const { busy, error, send } = useExtractionRequest(collectionId);
+export function StartExtraction({ collectionId, blocked, request }: { collectionId: string; blocked: boolean; request: ReturnType<typeof useExtractionRequest> }) {
+  const { busy, error, send } = request;
   return (
     <div className="flex flex-col items-start gap-2">
       <Button type="button" disabled={busy || blocked} aria-busy={busy} onClick={() => void send((api) => api.startExtraction(collectionId))}>
