@@ -46,3 +46,12 @@ T15 독립 리뷰 · feat/T15-product-matching · 1f5fc89 → 88f6dd3
 - S1. uncertain_fields 조회부터 판정까지 연결됐다. 규격 3개·상품명·1순위 바코드가 불확실하면 미리 선택을 차단하고 판매가 등 무관한 필드는 영향을 주지 않는다. DB 테스트에서 수량·바코드·상품명과 판매가 대조군을 확인했다.
 - S2. 전체 후보에서 다른 활성 상품의 같은 마트 실효 활성 라벨이 규격까지 일치하면 CANDIDATES다. 비활성 매핑·상품, 규격 불일치, 이름만 일치하는 경쟁 후보의 대조군도 확인했다. 짧은 이름의 정밀도·성능은 §5.10.5에 T22로 기록됐다.
 - 61e403f에서 python -B -m pytest -q -p no:cacheprovider tests/test_matching_rules.py 56 passed. git diff --check 통과. GitHub Actions 50943480567의 4개 작업 성공을 직접 확인했다. api-db 2350 passed·skip 0은 요청자 보고이며 로컬 DB는 실행하지 않았다.
+
+## 재리뷰 2
+통과
+
+61e403f → 566f9fc(수정 291715d). 재리뷰 1 S2 해소. 추가 지적 및 반영 보류 없음.
+
+- apps/api/app/modules/matching/rules.py:76-107,133에서 비교 가능한 규격의 환산 수량과 입수를 나눠 판정한다. 상품 500 g × 1 기준으로 수량이 불확실한 500 g × 5와 입수가 불확실한 100 g × 1은 모두 MISMATCH다. 바코드·이름이 맞는 단일 후보라면 두 보류 사유가 유지된다. 500 g × 5에서 입수만 불확실하면 UNKNOWN이며 세 경우 모두 미리 선택하지 않는다.
+- §5.10.3의 비교 전제를 유지하는 판단에 동의한다. 값 누락·0 이하 또는 봉과 g처럼 단위 비교가 불가능한 경우에는 입수가 같은 포장 기준인지 확인할 수 없어 UNKNOWN으로 두고 검수한다. 수량 또는 단위가 불확실하면 환산 수량 전체를 미확인으로 보는 것도 계약과 일치한다. 이때 단위 차원만 달라도 수량이 불확실하면 그 차이만으로 보류하지 않는다는 한계가 있다.
+- 566f9fc에서 python -B -m pytest -q -p no:cacheprovider tests/test_matching_rules.py 65 passed. git diff --check 61e403f 566f9fc 통과. DB 테스트의 입수 불일치 검증 추가와 GitHub Actions 50946320581의 4개 작업 성공을 확인했다. api-db 2359 passed·skip 0은 요청자 보고이며 로컬 DB 테스트는 실행하지 않았다.
