@@ -266,6 +266,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/collections/{collection_id}/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 추출 후보 ↔ 기존 상품 매칭 추천(규칙 기반, 저장 없음, T15) */
+        get: operations["admin_get_matches_api_v1_admin_collections__collection_id__matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/me": {
         parameters: {
             query?: never;
@@ -1776,6 +1793,41 @@ export interface components {
              */
             started_at: string;
         };
+        /** ItemMatch */
+        ItemMatch: {
+            /**
+             * Barcode Excluded
+             * @description 품목 바코드를 신호에서 뺀 이유. 바코드가 없거나 신호로 쓴 경우 null
+             */
+            barcode_excluded: ("barcode_invalid" | "barcode_restricted") | null;
+            /**
+             * Candidates
+             * @description 최대 5개, 결정적 순서
+             */
+            candidates: components["schemas"]["MatchCandidate"][];
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "PRESELECTED" | "CANDIDATES" | "HOLD" | "NO_MATCH";
+            /**
+             * Hold Reasons
+             * @description HOLD일 때만(그 밖에는 빈 배열)
+             */
+            hold_reasons: ("barcode_conflict" | "spec_mismatch_only" | "inactive_only")[];
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /** Item No */
+            item_no: number;
+            /**
+             * Preselected Product Id
+             * @description PRESELECTED일 때만
+             */
+            preselected_product_id: string | null;
+        };
         /** LiveResponse */
         LiveResponse: {
             /**
@@ -1784,6 +1836,55 @@ export interface components {
              * @constant
              */
             status: "ok";
+        };
+        /** MatchCandidate */
+        MatchCandidate: {
+            /**
+             * Active
+             * @description 상품 실효 활성: 상품·상품군·카테고리 모두 활성
+             */
+            active: boolean;
+            /** Brand */
+            brand: string | null;
+            /** Name */
+            name: string;
+            /** Pack Count */
+            pack_count: number;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: string | null;
+            /** Quantity Unit */
+            quantity_unit: ("g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack") | null;
+            /**
+             * Signals
+             * @description 일치한 신호(강한 순)
+             */
+            signals: ("barcode" | "store_label" | "name" | "alias" | "partial")[];
+            /**
+             * Spec
+             * @description 규격 비교: 환산 수량·입수
+             * @enum {string}
+             */
+            spec: "MATCH" | "MISMATCH" | "UNKNOWN";
+            /** @description 수집 마트의 마트별 상품(없으면 null) */
+            store_product: components["schemas"]["StoreProductRef"] | null;
+        };
+        /** Matches */
+        Matches: {
+            /**
+             * Collection Id
+             * Format: uuid
+             */
+            collection_id: string;
+            /**
+             * Items
+             * @description 품목마다 1개, item_no 순
+             */
+            items: components["schemas"]["ItemMatch"][];
         };
         /** PeriodConfirm */
         PeriodConfirm: {
@@ -2906,6 +3007,19 @@ export interface components {
              * @description 마트에서 쓰는 표기
              */
             store_label?: string | null;
+        };
+        /** StoreProductRef */
+        StoreProductRef: {
+            /**
+             * Active
+             * @description 실효 활성: 매핑·상품 실효·마트·지역 모두 활성
+             */
+            active: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
         };
         /** StoreProductUpdate */
         StoreProductUpdate: {
@@ -4603,6 +4717,91 @@ export interface operations {
                 };
             };
             /** @description Storage를 사용할 수 없음 (STORAGE_UNAVAILABLE), 검증 차례 대기 시간 초과 (VERIFY_BUSY, Retry-After) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    admin_get_matches_api_v1_admin_collections__collection_id__matches_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                collection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Matches"];
+                };
+            };
+            /** @description 인증 실패 (UNAUTHORIZED) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 대상 없음 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 검수 대기(PENDING_REVIEW)가 아님 (not_reviewable) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
             503: {
                 headers: {
                     [name: string]: unknown;

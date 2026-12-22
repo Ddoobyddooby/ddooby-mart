@@ -179,10 +179,16 @@
   - T12 넘김([계약](api/contract.md) 5.6.6·5.6.8): `originals_delete_after` 뒤 영수증은 가린 본(`redacted/`)만 남기고, 전단지·가격표 가린 본은 원본·보기용 사본과 함께 삭제. 가린 본 없이 끝난 영수증은 이미지가 남지 않음(의도). 고아 규칙 (2)·취소 prefix 삭제에 `redacted/` 포함(교체·해제 뒤 옛 가린 본 삭제 실패, COMMIT 결과 불명으로 보존된 객체 포함).
   - T11 넘김(청소, [계약](api/contract.md) 5.5.5·5.5.7): (1) UPLOADING 24시간 초과 수집 만료·객체 삭제 (2) DB 현재 경로가 아닌 버킷 객체는 만든 지 24시간 뒤 삭제(서명 수명 2시간 + 여유 — 취소 뒤 옛 서명 URL로 늦게 올라온 객체 포함) (3) 취소된 수집 객체 삭제 (4) `originals_delete_after`(검수 완료 + 30일) 지나면 원본·보기용 파생본 삭제(영수증은 T12 가린 본만 남김), 행은 남겨 sha256 중복 판정 유지 (5) 삭제 뒤 content 응답(지금 404, 410 여부 판단).
 
-- [ ] **T15** claude-2 — 바코드·문자열·속성 기반 추천, 충돌 보류
+- [x] **T15** claude-2 — 바코드·문자열·속성 기반 추천, 충돌 보류
+  - [개발 회고](learning/T15-product-matching.md) · [ADR-0008](adr/0008-matching-recommendation.md)
   - 선행: T07,T13; 담당 경로 후보: `product matching`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 오매칭.
+  - 2026-12-22 PM claude-main(사용자가 claude-main 탭에서 요청), 구현 claude-2, 브랜치 `feat/T15-product-matching`.
+  - 결정(2026-12-22 사용자): (1) **규칙 기반만**(AI 호출 없음, 비용 0, 같은 입력이면 같은 결과). (2) **확실할 때만 미리 선택** — 그 밖은 후보 목록만, 확정은 T16 관리자(BR-005). (3) **충돌 보류**로 표시: 바코드 상품과 추출 이름·규격 불일치, 규격이 다른 후보만 있음, 비활성 상품에만 일치. 원산지·등급만 다른 동점 후보는 보류로 표시하지 않는다(1순위가 하나가 아니므로 미리 선택도 하지 않음). (4) 확정 매칭의 학습(마트별 상품 라벨·별칭 등록)은 **T17 공개 때** — T15는 기존 바코드·라벨·별칭을 읽기만 한다.
+  - claude-main 확정: 저장 없이 조회 때 계산하는 `GET /admin/collections/{id}/matches`(수집 `PENDING_REVIEW`만, 그 밖 409), migration 없음. 신호 순서 = 바코드(GTIN, 형식 오류·매장 내 번호는 신호에서 제외) → 그 수집 마트의 `store_label` 키 일치 → 상품 이름·별칭 키 일치 → 이름 키 부분 일치(strpos, 기존 상품 검색과 같은 `app.product_text_key`). `pg_trgm`은 쓰지 않는다(한글 처리 로캘 의존 확인 필요, 유사 검색은 T22에서 재검토). 미리 선택 조건 = 1순위가 바코드 또는 마트 라벨 일치, 규격(환산 총량·입수) 일치가 **확인됨**, 실효 활성, 1순위 상품이 하나, 보류 아님. 항목당 후보 최대 5개, 순서는 결정적(동률은 id). 조회는 한 스냅샷, 쿼리 수는 품목 수에 비례하지 않게. QA: TASKS대로 codex-review 독립 리뷰(오매칭), 사전 테스트 전략은 생략(DB 변경 없음·읽기 전용 — 리뷰에서 경계 사례 대조).
+  - 확인 메모(2026-12-22, claude-2 구현, 브랜치 `feat/T15-product-matching` 291715d): 새 모듈 `modules/matching`(`rules.py` 순수 판정·`repository.py` 신호 UNION·`service.py` REPEATABLE READ 한 스냅샷, SELECT 4회), `GET /admin/collections/{id}/matches`(409 `not_reviewable`) → [계약](api/contract.md) 5.10절. migration 없음. 리뷰 반영으로 추가된 미리 선택 조건: 근거 필드(규격 3필드·대조 상품명·1순위 바코드)에 `uncertain_fields` 표시 없음, 다른 활성 상품의 같은 마트 실효 활성 라벨 + 규격 MATCH 없음(있으면 `CANDIDATES`, claude-main 결정 — 보류로 넓히지 않음). 규격은 축별(환산 수량·입수) 비교: 확실한 축이 다르면 MISMATCH, 불확실 축만 다르면 UNKNOWN, 빈 값·비교 불가 단위는 UNKNOWN. CI 수동 실행 run 50946320581 4잡 성공·api-db 2359 passed·skip 0, 로컬(Windows) ruff·pyright·pytest 784 passed(DB 테스트는 CI로만)·순수 65건·contract:check.
+  - QA: codex-review 독립 리뷰(오매칭). 1차 **반영 보류** S1(불확실 표시 무시 미리 선택)·S2(경쟁 마트 라벨) → 37f57fe. 재리뷰 1: 보류 해제, 새 S2(규격 일괄 UNKNOWN이 확실한 불일치를 가림) → 291715d. 재리뷰 2 **통과**. 원문 [codex-review](../.codex-out/T15-review.md). 미확인: 실제 자료 추천 정확도(T20), 대량 카탈로그 성능, 로컬 DB 테스트. 넘김: T16(세트 A, claude-2) 화면은 `decision`·`hold_reasons`·`spec`·`barcode_excluded` 표시와 확정, 구현 전 codex-design 시안·사용자 선택 필요. T17 확정 매칭을 마트 라벨·별칭으로 저장. T22 짧은 품목명 부분 일치 정밀도·조회 비용·이름 키 인덱스·유사 검색.
 
 - [ ] **T16** claude-1 — 원본 대조·수정·보류·반려·부분 승인 UI
   - 선행: T11,T13,T15; 담당 경로 후보: `web/admin/reviews`

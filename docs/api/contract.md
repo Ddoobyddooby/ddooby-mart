@@ -1123,6 +1123,71 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 보관 단계의 Storage 호출 중 행 잠금(5.9.1): 배포 Storage 지연 측정, 정리 실행이 겹칠 때 503 빈도 확인. 필요하면 잠금 조회에 `skip locked`(건너뛴 행은 `has_more`)를 더하거나 실행 단위 advisory lock으로 정리 실행끼리 직렬화 | R01 |
 | 기한 연장·검수 완료처럼 수집 행을 쓰는 새 경로가 보관 단계 잠금과 겹칠 때 503 대신 재시도할지, 기한 기록 뒤 가린 본 변경을 막을지(삭제 기록이 있으면 가린 본 변경 거부 등) 정하기 | T16·T17 |
 
+## 5.10 매칭 추천 (T15, 2026-12-22 사용자 결정 + claude-main 확정)
+
+> 상태: 구현(2026-12-22, claude-2). 사용자 결정(TASKS T15): 규칙 기반만(AI 호출·비용 없음, 같은 입력이면 같은 결과), 확실할 때만 미리 선택(확정은 T16 관리자, BR-005), 충돌은 보류로 표시, 학습(라벨·별칭 등록)은 T17. claude-main 확정: 저장 없이 조회 때 계산, migration 없음, `pg_trgm` 미사용. 구현 `app/modules/matching/`(`rules.py` 순수 판정), 테스트 `tests/test_matching_rules.py`·`tests/db/test_matching_api.py`
+
+### 5.10.1 엔드포인트
+
+| 요청 | 성공 | 오류 |
+|---|---|---|
+| `GET /admin/collections/{id}/matches` | 200 `{collection_id, items}` | 401·403(관리자 공통) · 404 · 409 `not_reviewable`(`PENDING_REVIEW`가 아님 — UPLOADING·UPLOADED·PROCESSING·FAILED 등) · 503 `DATABASE_UNAVAILABLE` |
+
+- 읽기만 한다(행 잠금·쓰기 없음). 한 스냅샷(REPEATABLE READ, READ ONLY)에서 수집·품목·신호·상품을 읽는다. 쿼리는 4개로 품목 수와 무관하다(품목은 배열로 한 번에 넘긴다)
+- `items`: 품목(`collection_items`)마다 1개, `item_no` 순
+
+| 필드 | 뜻 |
+|---|---|
+| `item_id`, `item_no` | 품목 |
+| `decision` | `PRESELECTED` · `CANDIDATES` · `HOLD` · `NO_MATCH` |
+| `preselected_product_id` | `PRESELECTED`일 때만, 그 밖 null |
+| `hold_reasons` | `HOLD`일 때만(그 밖 빈 배열): `barcode_conflict` · `spec_mismatch_only` · `inactive_only` (이 순서) |
+| `barcode_excluded` | 품목 바코드를 신호에서 뺀 이유: `barcode_invalid`(형식·체크 숫자) · `barcode_restricted`(매장 내·쿠폰 번호). 바코드가 비었거나 신호로 쓴 경우 null(유효하지만 등록 상품이 없는 바코드도 null) |
+| `candidates` | 최대 5개. `product_id`·`name`·`brand`·`quantity`(숫자 문자열)·`quantity_unit`·`pack_count`·`active`(상품 실효 활성)·`store_product`(수집 마트의 마트별 상품 `{id, active}` — active는 매핑·상품 실효·마트·지역, 없으면 null)·`signals`·`spec` |
+
+### 5.10.2 신호
+
+강한 순(계층): ① `barcode` ② `store_label` ③ `name`·`alias`(같은 계층) ④ `partial`. 키는 모두 DB `app.product_text_key`(공백·대소문자·전각 무시, 5.2).
+
+1. `barcode`: 품목 바코드를 `clean_barcode` → `to_gtin`(형식·체크 숫자·매장 내 번호 검사, 5.2)으로 통과한 것만 `product_barcodes.gtin`과 비교. 실패하면 신호에서 빼고 `barcode_excluded`에 이유
+2. `store_label`: **그 수집의 마트**의 `store_products.store_label` 키 = 품목명 키(다른 마트 라벨은 신호가 아니다)
+3. `name`·`alias`: `products.name` 키 또는 `product_aliases.alias` 키 = 품목명 키
+4. `partial`: 품목명 키 ⊂ 상품명 키 또는 상품명 키 ⊂ 품목명 키(`strpos`, 같은 키는 `name`이라 제외). 별칭·라벨은 부분 일치를 보지 않는다
+
+- 품목명이 없거나 키가 빈 문자열이면 이름 신호(②~④)가 없다. 비활성 상품·매핑도 신호로 찾는다(후보에 `active: false`로 표시)
+- `signals`는 그 상품에 일치한 신호 전부(위 순서)
+
+### 5.10.3 규격(`spec`)
+
+- 품목과 상품 모두 수량·단위·입수가 있고 품목 수량·입수가 0보다 클 때만 비교, 아니면 `UNKNOWN`
+- 같은 단위면 수량 그대로, 다르면 g·kg / mL·L 환산(5.4 `CONVERTIBLE`). 환산된 수량과 입수가 모두 같으면 `MATCH`, 다르면 `MISMATCH`. 둘 다 환산할 수 있는데 차원이 다르면(g ↔ mL ↔ ea) `MISMATCH`. 단·망·팩·모르는 단위(예 `봉`)가 다른 단위와 만나면 비교할 수 없어 `UNKNOWN`
+- 입수는 따로 비교한다(120 g × 5 ≠ 600 g × 1)
+- 품목 `uncertain_fields`의 규격 필드는 **축별로** 반영한다(재리뷰 1 S2). 축 = 환산 수량(`quantity`·`quantity_unit`)과 입수(`pack_count`)이고, 그 축의 필드가 하나라도 불확실하면 그 축이 불확실하다. 확실한 축이 하나라도 다르면 `MISMATCH`(보류 판정에도 그대로 쓴다), 확실한 차이가 없고 불확실한 축이 있으면 `UNKNOWN`, 둘 다 확실하고 같으면 `MATCH`. 그래서 규격 필드가 하나라도 불확실하면 `MATCH`가 될 수 없고 미리 선택하지 않는다. 예(상품 500 g × 1): 500 g × 5에서 `quantity`만 불확실 → `MISMATCH`, 100 g × 1에서 `pack_count`만 불확실 → `MISMATCH`, 500 g × 5에서 `pack_count`만 불확실 → `UNKNOWN`. 값이 비었거나 단위를 비교할 수 없으면 불확실 표시와 관계없이 위 규칙대로 `UNKNOWN`
+
+### 5.10.4 순서와 판정
+
+- 후보 순서(결정적, BR-015 정신): 신호 계층 → 규격(MATCH > UNKNOWN > MISMATCH) → 상품 실효 활성 우선 → id. 보류 판정은 5개로 자르기 전 **모든** 후보로 한다
+- 후보 없음 → `NO_MATCH`
+- 보류(하나라도 있으면 `HOLD`, 미리 선택 없음):
+  - `barcode_conflict`: 바코드 상품이 있는데 그 상품에 `store_label`·`name`·`alias` 신호가 없거나(품목명이 있을 때 — **부분 일치만 있어도 불일치**로 본다: 부분 일치는 맛·용량이 다른 다른 상품일 때가 많다), 그 상품 규격이 `MISMATCH`
+  - `spec_mismatch_only`: 후보가 모두 `MISMATCH`
+  - `inactive_only`: 후보가 모두 상품 실효 비활성
+- 미리 선택(`PRESELECTED`): 1순위가 `barcode` 또는 `store_label` 계층, 규격 `MATCH`(UNKNOWN 안 됨), 상품 실효 활성, 수집 마트 매핑이 있으면 그 매핑도 실효 활성, 1순위 계층에 다른 상품이 없음(비활성 상품 포함), 품목명이 있음(바코드만으로는 이름 대조를 못 한다), 보류 아님, 그리고
+  - **불확실 표시 없음**(리뷰 1차 S1): `uncertain_fields`에 `product_name`이 있으면(라벨·이름 대조 근거) 미리 선택하지 않는다. 1순위가 `barcode` 계층인데 `barcode`가 있으면 미리 선택하지 않는다. 규격 필드가 불확실하면 규격이 `MATCH`가 될 수 없어 미리 선택하지 않는다(5.10.3). 판매가 등 매칭과 무관한 필드만 불확실하면 영향 없다
+  - **경쟁 라벨 없음**(리뷰 1차 S2): 1순위가 아닌 다른 상품이 상품 실효 활성이고, 수집 마트 매핑이 실효 활성이며, `store_label` 신호와 규격 `MATCH`를 함께 가지면 미리 선택하지 않는다(`CANDIDATES`, 보류 아님). 비활성 매핑·비활성 상품·규격 불일치 라벨은 막지 않는다. `name`·`alias`·`partial`만 있는 경쟁 상품도 막지 않는다(기존 순위 유지)
+- 그 밖 → `CANDIDATES`. 원산지·등급만 다른 동점 상품(같은 라벨 등)은 보류가 아니라 `CANDIDATES`
+- 결과는 추천일 뿐이다. 매칭 확정·저장은 T16(검수)·T17(공개·학습)
+
+### 5.10.5 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| 추천 화면, 관리자 확정·변경 | T16 |
+| 확정 매칭의 학습(마트 라벨·별칭 등록), 공개 때 마트별 상품 매핑 생성 | T17 |
+| 유사 검색(`pg_trgm` 등, 한글 로캘 확인), 짧은 품목명(1~2자)의 부분 일치 과다 — 전체 후보를 가져온 뒤 5개로 자르므로 조회 비용이 후보 수에 따라 늘 수 있다. 정밀도·성능 재검토 | T22 |
+| 이름 키 인덱스(지금은 상품·별칭·라벨 순차 비교 — 품목 500개 × 상품 수가 커지면 `EXPLAIN`으로 확인) | 운영 데이터 규모 확인 때 |
+| 실제 추출 결과로 정확도·오매칭 비율 측정 | T20 |
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |

@@ -29,5 +29,6 @@
 | T13 | [형식이 맞는 AI 응답도 왜 공개할 수 없을까?](T13-ai-extraction.md) | [ADR-0004](../adr/0004-image-boundary.md) · [ADR-0005](../adr/0005-ai-extraction.md) |
 | T14a | [실패한 AI 추출을 다시 돌려도 돈과 결과가 꼬이지 않으려면?](T14a-extraction-recovery.md) | [ADR-0005](../adr/0005-ai-extraction.md) · [ADR-0006](../adr/0006-ai-budget-reservation.md) |
 | T14b | [삭제 요청을 보낸 뒤 어떤 이미지를 410으로 표시할까?](T14b-storage-cleanup.md) | [ADR-0007](../adr/0007-image-retention.md) |
+| T15 | [AI가 읽은 상품명을 어느 상품에 붙여야 할까?](T15-product-matching.md) | [ADR-0008](../adr/0008-matching-recommendation.md) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.

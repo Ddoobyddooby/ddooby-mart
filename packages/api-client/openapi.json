@@ -2432,6 +2432,90 @@
         "title": "ExtractionAttempt",
         "type": "object"
       },
+      "ItemMatch": {
+        "properties": {
+          "barcode_excluded": {
+            "anyOf": [
+              {
+                "enum": [
+                  "barcode_invalid",
+                  "barcode_restricted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "품목 바코드를 신호에서 뺀 이유. 바코드가 없거나 신호로 쓴 경우 null",
+            "title": "Barcode Excluded"
+          },
+          "candidates": {
+            "description": "최대 5개, 결정적 순서",
+            "items": {
+              "$ref": "#/components/schemas/MatchCandidate"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "decision": {
+            "enum": [
+              "PRESELECTED",
+              "CANDIDATES",
+              "HOLD",
+              "NO_MATCH"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "hold_reasons": {
+            "description": "HOLD일 때만(그 밖에는 빈 배열)",
+            "items": {
+              "enum": [
+                "barcode_conflict",
+                "spec_mismatch_only",
+                "inactive_only"
+              ],
+              "type": "string"
+            },
+            "title": "Hold Reasons",
+            "type": "array"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "item_no": {
+            "title": "Item No",
+            "type": "integer"
+          },
+          "preselected_product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PRESELECTED일 때만",
+            "title": "Preselected Product Id"
+          }
+        },
+        "required": [
+          "item_id",
+          "item_no",
+          "decision",
+          "preselected_product_id",
+          "hold_reasons",
+          "barcode_excluded",
+          "candidates"
+        ],
+        "title": "ItemMatch",
+        "type": "object"
+      },
       "LiveResponse": {
         "properties": {
           "status": {
@@ -2442,6 +2526,148 @@
           }
         },
         "title": "LiveResponse",
+        "type": "object"
+      },
+      "MatchCandidate": {
+        "properties": {
+          "active": {
+            "description": "상품 실효 활성: 상품·상품군·카테고리 모두 활성",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "examples": [
+                  "100"
+                ],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "g",
+                  "kg",
+                  "mL",
+                  "L",
+                  "ea",
+                  "bunch",
+                  "net",
+                  "pack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
+          },
+          "signals": {
+            "description": "일치한 신호(강한 순)",
+            "items": {
+              "enum": [
+                "barcode",
+                "store_label",
+                "name",
+                "alias",
+                "partial"
+              ],
+              "type": "string"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "spec": {
+            "description": "규격 비교: 환산 수량·입수",
+            "enum": [
+              "MATCH",
+              "MISMATCH",
+              "UNKNOWN"
+            ],
+            "title": "Spec",
+            "type": "string"
+          },
+          "store_product": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreProductRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "수집 마트의 마트별 상품(없으면 null)"
+          }
+        },
+        "required": [
+          "product_id",
+          "name",
+          "brand",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "active",
+          "store_product",
+          "signals",
+          "spec"
+        ],
+        "title": "MatchCandidate",
+        "type": "object"
+      },
+      "Matches": {
+        "properties": {
+          "collection_id": {
+            "format": "uuid",
+            "title": "Collection Id",
+            "type": "string"
+          },
+          "items": {
+            "description": "품목마다 1개, item_no 순",
+            "items": {
+              "$ref": "#/components/schemas/ItemMatch"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "collection_id",
+          "items"
+        ],
+        "title": "Matches",
         "type": "object"
       },
       "PeriodConfirm": {
@@ -5288,6 +5514,26 @@
         "title": "StoreProductCreate",
         "type": "object"
       },
+      "StoreProductRef": {
+        "properties": {
+          "active": {
+            "description": "실효 활성: 매핑·상품 실효·마트·지역 모두 활성",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "active"
+        ],
+        "title": "StoreProductRef",
+        "type": "object"
+      },
       "StoreProductUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -7678,6 +7924,110 @@
         "tags": [
           "admin",
           "admin-collections"
+        ]
+      }
+    },
+    "/api/v1/admin/collections/{collection_id}/matches": {
+      "get": {
+        "operationId": "admin_get_matches_api_v1_admin_collections__collection_id__matches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "collection_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Collection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Matches"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 실패 (UNAUTHORIZED)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "관리자 아님·비활성 (FORBIDDEN)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "대상 없음 (NOT_FOUND)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "검수 대기(PENDING_REVIEW)가 아님 (not_reviewable)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)"
+          }
+        },
+        "summary": "추출 후보 ↔ 기존 상품 매칭 추천(규칙 기반, 저장 없음, T15)",
+        "tags": [
+          "admin",
+          "admin-matching"
         ]
       }
     },
