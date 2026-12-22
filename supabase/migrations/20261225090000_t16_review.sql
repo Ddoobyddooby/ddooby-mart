@@ -289,8 +289,6 @@ returns trigger
 language plpgsql
 set search_path = ''
 as $$
-declare
-  product_quantity numeric;
 begin
   if (new.id, new.collection_id, new.item_no, new.evidence_images, new.created_at)
        is distinct from (old.id, old.collection_id, old.item_no, old.evidence_images, old.created_at)
@@ -328,29 +326,6 @@ begin
       using errcode = 'integrity_constraint_violation',
             constraint = 'collection_items_review_rules';
   end if;
-  -- 확정 상품은 정할 때와 승인할 때 실효 활성(상품·상품군·카테고리)이어야 한다
-  if new.matched_product_id is not null and (
-    new.status = 'APPROVED' or new.matched_product_id is distinct from old.matched_product_id
-  ) then
-    select p.quantity into product_quantity
-      from app.categories c
-      join app.product_groups g on g.category_id = c.id
-      join app.products p on p.group_id = g.id
-     where p.id = new.matched_product_id and p.active and g.active and c.active
-     for share;
-    if not found then
-      raise exception 'matched product must exist and be active'
-        using errcode = 'integrity_constraint_violation',
-              constraint = 'collection_items_product_active';
-    end if;
-    -- 규격 없는 상품(무게를 재서 파는 신선식품)은 품목에 내용량이 있어야 가격이 된다
-    if new.status = 'APPROVED' and product_quantity is null
-       and (new.quantity is null or new.quantity_unit is null) then
-      raise exception 'a product without a spec needs the item quantity'
-        using errcode = 'integrity_constraint_violation',
-              constraint = 'collection_items_approved_quantity';
-    end if;
-  end if;
   new.version := old.version + 1;
   new.reviewed_at := now();
   return new;
@@ -360,6 +335,45 @@ $$;
 create trigger collection_items_review_rules
   before update on app.collection_items
   for each row execute function app.collection_items_review_rules();
+
+-- 확정 상품은 정할 때와 승인할 때 실효 활성(상품·상품군·카테고리)이어야 한다.
+-- 제약 이름 = 트리거 이름(integrity.RULES가 실제 객체 이름을 가리킨다)
+create function app.collection_items_product_active()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  product_quantity numeric;
+begin
+  select p.quantity into product_quantity
+    from app.categories c
+    join app.product_groups g on g.category_id = c.id
+    join app.products p on p.group_id = g.id
+   where p.id = new.matched_product_id and p.active and g.active and c.active
+   for share;
+  if not found then
+    raise exception 'matched product must exist and be active'
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'collection_items_product_active';
+  end if;
+  -- 규격 없는 상품(무게를 재서 파는 신선식품)은 품목에 내용량이 있어야 가격이 된다
+  if new.status = 'APPROVED' and product_quantity is null
+     and (new.quantity is null or new.quantity_unit is null) then
+    raise exception 'a product without a spec needs the item quantity'
+      using errcode = 'integrity_constraint_violation',
+            constraint = 'collection_items_approved_quantity';
+  end if;
+  return new;
+end
+$$;
+
+create trigger collection_items_product_active
+  before update on app.collection_items
+  for each row
+  when (new.matched_product_id is not null and (
+    new.status = 'APPROVED' or new.matched_product_id is distinct from old.matched_product_id))
+  execute function app.collection_items_product_active();
 
 create function app.collection_items_write_log()
 returns trigger
@@ -401,6 +415,7 @@ create trigger collection_items_write_log
 revoke all on function app.collections_status_transition() from public;
 revoke all on function app.collection_images_status_rules() from public;
 revoke all on function app.collection_items_review_rules() from public;
+revoke all on function app.collection_items_product_active() from public;
 revoke all on function app.collection_items_write_log() from public;
 
 -- ───────────────────────────── 권한·RLS ─────────────────────────────

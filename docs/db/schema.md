@@ -662,7 +662,7 @@ migration `20261225090000_t16_review.sql`. 계약은 [contract 5.12절](../api/c
 | `reviewed_by` uuid · `reviewed_at` | 마지막 처리자(FK `admin_users` RESTRICT)·시각(트리거). 둘은 함께 있고, `PENDING_REVIEW`가 아니면 필수 |
 
 - `collection_items_review_rules`(BEFORE UPDATE, 23000): 수집이 `PENDING_REVIEW`일 때만(수집 행 `FOR SHARE` — 수집 반려와 줄을 선다). 식별·근거 열 불변, `reviewed_by` 필수. 값·확정 상품은 상태가 그대로인 UPDATE로, `PENDING_REVIEW`·`HELD`에서만. 허용 밖 전이는 제약 이름 `collection_items_status_transition`
-- 확정 상품은 **정할 때와 승인할 때** 상품·상품군·카테고리가 모두 활성이어야 한다(`collection_items_product_active`, 세 행 `FOR SHARE`). 규격 없는 상품은 승인할 때 품목 내용량이 있어야 한다(`collection_items_approved_quantity`)
+- 확정 상품은 **정할 때와 승인할 때** 상품·상품군·카테고리가 모두 활성이어야 한다(트리거 `collection_items_product_active`, 세 행 `FOR SHARE`). 규격 없는 상품은 승인할 때 품목 내용량이 있어야 한다(`collection_items_approved_quantity`)
 - `collection_items_approved_valid`(CHECK): `APPROVED`면 확정 상품·가격 필수값이 있고 막는 검수 오류가 없다. API `review.approval_errors`와 같은 규칙이며 `test_database_and_api_agree_on_approval`이 대조한다. 규칙을 바꾸면 둘 다 고친다
 
 **`review_logs`**(새 표, 불변): `collection_id`, `item_id`(수집 반려는 null, 품목은 `(item_id, collection_id)` 복합 FK), `admin_id`, `action`(EDIT·SELECT_PRODUCT·HOLD·REJECT·APPROVE·REOPEN·COLLECTION_REJECT), `before_values`·`after_values`(jsonb, 바뀐 열만), `created_at`. 품목 이력은 AFTER UPDATE 트리거 `collection_items_write_log`가 쓰므로 어떤 경로로 고쳐도 빠지지 않는다. 수집 반려는 API가 같은 트랜잭션에서 쓴다. UPDATE는 소유자도 `review_logs_immutable`로 막고 `app_api`에는 UPDATE·DELETE 권한이 없다.
