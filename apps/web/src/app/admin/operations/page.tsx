@@ -25,7 +25,7 @@ function hrefOf({ month, failedOnly }: { month?: string | null; failedOnly: bool
   return `${PATH}${params.size ? `?${params}` : ""}#${anchor}`;
 }
 
-/** /admin/operations: AI 비용·추출 기록·공공데이터 상태(T19). ?month=YYYY-MM ?outcome=failed. 영역마다 따로 불러온다. */
+/** /admin/operations: AI 비용·공공데이터 상태·추출 기록(T19). ?month=YYYY-MM ?outcome=failed. 영역마다 따로 불러온다. */
 export default async function OperationsPage({ searchParams }: PageProps<"/admin/operations">) {
   const params = await searchParams;
   const currentMonth = kstLocalNow().slice(0, 7);
@@ -39,12 +39,17 @@ export default async function OperationsPage({ searchParams }: PageProps<"/admin
       <div className="flex min-w-0 flex-col gap-10">
         <div>
           <h1 className="text-2xl font-bold">운영</h1>
-          <p className="mt-1 text-sm text-muted-foreground">AI 비용과 추출 기록, 공공데이터 수집 상태를 확인해요. 시각은 한국 시간이에요.</p>
+          <p className="mt-1 text-sm text-muted-foreground">AI 비용과 공공데이터 수집 상태, 추출 기록을 확인해요. 시각은 한국 시간이에요.</p>
         </div>
         <OperationsSection id="ai-usage" title="AI 비용">
           <MonthNav month={month ?? currentMonth} currentMonth={currentMonth} hrefOf={(target) => hrefOf({ month: target, failedOnly }, "ai-usage")} />
           <Suspense key={month ?? "current"} fallback={<PartLoading />}>
             <Usage month={month} />
+          </Suspense>
+        </OperationsSection>
+        <OperationsSection id="sources" title="공공데이터 수집">
+          <Suspense fallback={<PartLoading />}>
+            <Sources />
           </Suspense>
         </OperationsSection>
         <OperationsSection id="attempts" title="추출 기록">
@@ -69,11 +74,6 @@ export default async function OperationsPage({ searchParams }: PageProps<"/admin
           </nav>
           <Suspense key={String(failedOnly)} fallback={<PartLoading />}>
             <Attempts failedOnly={failedOnly} />
-          </Suspense>
-        </OperationsSection>
-        <OperationsSection id="sources" title="공공데이터 수집">
-          <Suspense fallback={<PartLoading />}>
-            <Sources />
           </Suspense>
         </OperationsSection>
       </div>
