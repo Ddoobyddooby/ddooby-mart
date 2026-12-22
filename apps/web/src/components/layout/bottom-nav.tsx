@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { ArrowLeftRight, House, ScanBarcode, Store, Tag, type LucideIcon } from "lucide-react";
+import { REGION_PARAM, requestedRegion, withRegion } from "@/lib/consumer/region";
 import { isTabActive } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
@@ -19,18 +20,19 @@ export const TABS: readonly Tab[] = [
 
 export function BottomNav() {
   const pathname = usePathname();
+  const region = requestedRegion(useSearchParams().get(REGION_PARAM));
   return (
     <nav
       aria-label="주요 메뉴"
-      className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[480px] border-t bg-surface pb-[env(safe-area-inset-bottom)]"
+      className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[480px] border-t min-[800px]:max-w-none bg-surface pb-[env(safe-area-inset-bottom)]"
     >
-      <ul className="grid grid-cols-5">
+      <ul className="mx-auto grid max-w-[580px] grid-cols-5">
         {TABS.map(({ href, label, icon: Icon }) => {
           const active = isTabActive(href, pathname);
           return (
             <li key={href}>
               <Link
-                href={href}
+                href={withRegion(href, region)}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "relative flex h-(--tab-bar-height) flex-col items-center justify-center gap-1 text-xs",

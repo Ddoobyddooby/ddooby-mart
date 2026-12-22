@@ -1,27 +1,25 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { buildAdminCsp, newNonce } from "@/lib/csp";
+import { buildAdminCsp, buildConsumerCsp, newNonce } from "@/lib/csp";
 import { getSupabasePublicEnv } from "@/lib/env";
 import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookies";
 
 /**
- * Next.js proxy(구 middleware). 하는 일은 두 가지뿐이다.
+ * Next.js proxy(구 middleware). 하는 일은 세 가지뿐이다.
+ * 0. 소비자 화면 응답에 CSP를 붙인다(T21). 세션·쿠키는 읽지 않는다.
  * 1. 관리자 화면·관리자 API 프록시 요청 전에 Supabase 세션을 갱신해 쿠키에 다시 쓴다(서버 컴포넌트는 쿠키를 못 쓰므로).
  * 2. /admin 화면 응답에 no-store·noindex·CSP(요청마다 nonce, lib/csp.ts)를 붙인다.
  * 관리자 여부 판단은 여기서 하지 않는다: 각 /admin 페이지가 /api/v1/admin/me 결과로 판단한다.
  */
 export async function proxy(request: NextRequest) {
+  if (!isAdminRequest(request.nextUrl.pathname)) return consumerPage(request);
+
   const env = getSupabasePublicEnv();
   const adminPage = isAdminPage(request.nextUrl.pathname);
   // 관리자 화면만 CSP(nonce). Next.js가 요청 헤더의 CSP에서 nonce를 읽어 자기 스크립트에 붙인다
   const csp = adminPage ? buildAdminCsp({ nonce: newNonce(), supabaseUrl: env?.url, dev: process.env.NODE_ENV === "development" }) : null;
-  const next = () => {
-    if (!csp) return NextResponse.next({ request });
-    const headers = new Headers(request.headers);
-    headers.set("content-security-policy", csp);
-    return NextResponse.next({ request: { headers } });
-  };
+  const next = () => (csp ? nextWithCsp(request, csp) : NextResponse.next({ request }));
   let response = next();
 
   if (env) {
@@ -54,11 +52,28 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
+function consumerPage(request: NextRequest) {
+  const csp = buildConsumerCsp({ nonce: newNonce(), dev: process.env.NODE_ENV === "development" });
+  const response = nextWithCsp(request, csp);
+  response.headers.set("Content-Security-Policy", csp);
+  return response;
+}
+
+function nextWithCsp(request: NextRequest, csp: string) {
+  const headers = new Headers(request.headers);
+  headers.set("content-security-policy", csp);
+  return NextResponse.next({ request: { headers } });
+}
+
+function isAdminRequest(pathname: string): boolean {
+  return isAdminPage(pathname) || pathname === "/api/v1/admin" || pathname.startsWith("/api/v1/admin/");
+}
+
 function isAdminPage(pathname: string): boolean {
   return pathname === "/admin" || pathname.startsWith("/admin/");
 }
 
 export const config = {
-  // 공개 /api/v1/* 는 세션을 갱신하지 않는다(리뷰 S3-1). 관리자 화면과 관리자 API 프록시만.
-  matcher: ["/admin", "/admin/:path*", "/api/v1/admin", "/api/v1/admin/:path*"],
+  // 공개 /api/v1/* 는 거치지 않는다(리뷰 S3-1). 마지막 항목은 소비자 화면: API·Next 내부 경로·정적 파일(점 포함)을 뺀 나머지.
+  matcher: ["/admin", "/admin/:path*", "/api/v1/admin", "/api/v1/admin/:path*", "/((?!api/|_next/|.*\\.).*)"],
 };
