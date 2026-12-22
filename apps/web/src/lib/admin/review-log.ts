@@ -1,4 +1,6 @@
 /** 검수 이력(T19, contract 5.15)의 응답 확인과 한국어 표시. 바뀐 값은 DB가 남긴 열 이름·값 그대로 온다. */
+import type { Schema } from "@ddooby-mart/api-client";
+
 import { isUuid } from "@/lib/admin/catalog";
 import { COLLECTION_STATUS_LABELS } from "@/lib/admin/collections";
 import { parseCursorPage } from "@/lib/admin/operations";
@@ -18,20 +20,7 @@ const ACTION_LABELS = {
   COLLECTION_COMPLETE: "검수 완료",
 } as const;
 
-export type ReviewLog = {
-  id: string;
-  seq: number;
-  item_id: string | null;
-  item_no: number | null;
-  item_name: string | null;
-  admin_name: string | null;
-  action: string;
-  before_values: Record<string, unknown>;
-  after_values: Record<string, unknown>;
-  /** 전/후 값에 나온 상품 id의 현재 이름 */
-  product_names: Record<string, string | null>;
-  created_at: string;
-};
+export type ReviewLog = Schema<"ReviewLog">;
 export type ReviewLogPage = { items: ReviewLog[]; next_cursor: string | null };
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -40,7 +29,7 @@ const textOrNull = (v: unknown) => v === null || typeof v === "string";
 function isLog(v: unknown): v is ReviewLog {
   return (
     isObj(v) && isUuid(v.id) && Number.isSafeInteger(v.seq) && (v.item_id === null || isUuid(v.item_id)) &&
-    (v.item_no === null || Number.isInteger(v.item_no)) && textOrNull(v.item_name) && textOrNull(v.admin_name) &&
+    (v.item_no === null || Number.isInteger(v.item_no)) && textOrNull(v.item_name) && typeof v.admin_name === "string" &&
     typeof v.action === "string" && isObj(v.before_values) && isObj(v.after_values) &&
     isObj(v.product_names) && Object.values(v.product_names).every(textOrNull) &&
     typeof v.created_at === "string" && !Number.isNaN(Date.parse(v.created_at))

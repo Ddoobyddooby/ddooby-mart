@@ -5,46 +5,14 @@
 import type { Schema } from "@ddooby-mart/api-client";
 
 import { isUuid, isValidCursor } from "@/lib/admin/catalog";
-import { COLLECTION_STATUSES, COLLECTION_TYPES, type CollectionStatus, type CollectionType } from "@/lib/admin/collections";
+import { COLLECTION_STATUSES, COLLECTION_TYPES } from "@/lib/admin/collections";
 import { formatWon } from "@/lib/money";
 
 export type SyncLog = Schema<"SyncLog">;
-export type ModelUsage = {
-  model: string;
-  settled_calls: number;
-  pending_calls: number;
-  released_calls: number;
-  input_tokens: number;
-  output_tokens: number;
-  used_micro: number;
-  reserved_micro: number;
-};
-export type AiUsage = {
-  month: string;
-  is_current: boolean;
-  budget_micro: number | null;
-  reserved_micro: number;
-  used_micro: number;
-  unknown_micro: number;
-  models: ModelUsage[];
-  attempts: { total: number; called: number; succeeded: number; failed: number; running: number };
-};
-export type AttemptLog = {
-  id: string;
-  collection_id: string;
-  collection_type: CollectionType;
-  store_name: string;
-  collection_status: CollectionStatus;
-  is_current: boolean;
-  started_at: string;
-  finished_at: string | null;
-  called: boolean;
-  outcome: "PENDING_REVIEW" | "FAILED" | null;
-  failure_reason: string | null;
-  extraction_model: string | null;
-  cost_micro: number | null;
-};
-export type SourceStatus = { source: SyncLog["source"]; attribution: string; enabled: boolean; last_success: SyncLog | null; last_attempt: SyncLog | null };
+export type AiUsage = Schema<"AiUsage">;
+export type ModelUsage = Schema<"ModelUsage">;
+export type AttemptLog = Schema<"AttemptLog">;
+export type SourceStatus = Schema<"SourceStatus">;
 export type AttemptPage = { items: AttemptLog[]; next_cursor: string | null };
 
 // ───────────────────────────── 응답 확인 ─────────────────────────────
