@@ -665,9 +665,9 @@ migration `20261225090000_t16_review.sql`. 계약은 [contract 5.12절](../api/c
 - 확정 상품은 **정할 때와 승인할 때** 상품·상품군·카테고리가 모두 활성이어야 한다(트리거 `collection_items_product_active`, 세 행 `FOR SHARE`). 규격 없는 상품은 승인할 때 품목 내용량이 있어야 한다(`collection_items_approved_quantity`)
 - `collection_items_approved_valid`(CHECK): `APPROVED`면 확정 상품·가격 필수값이 있고 막는 검수 오류가 없다. API `review.approval_errors`와 같은 규칙이며 `test_database_and_api_agree_on_approval`이 대조한다. 규칙을 바꾸면 둘 다 고친다
 
-**`review_logs`**(새 표, 불변): `collection_id`, `item_id`(수집 반려는 null, 품목은 `(item_id, collection_id)` 복합 FK), `admin_id`, `action`(EDIT·SELECT_PRODUCT·HOLD·REJECT·APPROVE·REOPEN·COLLECTION_REJECT), `before_values`·`after_values`(jsonb, 바뀐 열만), `created_at`. 품목 이력은 AFTER UPDATE 트리거 `collection_items_write_log`가 쓰므로 어떤 경로로 고쳐도 빠지지 않는다. 수집 반려는 API가 같은 트랜잭션에서 쓴다. UPDATE는 소유자도 `review_logs_immutable`로 막고 `app_api`에는 UPDATE·DELETE 권한이 없다.
+**`review_logs`**(새 표, 불변): `collection_id`, `item_id`(수집 반려는 null, 품목은 `(item_id, collection_id)` 복합 FK), `admin_id`, `action`(EDIT·SELECT_PRODUCT·HOLD·REJECT·APPROVE·REOPEN·COLLECTION_REJECT), `before_values`·`after_values`(jsonb, 바뀐 열만), `created_at`, `seq`(DB가 매기는 순번. **이력은 `seq`로 정렬한다** — 한 트랜잭션의 상품 확정·승인은 `created_at`이 같다). 품목 이력은 AFTER UPDATE 트리거 `collection_items_write_log`가 쓰므로 어떤 경로로 고쳐도 빠지지 않는다. 수집 반려는 API가 같은 트랜잭션에서 쓴다. UPDATE는 소유자도 `review_logs_immutable`로 막고 `app_api`에는 UPDATE·DELETE 권한이 없다.
 
-**권한**: `collection_items` UPDATE(`status`, 추출 필드 13개, `uncertain_fields`, `matched_product_id`, `reviewed_by` — 근거·버전·시각 없음, DELETE 없음). `review_logs` SELECT, INSERT(`id`·`created_at` 제외). RLS·정책 `app_api_all`.
+**권한**: `collection_items` UPDATE(`status`, 추출 필드 13개, `uncertain_fields`, `matched_product_id`, `reviewed_by` — 근거·버전·시각 없음, DELETE 없음). `review_logs` SELECT, INSERT(`id`·`seq`·`created_at` 제외). RLS·정책 `app_api_all`.
 
 ## 6. 역할과 권한
 

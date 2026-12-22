@@ -245,6 +245,8 @@ comment on column app.collection_items.matched_product_id is '관리자가 확�
 
 create table app.review_logs (
   id uuid not null default gen_random_uuid(),
+  -- 일어난 순서. 한 트랜잭션의 이력(상품 확정 → 승인)은 created_at이 같아 시각으로 정렬할 수 없다
+  seq bigint generated always as identity,
   collection_id uuid not null,
   item_id uuid,
   admin_id uuid not null,
@@ -268,14 +270,14 @@ create table app.review_logs (
     jsonb_typeof(before_values) = 'object' and jsonb_typeof(after_values) = 'object')
 );
 comment on table app.review_logs is '검수 이력(불변): 누가 무엇을 어떻게 바꿨나 (T16)';
-create index review_logs_collection_id_idx on app.review_logs (collection_id, created_at);
+create index review_logs_collection_id_idx on app.review_logs (collection_id, seq);
 create index review_logs_item_id_idx on app.review_logs (item_id, collection_id);
 create index review_logs_admin_id_idx on app.review_logs (admin_id);
 
 create trigger review_logs_immutable
   before update on app.review_logs
   for each row execute function app.reject_column_changes(
-    'review_logs_immutable', 'id', 'collection_id', 'item_id', 'admin_id', 'action',
+    'review_logs_immutable', 'id', 'seq', 'collection_id', 'item_id', 'admin_id', 'action',
     'before_values', 'after_values', 'created_at');
 
 -- ───────────────────────────── 품목 규칙 ─────────────────────────────

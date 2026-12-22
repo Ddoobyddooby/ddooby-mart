@@ -70,7 +70,7 @@ def logs(env: Env, cid: str) -> list[tuple[Any, ...]]:
         return conn.execute(
             "select l.action, l.before_values, l.after_values, a.user_id from app.review_logs l"
             " join app.admin_users a on a.id = l.admin_id where l.collection_id = %s"
-            " order by l.created_at, l.id",
+            " order by l.seq",
             (cid,),
         ).fetchall()
 
