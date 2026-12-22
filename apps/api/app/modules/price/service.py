@@ -84,6 +84,15 @@ def idempotency_mismatch() -> AppError:
 # ───────────────────────────── 검증 ─────────────────────────────
 
 
+def observed_errors(observed_at: datetime, now: datetime) -> list[ErrorDetail]:
+    loc: list[str | int] = ["body", "observed_at"]
+    if observed_at > now + FUTURE_SKEW:
+        return [detail(loc, "미래 시각은 관측 시각이 될 수 없습니다.", "future")]
+    if observed_at < OBSERVED_MIN:
+        return [detail(loc, "2020-01-01 이전 관측은 입력할 수 없습니다.", "range")]
+    return []
+
+
 def _rule_errors(body: PriceBody, now: datetime) -> list[ErrorDetail]:
     """DB를 보지 않는 규칙(유형·조건·시각)."""
     errors: list[ErrorDetail] = []
@@ -138,14 +147,7 @@ def _rule_errors(body: PriceBody, now: datetime) -> list[ErrorDetail]:
                 "not_allowed",
             )
         )
-    if body.observed_at > now + FUTURE_SKEW:
-        errors.append(
-            detail(["body", "observed_at"], "미래 시각은 관측 시각이 될 수 없습니다.", "future")
-        )
-    if body.observed_at < OBSERVED_MIN:
-        errors.append(
-            detail(["body", "observed_at"], "2020-01-01 이전 관측은 입력할 수 없습니다.", "range")
-        )
+    errors += observed_errors(body.observed_at, now)
     if (
         body.valid_from is not None
         and body.valid_until is not None
@@ -424,7 +426,14 @@ def _locked(conn: Conn, store_product_id: uuid.UUID, loc: list[str | int]) -> St
     return lock
 
 
-def create(conn: Conn, body: PriceCreate, admin_id: uuid.UUID, now: datetime) -> Created:
+def create(
+    conn: Conn,
+    body: PriceCreate,
+    admin_id: uuid.UUID,
+    now: datetime,
+    collection_item_id: uuid.UUID | None = None,
+) -> Created:
+    """`collection_item_id`는 검수 품목을 공개할 때만(T17). 품목과 값이 같은지는 DB가 본다."""
     existing = _existing_by_key(conn, body, body.store_product_id, None)
     if existing is not None:
         return existing, False
@@ -439,6 +448,8 @@ def create(conn: Conn, body: PriceCreate, admin_id: uuid.UUID, now: datetime) ->
         idempotency_key=body.idempotency_key,
         created_by=admin_id,
     )
+    if collection_item_id is not None:
+        values["collection_item_id"] = collection_item_id
     return _insert(conn, values, body, lock.store_product_id, None)
 
 

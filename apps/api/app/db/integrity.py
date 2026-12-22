@@ -281,6 +281,11 @@ RULES["collection_items_product_active"] = _invalid(
     "matched_product_id", "없는 상품이거나 비활성(상품·상품군·카테고리)입니다.", "inactive"
 )
 
+# ── T17 공개 ── 다른 수집의 공개 요청이 같은 키를 먼저 썼다(같은 수집은 서비스가 먼저 본다)
+RULES["collection_publications_idempotency_key_key"] = ConstraintRule(
+    409, "idempotency_key", "같은 멱등 키로 다른 요청이 처리되었습니다.", "idempotency_mismatch"
+)
+
 
 def error_for(exc: psycopg.Error) -> AppError | None:
     name = exc.diag.constraint_name

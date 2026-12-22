@@ -15,8 +15,16 @@ from app.modules.price.schemas import IdempotencyKey
 CollectionType = Literal["FLYER", "RECEIPT", "PRICE_TAG"]
 # T13: UPLOADED → PROCESSING → PENDING_REVIEW | FAILED (contract 5.7.1)
 # T16: PENDING_REVIEW → REJECTED(수집 반려, contract 5.12)
+# T17: PENDING_REVIEW → COMPLETED(검수 완료, contract 5.13)
 CollectionStatus = Literal[
-    "UPLOADING", "UPLOADED", "CANCELLED", "PROCESSING", "PENDING_REVIEW", "FAILED", "REJECTED"
+    "UPLOADING",
+    "UPLOADED",
+    "CANCELLED",
+    "PROCESSING",
+    "PENDING_REVIEW",
+    "FAILED",
+    "REJECTED",
+    "COMPLETED",
 ]
 ImageStatus = Literal["PENDING", "VERIFIED"]
 ImageFormat = Literal["JPEG", "PNG", "WEBP", "HEIC"]
@@ -172,9 +180,11 @@ class CollectionSummary(BaseModel):
     updated_at: UtcTimestamp
     uploaded_at: UtcTimestamp | None
     cancelled_at: UtcTimestamp | None
-    review_completed_at: UtcTimestamp | None = Field(description="검수 완료(T16·T17). T11은 null")
+    review_completed_at: UtcTimestamp | None = Field(
+        description="검수가 끝난 시각: COMPLETED 완료 또는 REJECTED 반려(T17). 그 전에는 null"
+    )
     originals_delete_after: UtcTimestamp | None = Field(
-        description="원본·보기용 파생본 삭제 기한 = 검수 완료 + 30일(T14)"
+        description="원본·보기용 파생본 삭제 기한 = review_completed_at + 30일(T14·T17)"
     )
     redaction_required: bool = Field(description="영수증이면 true: 가림 완료 전 AI 전송 차단(T12)")
     ai_ready: bool = Field(

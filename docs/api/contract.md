@@ -2,7 +2,7 @@
 
 > 상태: 2026-12-10 T03 초안 · 작성 claude-2 · 근거 [PLAN 3.2절](../PLAN.md) · 구현 `apps/api/app/core/`
 > 이 문서는 **모든 엔드포인트에 공통인 규칙**만 다룬다. 엔드포인트별 요청·응답은 OpenAPI(`/openapi.json`)가 기준이다.
-> 7절 표에서 "T10"으로 남긴 항목은 T10(2026-12-13)에서 정리했다: OpenAPI drift 검사·생성 TS 타입·변경 승인 절차(7.1절)는 처리, timeout은 R01, 나머지 관리자 POST idempotency는 T17로 넘겼다(claude-main 결정).
+> 7절 표에서 "T10"으로 남긴 항목은 T10(2026-12-13)에서 정리했다: OpenAPI drift 검사·생성 TS 타입·변경 승인 절차(7.1절)는 처리, timeout은 R01, 나머지 관리자 POST idempotency는 T17로 넘겼다(claude-main 결정. 공개는 5.13.3에서 처리).
 
 ## 1. 기본
 
@@ -549,7 +549,7 @@ HTTP 엔드포인트는 없다(공개 상품 가격 API는 T23, 가격 체크 �
 - `image_count`: 정수 1~10(밖이면 422, pydantic 기본 type). 문자열·실수(`"3"`·`2.0`)도 422(strict)
 - 모르는 필드는 422(`extra="forbid"`). 예: `filename`
 - `idempotency_key`: 8~128자 `[A-Za-z0-9._:-]`(5.3절과 같음). 같은 키·다른 본문은 409 `["body","idempotency_key"]` type `idempotency_mismatch`. 같은 키를 동시에 보내도 201은 하나
-- 수집에 가격 출처(`price_sources`)를 연결하는 일은 공개 흐름(T17)에서 정한다(claude-main 확인. 1단계 제안: 수집마다 같은 유형·마트의 출처 1개)
+- 수집에 가격 출처(`price_sources`)는 첫 공개 때 만들어 연결한다: 수집마다 같은 유형·마트의 출처 1개(T17, 5.13.2)
 - 원래 파일 이름은 **받지 않는다**(본문에 필드가 없다. 개인정보가 섞일 수 있음). 웹도 Storage 경로·메타데이터에 넣지 않는다
 
 **응답 모양**
@@ -701,13 +701,13 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 | 시점 | 원본 | 보기용 파생본 | DB 행 |
 |---|---|---|---|
-| 검수 완료(`review_completed_at`, T16·T17이 기록) | 보관 | 보관 | 유지 |
+| 검수 완료·수집 반려(`review_completed_at`, 5.13.5) | 보관 | 보관 | 유지 |
 | `originals_delete_after`(= 검수 완료 + 30일) 이후 | 삭제 | 삭제(가리지 않은 내용의 사본이므로 원본과 같이) | 유지(sha256 중복 판정 계속) |
 | 영수증 | 위와 같음 | 위와 같음 | T12 가린 본만 남는다 |
 | 취소 | 즉시 삭제(cancel) | 즉시 삭제 | 유지(중복 판정에서 빠짐) |
 
 - 30일은 `review_completed_at`에서 30 × 24시간(시각 연산, KST 날짜 아님). 사용자 결정(검수 끝난 뒤 30일, 그 뒤 영수증은 가린 본만, 전단지·가격표는 삭제)
-- 언제를 "검수 끝남"으로 볼지(모든 항목 공개·반려 등)는 T16·T17이 정하고 그때 두 열을 함께 쓴다. T11은 열만 만들고 값은 항상 null이다
+- "검수 끝남" = 수집이 `COMPLETED`(모든 품목이 공개 또는 반려) 또는 `REJECTED`(수집 반려)가 된 때. 두 열은 그 전이에서 DB가 함께 쓴다(T17, 5.13.5)
 - 삭제 뒤 `content` 요청: 삭제가 확인된 변형은 410, 기한 전 객체 누락은 404(T14b 구현, 5.9.3)
 
 ### 5.5.7 이 절이 남긴 것
@@ -717,7 +717,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 | `UPLOADING` 만료, 고아·취소 객체 청소, 보관 기한 삭제(5.5.5·5.5.6 규칙) | T14b: **처리**(5.9) |
 | 수집 상태 확장(`PROCESSING`·`PENDING_REVIEW` 등), `UPLOADED` 이후 취소·반려 | T13: **상태 확장 처리**(5.7). `PENDING_REVIEW` 수집 반려 T16: **처리**(5.12) |
 | 영수증 가린 본(`redacted/`) | T12: **처리**(5.6) |
-| 수집 ↔ 가격 출처 연결, `review_completed_at` 기록 시점 | T17 |
+| 수집 ↔ 가격 출처 연결, `review_completed_at` 기록 시점 | T17: **처리**(5.13) |
 | 목록용 작은 썸네일 — 만들지 않음(claude-main 확인). 필요하면 `variant=thumbnail` 추가 | T16 UI가 필요할 때 |
 | 배포 메모리·요청 시간에 맞춘 픽셀 상한·동시성 재조정(입력값: 5.5.1 디코드 메모리 실측) | R01 |
 | HEIC 디코드를 자원 제한된 별도 프로세스로 격리(심층 방어, 리뷰 1차 S1-1 선택지 b) | R01 보안 강화 후보 |
@@ -870,7 +870,7 @@ Storage와 DB는 한 트랜잭션이 아니다. 실패 순서별로 남는 것�
 
 ### 5.7.1 상태와 호출 순서
 
-수집 상태: `UPLOADED → PROCESSING → PENDING_REVIEW | FAILED`. `PENDING_REVIEW` 뒤의 검수·수집 반려(`REJECTED`)는 T16 5.12절. `FAILED`의 재시도·되돌리기·`PROCESSING` 만료는 **T14a 5.8절**이 더했고, 시작 처리 순서도 5.8.2가 대체한다(시도 식별자·비용 예약·외부 호출 중 연결 반납). DB 트리거가 허용 전이를 강제한다(schema 5.3·5.4).
+수집 상태: `UPLOADED → PROCESSING → PENDING_REVIEW | FAILED`. `PENDING_REVIEW` 뒤의 검수·수집 반려(`REJECTED`)는 T16 5.12절, 공개·검수 완료(`COMPLETED`)는 T17 5.13절. `FAILED`의 재시도·되돌리기·`PROCESSING` 만료는 **T14a 5.8절**이 더했고, 시작 처리 순서도 5.8.2가 대체한다(시도 식별자·비용 예약·외부 호출 중 연결 반납). DB 트리거가 허용 전이를 강제한다(schema 5.3·5.4).
 
 `POST /admin/collections/{id}/extraction` 처리 순서(T12 넘김 5.6.5·5.6.8):
 1. (autocommit) 수집이 없으면 404. `UPLOADED`가 아니면 409 `not_extractable`. 표시용 `ai_ready`(5.6.3)가 false면 409 `not_ai_ready` — 가림 안 된 영수증을 상태를 바꾸지 않고 돌려보낸다(`FAILED`가 T13에서 끝이라 고칠 수 없게 되는 것을 막는다). 진짜 판정은 3의 관문이 다시 한다
@@ -944,14 +944,14 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | `value_error`·`invalid_check_digit`·`restricted_barcode` | 바코드 검사(5.2와 같음) |
 | `invalid_format` · `range` | 문서: 날짜 형식 오류 · 행사 종료 < 시작. 형식은 모양(ASCII 숫자, 위 표기 그대로 — `20261221`·`2026-W51-1`·초·`+09:00`·공백·`T10`은 오류)을 먼저 보고 달력 유효성(윤일 포함, `24:00` 불가)을 본다 |
 
-`price_type`이 null이면 유형별 규칙은 보지 않는다. 행사 기간을 모르면 현재 행사로 확정하지 않고 행사(`promotion_id`)를 만들지 않는다(공개는 T17).
+`price_type`이 null이면 유형별 규칙은 보지 않는다. 행사 기간을 모르면 현재 행사로 확정하지 않고 행사(`promotion_id`)를 만들지 않는다(공개 때 관리자가 기간을 확인해 넣는다, 5.13.2).
 
 ### 5.7.5 엔드포인트
 
 | 요청 | 성공 | 오류 |
 |---|---|---|
 | `POST /admin/collections/{id}/extraction` | 200 추출 상태(아래). `PENDING_REVIEW` 또는 `FAILED`(만료·교체된 경우 `PROCESSING`, 5.8) | 404 · 409 `not_extractable`·`not_ai_ready`·`attempts_exhausted`·`budget_exceeded`·`retry` · 503 `AI_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`DATABASE_UNAVAILABLE` |
-| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`·`REJECTED`가 아니면 `items: []`. 반려한 수집은 읽기용으로 계속 준다, 5.12.2) | 404 |
+| `GET /admin/collections/{id}/extraction` | 200 추출 상태(어느 수집 상태든. `PENDING_REVIEW`·`REJECTED`·`COMPLETED`가 아니면 `items: []`. 검수가 끝난 수집은 읽기용으로 계속 준다, 5.12.2) | 404 |
 
 ```json
 { "collection_id": "…", "status": "PENDING_REVIEW", "failure_reason": null,
@@ -966,7 +966,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 
 - **조회 일관성**: 후보는 `PENDING_REVIEW` 전이와 같은 트랜잭션에서만 생기고 T13에서 `PENDING_REVIEW`는 끝이므로, 먼저 읽은 상태가 `PENDING_REVIEW`일 때만 후보를 읽는다. 동시에 처리가 끝나도 `PROCESSING` + 완료 후보가 섞여 나오지 않는다
 - 금액(`sale_price`·`regular_price`)은 숫자 문자열(1.1절 `Won`), 범위 밖(0·음수)도 그대로. `quantity`는 `DecimalStr`(모델이 준 실수의 십진 표현, 예 `"120.0"`)
-- `document`는 `PENDING_REVIEW`·`REJECTED`(5.12.2)일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
+- `document`는 `PENDING_REVIEW`·`REJECTED`·`COMPLETED`(5.12.2)일 때만, 그 밖은 null. `failure_reason`은 `FAILED`일 때만
 - 수집 목록·상세의 `status`에 `PROCESSING`·`PENDING_REVIEW`·`FAILED`가 추가된다(응답 enum 확장, 7.1절 판정 대상). 목록 `status` 필터도 같다
 - 새 5xx 코드 `AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 등록부에 추가)
 - 기존 엔드포인트 영향: 가리기 PUT·DELETE는 `PROCESSING` 이후 409 `not_redactable`(5.6.4 그대로, DB 트리거도 거부)
@@ -979,7 +979,7 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 처리 중 잠금·만료 복구(`PROCESSING` 고착), 재시도 제한·`FAILED` 이후 재시도·되돌리기(관문 차단 사유는 재시도 가능하게 — `ai_ready` 확인과 전이 사이에 가림이 해제되면 `FAILED redaction_required`가 될 수 있다, 리뷰 1차 S3-2), 비용 예약·사용량 기록(`ai_usage_logs`)·송신 뒤 끊김 정산, 지연 응답 무효화 | T14a에서 처리(5.8절) |
 | 후보 ↔ 상품 매칭 | T15 |
 | 검수 화면·승인·반려 상태(`collection_items.status` 확장), 추출 상태 화면 | T16: **처리**(5.12) |
-| 공개(`price_records.collection_item_id` INSERT 권한, 행사 마지막 날 → 다음 날 00:00 KST) | T17 |
+| 공개(`price_records.collection_item_id` INSERT 권한, 행사 마지막 날 → 다음 날 00:00 KST) | T17: **처리**(5.13) |
 | 실제 모델 정확도·지시 저항성·지연·실비 평가 | T20 |
 
 ## 5.8 AI 추출 안정화: 재시도·되돌리기·만료·비용 한도 (T14a, 2026-12-21 사용자 결정 + claude-main 확정)
@@ -1108,7 +1108,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 ### 5.9.3 보관 기한
 
-- 대상: `originals_delete_after`가 있고 **기준 시각 ≥ 기한**(도달 = 정각 포함)인 수집의 `VERIFIED` 이미지. 기한 null(검수 전)은 보호. 기한은 T16·T17이 기록한다(지금은 항상 null — 테스트는 fixture로 넣는다)
+- 대상: `originals_delete_after`가 있고 **기준 시각 ≥ 기한**(도달 = 정각 포함)인 수집의 `VERIFIED` 이미지. 기한 null(검수 전)은 보호. 기한은 검수 완료·수집 반려 때 DB가 기록한다(T17, 5.13.5)
 - 지우는 변형: 원본·보기용. **영수증이 아니면** 현재 가린 본도. 영수증의 현재 가린 본은 남긴다(가린 본이 없던 영수증은 이미지가 하나도 남지 않는다 — 의도, 5.6.6)
 - DB 행·`sha256`·경로·미해제 상태는 그대로다 → 같은 이미지를 다시 올리면 여전히 409 `duplicate_image`
 - `content`: 삭제가 **기록된** 변형만 410 `GONE` type `retention_deleted`(loc `["query","variant"]`). 기한만으로 410 하지 않는다 — 기한이 지났어도 아직 지우지 못했으면 200(Storage 장애를 삭제로 보지 않는다). 기한 전·기록 전 객체 누락은 404(`collection_object_missing`). 남긴 영수증 가린 본은 200
@@ -1119,11 +1119,11 @@ PROCESSING ──10분 초과──▶ FAILED expired
 |---|---|
 | 자동(주기) 실행, 배포 플랫폼의 요청 시간 제한 안에서 한도 500의 소요 시간 확인 | 배포(R01) |
 | 응답에 만료 사유(`cancel_reason`)·삭제 기록 열 노출(화면 표시용) — 지금은 응답 모양을 바꾸지 않았다 | T16(화면이 필요할 때) |
-| `review_completed_at`·`originals_delete_after` 기록, 기한 연장 | T16·T17 |
+| `review_completed_at`·`originals_delete_after` 기록 | T17: **처리**(5.13.5). 기한 연장 기능은 만들지 않았다(요청 없음) |
 | 호스팅 Storage의 list-v2·일괄 삭제 응답 모양 재확인(로컬 storage-api v1.106.5로만 확인) | R01 |
 | 대량(수천 객체) 목록 시간·메모리 측정(P1) | R01 |
 | 보관 단계의 Storage 호출 중 행 잠금(5.9.1): 배포 Storage 지연 측정, 정리 실행이 겹칠 때 503 빈도 확인. 필요하면 잠금 조회에 `skip locked`(건너뛴 행은 `has_more`)를 더하거나 실행 단위 advisory lock으로 정리 실행끼리 직렬화 | R01 |
-| 기한 연장·검수 완료처럼 수집 행을 쓰는 새 경로가 보관 단계 잠금과 겹칠 때 503 대신 재시도할지, 기한 기록 뒤 가린 본 변경을 막을지(삭제 기록이 있으면 가린 본 변경 거부 등) 정하기 | T16·T17 |
+| 기한 연장·검수 완료처럼 수집 행을 쓰는 새 경로가 보관 단계 잠금과 겹칠 때 503 대신 재시도할지, 기한 기록 뒤 가린 본 변경을 막을지(삭제 기록이 있으면 가린 본 변경 거부 등) 정하기 | T17: **해당 없음**. 기한은 검수가 끝나는 전이에서만 생기고 그 뒤 수집 행을 쓰는 요청이 없다. 가린 본은 `UPLOADED`에서만 바꾼다 |
 
 ## 5.10 매칭 추천 (T15, 2026-12-22 사용자 결정 + claude-main 확정)
 
@@ -1186,7 +1186,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 항목 | 담당 |
 |---|---|
 | 추천 화면, 관리자 확정·변경 | T16: 확정·변경 API **처리**(5.12) |
-| 확정 매칭의 학습(마트 라벨·별칭 등록), 공개 때 마트별 상품 매핑 생성 | T17 |
+| 확정 매칭의 학습(마트 라벨·별칭 등록), 공개 때 마트별 상품 매핑 생성 | T17: **처리**(5.13.4). 별칭은 자동 등록하지 않는다(사용자 결정) |
 | 유사 검색(`pg_trgm` 등, 한글 로캘 확인), 짧은 품목명(1~2자)의 부분 일치 과다 — 전체 후보를 가져온 뒤 5개로 자르므로 조회 비용이 후보 수에 따라 늘 수 있다. 정밀도·성능 재검토 | T22 |
 | 이름 키 인덱스(지금은 상품·별칭·라벨 순차 비교 — 품목 500개 × 상품 수가 커지면 `EXPLAIN`으로 확인) | 운영 데이터 규모 확인 때 |
 | 실제 추출 결과로 정확도·오매칭 비율 측정 | T20 |
@@ -1259,7 +1259,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 ## 5.12 검수: 품목 수정·승인·반려, 수집 반려 (T16, 2026-12-22)
 
-> 상태: 구현(2026-12-22, claude-2). 범위: **검수 확정까지**. 승인은 공개가 아니다(BR-005) — 가격 기록·학습(라벨·별칭)·`review_completed_at`·가격 출처 연결은 T17. 구현 `app/modules/review/`, migration `20261225090000_t16_review.sql`(schema 5.7), 테스트 `tests/test_review_rules.py`·`tests/db/test_review_api.py`
+> 상태: 구현(2026-12-22, claude-2). 범위: **검수 확정까지**. 승인은 공개가 아니다(BR-005) — 가격 기록·학습(라벨)·`review_completed_at`·가격 출처 연결은 T17(5.13절). 구현 `app/modules/review/`, migration `20261225090000_t16_review.sql`(schema 5.7), 테스트 `tests/test_review_rules.py`·`tests/db/test_review_api.py`
 
 ### 5.12.1 상태
 
@@ -1269,9 +1269,9 @@ PROCESSING ──10분 초과──▶ FAILED expired
 |---|---|
 | `PENDING_REVIEW` | 수정(그대로) · `hold` → `HELD` · `reject` → `REJECTED` · `approve` → `APPROVED` |
 | `HELD` | 수정(그대로) · `reopen` → `PENDING_REVIEW` · `reject` → `REJECTED` · `approve` → `APPROVED` |
-| `REJECTED` · `APPROVED` | `reopen` → `PENDING_REVIEW`만. 값 수정은 되돌린 뒤에(승인한 값 = 관리자가 본 값) |
+| `REJECTED` · `APPROVED` | `reopen` → `PENDING_REVIEW`만. 값 수정은 되돌린 뒤에(승인한 값 = 관리자가 본 값). **공개한 품목(`price_id` 있음)은 아무것도 할 수 없다**(409 `published`, 5.13) |
 
-수집: `PENDING_REVIEW → REJECTED`(수집 반려, **되돌릴 수 없음**). 품목은 수집이 `PENDING_REVIEW`일 때만 바뀐다. 반려해도 품목 상태는 그대로 남으므로, 승인된 품목이라도 수집이 `REJECTED`면 공개 대상이 아니다. 반려한 수집의 이미지는 중복 판정에서 풀린다(마트를 잘못 고른 경우 등 같은 사진을 새 수집으로 다시 올릴 수 있게. 반려한 수집은 공개되지 않으므로 중복 공개는 생기지 않는다).
+수집: `PENDING_REVIEW → REJECTED`(수집 반려, **되돌릴 수 없음**, 공개한 품목이 있으면 409 `published`) · `PENDING_REVIEW → COMPLETED`(검수 완료, 5.13.5). 품목은 수집이 `PENDING_REVIEW`일 때만 바뀐다. 반려해도 품목 상태는 그대로 남으므로, 승인된 품목이라도 수집이 `REJECTED`면 공개 대상이 아니다. 반려한 수집의 이미지는 중복 판정에서 풀린다(마트를 잘못 고른 경우 등 같은 사진을 새 수집으로 다시 올릴 수 있게. 반려한 수집은 공개되지 않으므로 중복 공개는 생기지 않는다).
 
 ### 5.12.2 엔드포인트(모두 관리자, `/admin/collections/{collection_id}` 아래)
 
@@ -1280,9 +1280,9 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `PATCH /items/{item_id}` | `{version, …바꿀 필드}` | 200 품목 | 404 · 409 `not_reviewable`·`version_mismatch`·`invalid_transition`·`retry` · 422(`inactive` 포함) |
 | `POST /items/{item_id}/hold`·`/reject`·`/reopen` | `{version}` | 200 품목 | 404 · 409 같음 |
 | `POST /items/approve` | `{items: [{item_id, version, product_id}]}` 1~500개, 중복 `item_id` 422 | 200 `{items}`(요청한 품목, `item_no` 순) | 404 · 409(5.12.4) |
-| `POST /reject` | 없음 | 200 추출 상태(5.7.5 모양) | 404 · 409 `not_reviewable`·`retry` |
+| `POST /reject` | 없음 | 200 추출 상태(5.7.5 모양) | 404 · 409 `not_reviewable`·`published`·`retry` |
 
-- 품목 응답은 추출 결과(5.7.5)의 품목과 같은 모양이고 필드가 늘었다: `status`(4종), `version`, `matched_product`(확정 상품 `{id, name, brand, quantity, quantity_unit, pack_count, active}` 또는 null), `approval_errors`(승인을 막는 오류). `GET …/extraction`에도 같이 실린다. `REJECTED` 수집은 `document`·`items`를 읽기용으로 계속 준다(5.7.5의 "`PENDING_REVIEW`일 때만"을 넓힘). `GET …/matches`는 여전히 `PENDING_REVIEW`만
+- 품목 응답은 추출 결과(5.7.5)의 품목과 같은 모양이고 필드가 늘었다: `status`(4종), `version`, `matched_product`(확정 상품 `{id, name, brand, quantity, quantity_unit, pack_count, active}` 또는 null), `approval_errors`(승인을 막는 오류), `price_id`(공개한 가격 기록 id, T17). `GET …/extraction`에도 같이 실린다. `REJECTED`·`COMPLETED` 수집은 `document`·`items`를 읽기용으로 계속 준다(5.7.5의 "`PENDING_REVIEW`일 때만"을 넓힘). `GET …/matches`는 여전히 `PENDING_REVIEW`만
 - `PATCH`: **보낸 필드만** 바꾼다. null은 비움(`matched_product_id: null` = 확정 해제). 바꿀 수 있는 필드는 추출 필드 13개와 `matched_product_id`뿐이다(근거 이미지 불변). 보낸 필드는 관리자가 확인한 값으로 보고 `uncertain_fields`에서 뺀다(값이 같아도). 한 필드의 형식·범위는 가격 입력(5.3)·상품(5.2)과 같은 규칙으로 422, 필드 사이 규칙(유형별 필수·정상가 < 판매가)은 저장하고 `review_errors`로 돌려준다
 - 확정 상품은 상품·상품군·카테고리가 모두 활성이어야 한다. 없거나 비활성이면 422 `inactive`(`["body","matched_product_id"]`). 새 상품은 기존 `POST /admin/products`로 만든 뒤 고른다
 
@@ -1290,7 +1290,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 - `version`은 품목이 바뀔 때마다 DB가 1씩 올린다. 요청이 본 값과 다르면 409 `version_mismatch`이고 아무것도 바꾸지 않는다. 판정 순서는 수집 상태 → 버전 → 품목 상태
 - **같은 상태로의 반복 요청**: 버전이 맞고 이미 그 상태면 200(버전·이력 그대로). 응답을 잃고 옛 버전으로 다시 보내면 409 `version_mismatch` — 다시 읽으면 된다. 버전을 먼저 보는 이유: 그 사이 다른 관리자가 값을 고쳐 승인했다면, 못 본 값을 "승인됨"으로 답하면 안 된다. 수집 반려는 버전이 없고 이미 `REJECTED`면 200
-- 모든 변경은 수집 행을 먼저 `FOR UPDATE`로 잠근다(재시도·되돌리기 5.8, 취소 5.5와 같은 순서). 멱등 키는 쓰지 않는다(새 레코드를 만들지 않는다. 공개는 T17)
+- 모든 변경은 수집 행을 먼저 `FOR UPDATE`로 잠근다(재시도·되돌리기 5.8, 취소 5.5와 같은 순서). 멱등 키는 쓰지 않는다(새 레코드를 만들지 않는다. 공개는 5.13.3)
 
 ### 5.12.4 승인
 
@@ -1302,7 +1302,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 |---|---|
 | 5.7.4의 품목 검수 오류 중 바코드를 뺀 전부 | 바코드 오류(`value_error`·`invalid_check_digit`·`restricted_barcode`): 매칭 신호일 뿐 가격에 쓰지 않는다. 저울 라벨처럼 정상인 경우도 있다 |
 | `matched_product_id` `missing`(확정 상품 없음)·`inactive` | 불확실 표시(`uncertain_fields`): 화면이 접힌 행에도 알리고, "모두 선택"은 불확실·보류 품목을 빼고 고른다(하나씩만 체크) |
-| 확정 상품에 규격이 없으면(무게를 재서 파는 신선식품) `quantity`·`quantity_unit` `missing` | 문서 오류(관측 일시·행사 기간), `PROMOTION`의 행사 연결: 공개할 때 본다(T17) |
+| 확정 상품에 규격이 없으면(무게를 재서 파는 신선식품) `quantity`·`quantity_unit` `missing` | 문서 오류(관측 일시·행사 기간), `PROMOTION`의 행사 연결: 공개할 때 본다(5.13.2) |
 
 - **상품 확정과 승인은 한 트랜잭션**이다. `product_id`는 관리자가 화면에서 본 상품(확정 상품 또는 '미리 선택' 추천)이고 필수다. 품목의 확정 상품과 다르면 먼저 확정(이력 `SELECT_PRODUCT`)하고 승인(`APPROVE`)하므로 `version`이 2 오른다. 막히면 확정도 남지 않는다. 서버는 추천을 스스로 고르지 않는다
 - 승인 조건은 저장된 상품이 아니라 요청의 `product_id`로 본다. 상품을 카테고리 → 상품군 → 상품, 같은 표 안에서는 id 순으로 `FOR SHARE`로 잠근 뒤 활성 여부를 읽으므로, 승인 도중 비활성화돼도 409 + 품목별 `inactive`다(`PATCH`의 상품 확정은 422 `inactive` 그대로)
@@ -1316,10 +1316,92 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 | 항목 | 담당 |
 |---|---|
-| 공개: `PENDING_REVIEW` 수집의 `APPROVED` 품목만 `price_records`로, 멱등 키, 공개 뒤 품목·수집 잠금(되돌리기·수집 반려 금지) | T17 |
-| 공개 때 확인할 것: 행사 연결·기간, 관측 일시, 품목 규격 ≠ 상품 규격(`spec_mismatch`), 규격 없는 상품의 단위가 기준 단위와 맞는지, 마트별 상품 활성 | T17 |
-| 확정 매칭 학습(라벨·별칭), `review_completed_at`·`originals_delete_after`(반려한 수집의 보관 기한 포함 — 지금은 null이라 지우지 않는다. 기존 `REJECTED` 소급 포함) | T17 |
+| 공개: `PENDING_REVIEW` 수집의 `APPROVED` 품목만 `price_records`로, 멱등 키, 공개 뒤 품목·수집 잠금(되돌리기·수집 반려 금지) | T17: **처리**(5.13) |
+| 공개 때 확인할 것: 행사 연결·기간, 관측 일시, 품목 규격 ≠ 상품 규격(`spec_mismatch`), 규격 없는 상품의 단위가 기준 단위와 맞는지, 마트별 상품 활성 | T17: **처리**(5.13.2) |
+| 확정 매칭 학습(라벨), `review_completed_at`·`originals_delete_after`(반려한 수집의 보관 기한·기존 `REJECTED` 소급 포함) | T17: **처리**(5.13.4·5.13.5) |
 | 검수 이력 조회 | T19(감사 기록) |
+
+## 5.13 공개·검수 완료 (T17, 2026-12-22)
+
+> 상태: 구현(2026-12-22, claude-2). 사용자 결정(TASKS T17): 공개 버튼을 따로 둠, 남은 품목이 있어도 승인 품목은 먼저 공개, 모두 처리해야 검수 완료, 반려한 수집도 30일 보관, 학습은 마트 라벨만. 구현 `app/modules/review/`, migration `20261226090000_t17_publish.sql`(schema 5.8), 테스트 `tests/test_review_rules.py`·`tests/db/test_publish_api.py`·`tests/db/test_t17_migration_upgrade.py`
+
+### 5.13.1 엔드포인트(모두 관리자, `/admin/collections/{collection_id}` 아래)
+
+| 요청 | 본문 | 성공 | 오류 |
+|---|---|---|---|
+| `POST /items/publish` | `{items: [{item_id, version}], observed_at, starts_on?, ends_on?, promotion_title?, idempotency_key}` 1~500개, 중복 `item_id` 422 | 200 `{items}`(요청한 품목, `item_no` 순, `price_id` 있음) | 404 · 409(아래) · 422 |
+| `POST /complete` | `{reject_items: [{item_id, version}]}`(없으면 빈 목록) | 200 추출 상태(5.7.5 모양, `COMPLETED`) | 404 · 409(5.13.5) |
+
+**공개한 품목 = `price_id`가 있는 품목.** 품목 상태는 `APPROVED` 그대로다. 공개 전에는 `reopen`할 수 있고, 공개 뒤에는 수정·되돌리기와 그 수집의 반려가 409 `published`다. 고치려면 그 가격을 정정·철회한다(5.3, BR-008). 정정·철회해도 `price_id`는 처음 공개한 기록이고 잠금은 풀리지 않는다(다시 공개할 수 없다).
+
+### 5.13.2 공개
+
+`APPROVED` 품목마다 가격 기록 1건을 만든다. **전부 만들거나 하나도 만들지 않는다**(출처·행사·마트별 상품·라벨도 함께 되돌린다). 품목 → 가격은 가격 직접 입력(5.3)과 같은 검증·DB 규칙을 지난다.
+
+값의 출처:
+
+- 가격 유형·금액·구매/증정 수·묶음 수량·조건 설명: 승인한 품목 그대로(본문으로 바꿀 수 없다. DB도 이 값들을 비교한다. 조건 설명은 승인 값의 연속 공백을 한 칸으로 바꾸고 앞뒤 공백을 제거하며 빈 값은 null로 본다)
+- 규격: 상품 규격을 복사한다. 규격 없는 상품은 API가 품목의 내용량·단위·입수를 복사한다. 공개 트리거는 이 세 값과 품목을 대조하지 않는다. 부분 규격이나 단·망·팩처럼 환산할 수 없는 조합은 확인 화면에서 품목과 상품 규격을 함께 보여 준다
+- `observed_at`: **관리자가 확인해 보낸다**(필수). 화면은 문서에서 읽은 값을 미리 채운다. 날짜만 있으면 그날 00:00+09:00으로 채웠다고 표시한다. 근거 이미지와 일괄 적용 날짜를 대조하도록 안내하고 관측 후 7일 초과·종료일 경과 시 경고한다. 정상가를 제외한 기간 적용 건수를 안내한다
+- 기간 `starts_on`·`ends_on`(KST 날짜, 마지막 날 포함): 저장은 `[첫날 00:00, 마지막 날의 다음 날 00:00)` KST. `REGULAR`에는 넣지 않는다. `PROMOTION`은 행사로, 나머지 유형은 가격 기간으로 들어간다. 둘 다 없으면 기간 불명
+- 행사: `PROMOTION` 품목이 있으면 `promotion_title`·`starts_on`·`ends_on`이 모두 필요하다(없으면 422 `missing`). 기간을 모르는 행사는 만들지 않는다(5.7.4). 같은 수집에서 같은 제목·기간이면 만든 행사를 다시 쓴다
+- 출처(BR-013): 수집마다 1개(`전단지 2026-12-22 수집` 같은 라벨, 유형·마트는 수집과 같음). 첫 공개 때 만든다
+- 마트별 상품: 없으면 만든다
+
+막는 것과 막지 않는 것:
+
+| 막는다 | 응답 | 막지 않는다 |
+|---|---|---|
+| 이 수집의 품목 아님 · 이미 공개 · 버전 다름 · 승인 전 | 409 `item_not_found`·`published`·`version_mismatch`·`invalid_transition` | 품목에 규격이 없거나 일부만 있음(비교할 수 없음) → 상품 규격을 쓰고 화면이 품목 번호를 알린다 |
+| 품목 규격 ≠ 상품 규격(단위를 맞춰 비교: 1 kg = 1000 g) | 409 `spec_mismatch` | 바코드 오류(5.12.4) |
+| 규격 없는 상품: 기준 단위와 다른 차원, `ea`인데 입수 ≠ 1 | 409 `incompatible_unit`·`ea_pack` | 문서의 관측 일시·행사 기간과 다른 값을 관리자가 보냄 |
+| 마트별 상품·마트·지역·상품·상품군·카테고리 비활성(자동으로 켜지 않는다) | 409 `inactive`(`matched_product_id`) | 라벨을 배우지 못함(5.13.4) |
+| 같은 날 같은 내용의 가격이 이미 있음(BR-009) | 409 `duplicate_price` + `existing_price_id`. 같은 요청 안에서 겹치면 `duplicate_in_batch`로 양쪽 품목을 알리고 롤백할 가격 ID는 생략 | |
+| 관측 시각이 미래·2020년 전, 행사 정보 없음, 마지막 날 < 첫날 | 422 `future`·`range`·`missing` | |
+
+409의 `details`는 승인(5.12.4)과 같은 모양 `{loc: ["body","items",<요청 순번>,<필드>], type, item_id}`이다. 앞의 두 줄(승인·버전·규격)에 걸리면 그 이유만, 모두 통과하면 가격 규칙에 걸린 품목 전부를 준다(품목을 고쳐야 알 수 있는 것이 있어 두 번에 나눈다).
+
+### 5.13.3 중복 공개·동시 요청
+
+- 같은 `idempotency_key` + 같은 본문(품목 순서·시각의 오프셋 표기는 무시) → 200, 그 품목들의 지금 상태. 새로 만들지 않는다. 검수 완료 뒤에도 같다. 본문이 다르거나 다른 수집이면 409 `idempotency_mismatch`
+- 성공 요청 재시도 외에는 신규 가격만 허용한다. 직접 입력에서 동일한 `publish:<품목 UUID>` 키를 썼다면 값이 같아도 409 `idempotency_mismatch`로 전체를 되돌린다.
+- 키가 달라도 한 품목은 한 번만 공개된다: 수집 잠금 뒤 판정 409 `published`, DB는 `price_records_collection_item_id_key`(유일)
+- 잠금: 수집 `FOR UPDATE` → 지역 → 마트 → 카테고리 → 상품군 → 상품 → 마트별 상품(상품 id 순) → 행사. 승인(5.12.4)·가격 입력(5.3)과 같은 방향이다
+- 응답을 잃으면 같은 키로 다시 보내거나 추출 상태를 다시 읽는다(`price_id`로 알 수 있다)
+
+### 5.13.4 마트 라벨 학습
+
+공개한 품목의 상품명을 그 마트의 `store_products.store_label`로 저장한다(다음 추천의 `store_label` 신호, 5.10). 전체 별칭은 만들지 않는다. **덮어쓰지 않는다**:
+
+| 경우 | 처리 |
+|---|---|
+| 라벨이 비어 있음 | 저장(앞뒤·연속 공백 정리) |
+| 이 상품에 이미 라벨이 있음(같은 이름이든 다른 이름이든) | 그대로 둔다 |
+| 같은 마트의 다른 상품이 같은 이름(공백·대소문자·전각 무시)을 쓰고 있음 | 저장하지 않는다. 가격은 공개된다 |
+| 한 요청에서 같은 상품에 이름이 여럿 | 먼저 나온 품목(`item_no`)의 이름 |
+| 200자 초과·숨은 문자 | 저장하지 않는다 |
+
+다른 상품으로 공개한 같은 마트의 동일 이름이 있으면 다음 추천에서 해당 마트 라벨 신호를 제외한다. 기존 라벨은 지우지 않는다.
+
+충돌해도 공개를 막지 않는 이유: 라벨은 추천 신호일 뿐이고, 어느 쪽이 맞는지는 관리자가 마트별 상품 화면에서 정할 일이다.
+
+### 5.13.5 검수 완료와 보관 기한
+
+- 완료 조건: 모든 품목이 **공개**(`price_id` 있음) 또는 `REJECTED`. 마지막 품목을 처리해도 자동으로 완료되지 않는다(완료는 되돌릴 수 없으므로 관리자가 누른다)
+- `reject_items`: 완료와 함께 반려할 남은 품목(`PENDING_REVIEW`·`HELD`) **전부**와 화면이 본 버전. 그 사이 바뀌었거나 빠진 품목이 있으면 아무것도 바꾸지 않고 409: `open_item`(목록에 없는 남은 품목) · `unpublished_item`(승인했지만 공개 전 — 공개하거나 되돌려 반려) · `version_mismatch` · `invalid_transition` · `item_not_found`. 모두 `item_id`가 있다
+- 이미 `COMPLETED`면 200(그대로). 완료 뒤에는 품목·수집을 바꿀 수 없다(409 `not_reviewable`)
+- `COMPLETED`·`REJECTED`가 되는 순간 DB가 `review_completed_at` = 그 시각, `originals_delete_after` = +30일(30 × 24시간)을 쓴다. 삭제는 5.9절 정리가 한다. 실행 역할은 두 열을 바꿀 수 없다
+- 기존 `REJECTED` 수집: 반려 이력(`COLLECTION_REJECT`)의 시각 + 30일로 채운다. 이력이 없으면 migration 시각 + 30일(일찍 지우지 않는다)
+- 완료한 수집의 이미지는 중복 판정에 계속 걸린다(같은 전단지를 다시 올려 두 번 공개하지 않게, BR-009)
+- 이력: 함께 반려한 품목은 `REJECT`, 수집은 `COLLECTION_COMPLETE`. 공개는 가격 기록(관리자·시각·`collection_item_id`)이 이력이다
+
+### 5.13.6 이 절이 남긴 것
+
+| 항목 | 담당 |
+|---|---|
+| 이미 있는 행사를 골라 연결하기(지금은 수집마다 새 행사) | 필요할 때 |
+| 라벨 충돌 빈도와 학습 누락 표시 필요성 확인 | T20 |
+| 500건 일괄 공개 소요 시간과 프록시 15초 제한 대조(미측정) | T20·R01 |
 
 ## 6. 상태 확인
 
@@ -1350,7 +1432,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | HTTP status | 3절 표, 400/409/422 구분 | — |
 | 목록 pagination | 커서 방식, `limit`·`cursor`·`next_cursor` 모양, `total` 기본 없음 | 정렬·커서 인코딩 → T06~ |
 | timeout | `/health/ready` 호출자 대기 3초·연결 2초·statement 1초·keepalive·tcp_user_timeout(Linux) (6절) | API 요청·DB 쿼리·외부 API timeout, readiness 확인 작업의 강제 정리 기한(남는 위험, 6절) → R01(배포 환경 확정 때. 호스팅·프록시 timeout이 정해져야 값이 나온다, T10 claude-main 결정). AI 작업 timeout → T13 |
-| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 수집 생성도 같은 방식(T11, 5.5절). 공개·bulk-publish 등 나머지 관리자 POST → T17(공개 흐름, T10 claude-main 결정). 원칙: 새 레코드를 만드는 관리자 POST는 T08과 같은 본문 `idempotency_key` 방식을 기본으로 한다 |
+| idempotency | 정하지 않음 | 가격 입력·정정·기간 확정은 T08에서 본문 `idempotency_key`로 정함(5.3절). 수집 생성도 같은 방식(T11, 5.5절). 공개도 같은 방식(T17, 5.13.3). 원칙: 새 레코드를 만드는 관리자 POST는 T08과 같은 본문 `idempotency_key` 방식을 기본으로 한다 |
 | breaking change | `/api/v1` prefix, 공개한 `code` 의미 불변 | OpenAPI snapshot drift 검사 → T10 **처리**(`packages/api-client/openapi.json` 커밋, `pnpm contract:check`·CI `contract` 잡, [DEVELOPMENT 3절](../DEVELOPMENT.md)). 변경 승인 절차 → T10 **처리**(7.1절) |
 | 생성 TS 타입 | — | `packages/api-client`, `pnpm api:generate` → T10 **처리**(openapi-typescript 7.13.0, 웹 사용은 T23부터) |
 

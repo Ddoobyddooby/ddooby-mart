@@ -21,6 +21,7 @@ from tests.db.test_collection_api import (  # noqa: F401 — 픽스처(collector
     C,
     Env,
     collector,  # pyright: ignore[reportUnusedImport]
+    delete_published,
     env,  # pyright: ignore[reportUnusedImport]
     err,
 )
@@ -141,6 +142,7 @@ def catalog(env: Env) -> Iterator[Catalog]:
     finally:
         products = list(ids.values())
         with env.migration_connect() as conn:
+            delete_published(conn, [env.store_id, str(other_store)])
             # 이 상품으로 확정한 검수 품목(T16, FK restrict)
             conn.execute(
                 "delete from app.review_logs where item_id in"
