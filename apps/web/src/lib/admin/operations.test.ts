@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  attemptState, budgetView, costText, formatUsd, monthLabel, monthNav, monthParam, parseAttemptPage, parseSources, parseUsage, syncState, type AiUsage, type AttemptLog, type SyncLog,
+  ATTEMPT_STATE_LABELS, attemptState, budgetView, costText, formatUsd, monthLabel, monthNav, monthParam, parseAttemptPage, parseSources, parseUsage, syncState, type AiUsage, type AttemptLog, type SyncLog,
 } from "./operations";
 import { failureReasonText } from "./review";
 
@@ -72,12 +72,23 @@ describe("달 이동", () => {
 
 describe("추출 기록", () => {
   it("끝나지 않은 시도는 처리 중인 현재 시도일 때만 '처리 중'", () => {
+    const now = Date.parse(attempt().started_at) + 60_000;
     const open = { outcome: null, finished_at: null } as const;
-    expect(attemptState(attempt())).toBe("failed");
-    expect(attemptState(attempt({ outcome: "PENDING_REVIEW" }))).toBe("succeeded");
-    expect(attemptState(attempt({ ...open, collection_status: "PROCESSING" }))).toBe("running");
-    expect(attemptState(attempt({ ...open, collection_status: "PROCESSING", is_current: false }))).toBe("unknown");
-    expect(attemptState(attempt({ ...open, collection_status: "FAILED" }))).toBe("unknown");
+    expect(attemptState(attempt(), now)).toBe("failed");
+    expect(attemptState(attempt({ outcome: "PENDING_REVIEW" }), now)).toBe("succeeded");
+    expect(attemptState(attempt({ ...open, collection_status: "PROCESSING" }), now)).toBe("running");
+    expect(attemptState(attempt({ ...open, collection_status: "PROCESSING", is_current: false }), now)).toBe("unknown");
+    expect(attemptState(attempt({ ...open, collection_status: "FAILED" }), now)).toBe("unknown");
+  });
+  it("현재 시도도 10분을 넘으면 '끝나지 않음'(정확히 10분은 처리 중)", () => {
+    const running = attempt({ outcome: null, finished_at: null, collection_status: "PROCESSING" });
+    const limit = Date.parse(running.started_at) + 10 * 60_000;
+    expect(attemptState(running, limit)).toBe("running");
+    expect(attemptState(running, limit + 1)).toBe("stalled");
+    expect(ATTEMPT_STATE_LABELS.stalled).toBe("끝나지 않음");
+    // 끝난 시도와 지난 시도는 오래돼도 바뀌지 않는다
+    expect(attemptState(attempt(), limit + 1)).toBe("failed");
+    expect(attemptState({ ...running, is_current: false }, limit + 1)).toBe("unknown");
   });
   it("실패 사유는 검수 화면 문구를 쓰고 모르는 값도 문장으로 알린다", () => {
     expect(failureReasonText("timeout")).toBe("AI 응답이 제시간에 오지 않았어요.");

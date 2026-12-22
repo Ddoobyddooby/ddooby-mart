@@ -90,7 +90,7 @@ async function Attempts({ failedOnly }: { failedOnly: boolean }) {
   const result = await orLogin(listAttempts({ failedOnly }), PATH);
   if (!result.ok) return <PartFailed status={result.status} message="추출 기록을 불러오지 못했어요." />;
   // 새로 읽은 첫 쪽이 달라졌으면 펼친 목록을 버리고 다시 시작한다(같으면 펼친 채로 둔다)
-  return <AttemptList key={JSON.stringify(result.value)} initialPage={result.value} failedOnly={failedOnly} />;
+  return <AttemptList key={JSON.stringify(result.value.page)} initialPage={result.value.page} readAt={result.value.readAt} failedOnly={failedOnly} />;
 }
 
 async function Sources() {

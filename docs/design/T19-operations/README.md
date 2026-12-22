@@ -8,5 +8,6 @@
 | `operations-390`, `operations-1280` | 운영 화면 전체 |
 | `past-month-390` | 지난달: 한도를 저장하지 않음 |
 | `budget-over-390`, `budget-nobudget-390` | 한도 초과, 이번 달 한도 없음 |
+| `attempt-stalled-390` | 10분을 넘긴 추출: 끝나지 않음 |
 | `part-failed-1280`, `empty-390` | 비용 조회만 실패, 기록 없음 |
 | `history-390`, `history-1280` | 수집 상세의 검수 이력 |

@@ -48,7 +48,7 @@ export function SourceList({ sources, readAt }: { sources: SourceStatus[]; readA
                 )}
                 <MockBadge log={success ?? attempt} />
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">출처: {source.attribution}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{source.attribution}</p>
               {source.enabled ? null : <p className="mt-1 text-sm text-muted-foreground">서버에서 수집을 껐거나 키가 설정되지 않았어요.</p>}
             </div>
             {success ? (
