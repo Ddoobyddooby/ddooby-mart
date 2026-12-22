@@ -1162,7 +1162,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - 품목과 상품 모두 수량·단위·입수가 있고 품목 수량·입수가 0보다 클 때만 비교, 아니면 `UNKNOWN`
 - 같은 단위면 수량 그대로, 다르면 g·kg / mL·L 환산(5.4 `CONVERTIBLE`). 환산된 수량과 입수가 모두 같으면 `MATCH`, 다르면 `MISMATCH`. 둘 다 환산할 수 있는데 차원이 다르면(g ↔ mL ↔ ea) `MISMATCH`. 단·망·팩·모르는 단위(예 `봉`)가 다른 단위와 만나면 비교할 수 없어 `UNKNOWN`
 - 입수는 따로 비교한다(120 g × 5 ≠ 600 g × 1)
-- 품목 `uncertain_fields`에 `quantity`·`quantity_unit`·`pack_count` 중 하나라도 있으면 모든 후보의 규격을 `UNKNOWN`으로 낮춘다(응답만 봐도 미리 선택하지 않은 이유가 보이게, 리뷰 1차 S1). 그래서 그 품목에는 규격 근거의 보류(`spec_mismatch_only`, 규격 `MISMATCH`로 인한 `barcode_conflict`)도 생기지 않는다 — 미리 선택은 어느 쪽이든 없다
+- 품목 `uncertain_fields`의 규격 필드는 **축별로** 반영한다(재리뷰 1 S2). 축 = 환산 수량(`quantity`·`quantity_unit`)과 입수(`pack_count`)이고, 그 축의 필드가 하나라도 불확실하면 그 축이 불확실하다. 확실한 축이 하나라도 다르면 `MISMATCH`(보류 판정에도 그대로 쓴다), 확실한 차이가 없고 불확실한 축이 있으면 `UNKNOWN`, 둘 다 확실하고 같으면 `MATCH`. 그래서 규격 필드가 하나라도 불확실하면 `MATCH`가 될 수 없고 미리 선택하지 않는다. 예(상품 500 g × 1): 500 g × 5에서 `quantity`만 불확실 → `MISMATCH`, 100 g × 1에서 `pack_count`만 불확실 → `MISMATCH`, 500 g × 5에서 `pack_count`만 불확실 → `UNKNOWN`. 값이 비었거나 단위를 비교할 수 없으면 불확실 표시와 관계없이 위 규칙대로 `UNKNOWN`
 
 ### 5.10.4 순서와 판정
 
@@ -1173,7 +1173,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
   - `spec_mismatch_only`: 후보가 모두 `MISMATCH`
   - `inactive_only`: 후보가 모두 상품 실효 비활성
 - 미리 선택(`PRESELECTED`): 1순위가 `barcode` 또는 `store_label` 계층, 규격 `MATCH`(UNKNOWN 안 됨), 상품 실효 활성, 수집 마트 매핑이 있으면 그 매핑도 실효 활성, 1순위 계층에 다른 상품이 없음(비활성 상품 포함), 품목명이 있음(바코드만으로는 이름 대조를 못 한다), 보류 아님, 그리고
-  - **불확실 표시 없음**(리뷰 1차 S1): `uncertain_fields`에 `product_name`이 있으면(라벨·이름 대조 근거) 미리 선택하지 않는다. 1순위가 `barcode` 계층인데 `barcode`가 있으면 미리 선택하지 않는다. 규격 필드는 위 5.10.3(규격 UNKNOWN). 판매가 등 매칭과 무관한 필드만 불확실하면 영향 없다
+  - **불확실 표시 없음**(리뷰 1차 S1): `uncertain_fields`에 `product_name`이 있으면(라벨·이름 대조 근거) 미리 선택하지 않는다. 1순위가 `barcode` 계층인데 `barcode`가 있으면 미리 선택하지 않는다. 규격 필드가 불확실하면 규격이 `MATCH`가 될 수 없어 미리 선택하지 않는다(5.10.3). 판매가 등 매칭과 무관한 필드만 불확실하면 영향 없다
   - **경쟁 라벨 없음**(리뷰 1차 S2): 1순위가 아닌 다른 상품이 상품 실효 활성이고, 수집 마트 매핑이 실효 활성이며, `store_label` 신호와 규격 `MATCH`를 함께 가지면 미리 선택하지 않는다(`CANDIDATES`, 보류 아님). 비활성 매핑·비활성 상품·규격 불일치 라벨은 막지 않는다. `name`·`alias`·`partial`만 있는 경쟁 상품도 막지 않는다(기존 순위 유지)
 - 그 밖 → `CANDIDATES`. 원산지·등급만 다른 동점 상품(같은 라벨 등)은 보류가 아니라 `CANDIDATES`
 - 결과는 추천일 뿐이다. 매칭 확정·저장은 T16(검수)·T17(공개·학습)

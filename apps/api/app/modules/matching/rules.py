@@ -26,7 +26,7 @@ TIER: dict[Signal, int] = {"barcode": 0, "store_label": 1, "name": 2, "alias": 2
 NAME_SIGNALS = frozenset[Signal]({"store_label", "name", "alias"})
 SPEC_RANK: dict[SpecMatch, int] = {"MATCH": 0, "UNKNOWN": 1, "MISMATCH": 2}
 MAX_CANDIDATES = 5
-SPEC_FIELDS = frozenset({"quantity", "quantity_unit", "pack_count"})
+QUANTITY_FIELDS = frozenset({"quantity", "quantity_unit"})
 
 
 @dataclass(frozen=True)
@@ -73,11 +73,14 @@ def barcode_gtin(raw: str | None) -> tuple[str | None, BarcodeExcluded | None]:
         return None, "barcode_restricted" if exc.type == "restricted_barcode" else "barcode_invalid"
 
 
-def compare_spec(item: Spec, product: Spec) -> SpecMatch:
+def compare_spec(item: Spec, product: Spec, uncertain: Collection[str] = ()) -> SpecMatch:
     """환산 수량과 입수가 같으면 MATCH. 어느 쪽이라도 비거나 환산할 수 없으면 UNKNOWN.
 
     g·kg, mL·L은 환산하고 차원이 다르면(g ↔ mL ↔ ea) MISMATCH. 단·망·팩·모르는 단위는 같은
     단위끼리만 수량을 비교한다.
+
+    환산 수량(수량·단위)과 입수는 따로 본다. 추출이 확실한 쪽이 하나라도 다르면 MISMATCH, 확실한
+    차이가 없고 불확실한 쪽이 있으면 UNKNOWN(재리뷰 1 S2).
     """
     if (
         item.quantity is None
@@ -96,10 +99,12 @@ def compare_spec(item: Spec, product: Spec) -> SpecMatch:
         a, b = CONVERTIBLE.get(item.unit), CONVERTIBLE.get(product.unit)
         if a is None or b is None:
             return "UNKNOWN"
-        if a[0] != b[0]:
-            return "MISMATCH"
-        same = item.quantity * a[1] == product.quantity * b[1]
-    return "MATCH" if same and item.pack_count == product.pack_count else "MISMATCH"
+        same = a[0] == b[0] and item.quantity * a[1] == product.quantity * b[1]
+    quantity_certain = QUANTITY_FIELDS.isdisjoint(uncertain)
+    pack_certain = "pack_count" not in uncertain
+    if (quantity_certain and not same) or (pack_certain and item.pack_count != product.pack_count):
+        return "MISMATCH"
+    return "MATCH" if quantity_certain and pack_certain else "UNKNOWN"
 
 
 def _rank(c: Candidate) -> tuple[int, int, bool, uuid.UUID]:
@@ -114,11 +119,10 @@ def decide(
 ) -> Result:
     """품목 하나의 판정. found = 신호가 하나 이상 있는 상품과 그 신호들(입력 순서 무관).
 
-    uncertain = 추출이 불확실하다고 표시한 필드(`uncertain_fields`). 규격 필드가 불확실하면 규격은
-    모두 UNKNOWN, 상품명·(1순위가 바코드일 때) 바코드가 불확실하면 미리 선택하지 않는다
-    (리뷰 1차 S1).
+    uncertain = 추출이 불확실하다고 표시한 필드(`uncertain_fields`). 규격 필드가 불확실하면 규격이
+    MATCH가 될 수 없고(compare_spec), 상품명·(1순위가 바코드일 때) 바코드가 불확실해도 미리
+    선택하지 않는다(리뷰 1차 S1).
     """
-    spec_known = SPEC_FIELDS.isdisjoint(uncertain)
     merged: dict[uuid.UUID, tuple[Product, set[Signal]]] = {}
     for product, signals in found:
         merged.setdefault(product.id, (product, set()))[1].update(signals)
@@ -127,7 +131,7 @@ def decide(
             Candidate(
                 p,
                 tuple(s for s in SIGNALS if s in signals),
-                compare_spec(item, p.spec) if spec_known else "UNKNOWN",
+                compare_spec(item, p.spec, uncertain),
             )
             for p, signals in merged.values()
             if signals

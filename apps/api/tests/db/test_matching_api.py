@@ -292,14 +292,24 @@ def test_uncertain_fields_block_preselection(env: Env, catalog: Catalog) -> None
         ramen(n("알파"), barcode=c.barcode, uncertain_fields=["barcode"]),
         ramen(n("마트표기"), uncertain_fields=["product_name"]),
         ramen(n("알파"), barcode=c.barcode, uncertain_fields=["sale_price"]),  # 대조군
+        item(  # 수량은 불확실해도 입수 차이(1 ≠ 5)는 확실
+            product_name=n("알파"),
+            barcode=c.barcode,
+            quantity=120,
+            quantity_unit="g",
+            pack_count=1,
+            uncertain_fields=["quantity"],
+        ),
     )
-    spec_unsure, barcode_unsure, name_unsure, control = matches(env, cid)
+    spec_unsure, barcode_unsure, name_unsure, control, pack_differs = matches(env, cid)
     for m in (spec_unsure, barcode_unsure, name_unsure):
         assert m["decision"] == "CANDIDATES" and m["preselected_product_id"] is None
     assert spec_unsure["candidates"][0]["spec"] == "UNKNOWN"
     assert barcode_unsure["candidates"][0]["spec"] == "MATCH"
     assert control["decision"] == "PRESELECTED"
     assert control["preselected_product_id"] == str(c.ids["알파"])
+    assert pack_differs["candidates"][0]["spec"] == "MISMATCH"
+    assert pack_differs["hold_reasons"] == ["barcode_conflict", "spec_mismatch_only"]
 
 
 def test_rival_store_label_blocks_preselection(env: Env, catalog: Catalog) -> None:

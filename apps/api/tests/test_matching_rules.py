@@ -186,6 +186,43 @@ def test_unrelated_uncertain_field_keeps_preselection(field: str) -> None:
     assert r.decision == "PRESELECTED"
 
 
+ONE_500G = Spec(Decimal(500), "g", 1)
+
+
+@pytest.mark.parametrize(
+    ("item", "field"),
+    [
+        (Spec(Decimal(500), "g", 5), "quantity"),  # 입수 차이는 확실
+        (Spec(Decimal(500), "kg", 5), "quantity_unit"),
+        (Spec(Decimal(100), "g", 1), "pack_count"),  # 수량 차이는 확실
+        (Spec(Decimal(500), "mL", 1), "pack_count"),  # 차원 차이는 확실
+    ],
+)
+def test_certain_spec_difference_is_kept_as_hold(item: Spec, field: str) -> None:
+    r = run((product(1, ONE_500G), ["barcode", "name"]), item=item, uncertain=(field,))
+    assert r.candidates[0].spec == "MISMATCH" and r.preselected is None
+    assert r.decision == "HOLD"
+    assert r.hold_reasons == ("barcode_conflict", "spec_mismatch_only")
+
+
+@pytest.mark.parametrize(
+    ("item", "uncertain"),
+    [
+        (Spec(Decimal(500), "g", 5), ("pack_count",)),
+        (Spec(Decimal(100), "g", 1), ("quantity",)),
+        (Spec(Decimal(500), "kg", 1), ("quantity_unit",)),
+        (Spec(Decimal(100), "g", 5), ("quantity", "pack_count")),
+        (Spec(Decimal(1), "봉", 5), ("quantity_unit",)),  # 비교할 수 없는 단위는 그대로 UNKNOWN
+    ],
+)
+def test_difference_only_in_uncertain_axis_is_unknown(
+    item: Spec, uncertain: tuple[str, ...]
+) -> None:
+    r = run((product(1, ONE_500G), ["barcode", "name"]), item=item, uncertain=uncertain)
+    assert r.candidates[0].spec == "UNKNOWN" and r.preselected is None
+    assert r.decision == "CANDIDATES" and r.hold_reasons == ()
+
+
 def test_uncertain_spec_keeps_existing_hold() -> None:
     r = run((product(1), ["barcode"]), uncertain=("quantity",))
     assert r.decision == "HOLD" and r.hold_reasons == ("barcode_conflict",)
