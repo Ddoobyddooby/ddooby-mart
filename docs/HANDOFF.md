@@ -8,13 +8,13 @@
 
 | 확인 항목 | 최신 상태 |
 |---|---|
-| 마지막 갱신 | 2026-12-22 21:19 KST · codex-main |
+| 마지막 갱신 | 2026-12-22 21:25 KST · codex-main |
 | 담당 | PM codex-main · 디자인 codex-design · 구현 claude-1 · 독립 리뷰 claude-review |
 | 기준과 환경 | macOS · main `3c339c3` · PM 전용 ddooby-mart-t21-pm · `docs/T21-home-design` |
-| 상태 | [T02 홈 B안](design/T02-home/README.md)을 바탕으로 [시안 A·B](../assets/T21-home-src/compare.png) 제작 완료. 사용자 선택 대기. 제품 코드 변경 없음 |
-| 로컬 전용 | 세트 B 구현 worktree ddooby-mart-claude-1은 착수 시 `a4dcc8e` detached, 변경 없음. 기존 작업 여부와 최신 main을 다시 확인한 뒤 분기한다 |
+| 상태 | [T02 홈 B안](design/T02-home/README.md)을 바탕으로 [시안 A·B](../assets/T21-home-src/compare.png) 제작 완료. 2026-12-22 사용자 [B안](../assets/T21-home-src/B.png) 선택. 구현 배정 |
+| 로컬 전용 | ddooby-mart-claude-1 · `feat/T21-consumer-home`을 main `3c339c3`에서 분기. [PR #47](https://github.com/Ddoobyddooby/ddooby-mart/pull/47)은 인계·시안 전용 |
 | 검증·QA | Q01·Q01-F 완료. T21 화면 검증·독립 리뷰·회고는 구현 후 진행 |
-| 다음 행동 | 사용자 시안 선택 → [TASKS T21](TASKS.md)의 공개 API 범위 확정 → 구현 배정. 세트 A의 T20과 공유 문서 변경은 양쪽 구역을 보존한다 |
+| 다음 행동 | [TASKS T21](TASKS.md)의 공개 API 계약부터 확정한 뒤 구현·격리 검증과 독립 리뷰를 진행한다. 세트 A의 T20과 공유 문서 변경은 양쪽 구역을 보존한다 |
 
 ## T18-F · 세트 B 기관별 실통신 확인 대기
 
