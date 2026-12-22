@@ -343,9 +343,10 @@ def test_reserve_write_failure_sends_nothing(
     make_case(ws, "c1")
     monkeypatch.setattr(workspace_module, "_write", failing_on(b'"type": "reserve"'))
     mock = MockExtractor([extracted(item())])
-    with pytest.raises(OSError, match="write returned 0"):
+    with pytest.raises(EvalError, match="c1: 장부에 예약을 쓰지 못해 보내지 않았다") as error:
         runner.run(ws, MODEL, [], True, factory(mock))
     assert mock.calls == [] and call_lines(ws) == []
+    assert str(ws.root) not in str(error.value) and "write returned" not in str(error.value)
 
 
 def test_fsync_failure_sends_nothing(ws: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,7 +357,7 @@ def test_fsync_failure_sends_nothing(ws: Workspace, monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(workspace_module.os, "fsync", broken)
     mock = MockExtractor([extracted(item())])
-    with pytest.raises(OSError, match="fsync"):
+    with pytest.raises(EvalError, match="보내지 않았다"):
         runner.run(ws, MODEL, [], True, factory(mock))
     assert mock.calls == []
 
@@ -383,7 +384,7 @@ def test_settle_write_failure_leaves_unknown_at_maximum(
     with monkeypatch.context() as m:
         m.setattr(workspace_module, "_write", failing_on(b'"type": "settle"'))
         mock = MockExtractor([extracted(item())])
-        with pytest.raises(OSError):
+        with pytest.raises(EvalError, match=r"c1: 보낸 뒤 정산을 장부에 쓰지 못했다.*최대액"):
             runner.run(ws, MODEL, [], True, factory(mock))
     assert len(mock.calls) == 1 and [e["type"] for e in call_lines(ws)] == ["reserve"]
     assert result_of(ws, "c1")["outcome"] == "unknown"
@@ -1267,3 +1268,60 @@ def test_cli_score_prints_summary_without_raw(
     assert evaluate_extraction.main(["--dir", str(ws.root), "score"]) == 0
     out = capsys.readouterr().out
     assert "# 추출 평가 요약" in out and SECRET_NAME not in out and SECRET_STORE not in out
+
+
+# ═════════════════════════════ 병합 전 마무리 ═════════════════════════════
+
+
+def test_cli_ledger_write_failure_has_no_path_or_raw(
+    ws: Workspace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """장부 쓰기 오류는 원문·경로 없는 안내로 끝난다(추적 정보 없이 종료 코드 1)."""
+    make_case(ws, "c1")
+    monkeypatch.setattr(workspace_module, "_write", failing_on(b'"type": "reserve"'))
+    monkeypatch.setattr(evaluate_extraction, "_real_allowed", lambda args: None)  # pyright: ignore[reportUnknownLambdaType,reportUnknownArgumentType] — --dir 허용(시험용)
+    mock = MockExtractor([])
+    monkeypatch.setattr(evaluate_extraction, "_extractor", factory(mock))
+    code = evaluate_extraction.main(["--dir", str(ws.root), "run", "--model", MODEL, "--real"])
+    err = capsys.readouterr().err
+    assert code == 1 and "보내지 않았다" in err and mock.calls == []
+    assert "ledger.jsonl" not in err and "Traceback" not in err and "write returned" not in err
+
+
+def test_unknown_file_names_are_not_echoed(
+    ws: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """리뷰 재현: runs 아래 한글 파일명이 오류 문장에 그대로 나오지 않는다."""
+    make_case(ws, "c1")
+    run_with(ws, extracted(item()))
+    stray = ws.run_path(MODEL, "c1").with_name(f"{SECRET_NAME}.json")
+    stray.write_text("{}")
+    assert evaluate_extraction.main(["--dir", str(ws.root), "score"]) == 1
+    captured = capsys.readouterr()
+    assert SECRET_NAME not in captured.out + captured.err
+    assert f"{MODEL}/<알 수 없는 이름>" in captured.err
+
+
+@pytest.mark.skipif(os.name != "posix", reason="심볼릭 링크")
+def test_unknown_link_and_git_names_are_not_echoed(
+    ws: Workspace, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_case(ws, "c1")
+    os.symlink(tmp_path, ws.case_dir("c1") / SECRET_NAME)
+    assert evaluate_extraction.main(["--dir", str(ws.root), "check"]) == 1
+    captured = capsys.readouterr()
+    assert SECRET_NAME not in captured.out + captured.err
+    assert "cases/c1/<알 수 없는 이름>" in captured.err
+    (ws.case_dir("c1") / SECRET_NAME).unlink()
+    (ws.root / SECRET_STORE / ".git").mkdir(parents=True)
+    assert evaluate_extraction.main(["--dir", str(ws.root), "check"]) == 1
+    captured = capsys.readouterr()
+    assert SECRET_STORE not in captured.out + captured.err
+    assert "<알 수 없는 이름>/.git" in captured.err
+
+
+def test_known_names_are_still_shown() -> None:
+    assert workspace_module.safe_path(Path("runs/gpt-6.1-terra/r01.json")) == (
+        "runs/gpt-6.1-terra/r01.json"
+    )
+    assert workspace_module.safe_name("비밀.json") == "<알 수 없는 이름>"

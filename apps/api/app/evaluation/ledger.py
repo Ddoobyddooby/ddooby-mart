@@ -40,6 +40,7 @@ from app.evaluation.workspace import (
     Workspace,
     append_line,
     read_json,
+    safe_name,
 )
 from app.modules.extraction.provider import FailureReason
 
@@ -242,7 +243,31 @@ def append(workspace: Workspace, ledger: Ledger, entry: dict[str, object]) -> No
     except ValueError:
         raise EvalError("장부 규칙에 맞지 않는 기록이다") from None
     line = (json.dumps(entry, ensure_ascii=False, sort_keys=True) + "\n").encode()
-    append_line(workspace.ledger_path, line)
+    try:
+        append_line(workspace.ledger_path, line)
+    except OSError:
+        # 원문·경로 없이 지금 상태만 알린다(디스크에는 이 줄이 없거나 일부만 있을 수 있다)
+        raise EvalError(_write_failure(ledger, entry)) from None
+
+
+def _write_failure(ledger: Ledger, entry: dict[str, object]) -> str:
+    kind = entry["type"]
+    call = ledger.calls.get(str(entry.get("call_id")))
+    case_id = call.case_id if call else entry.get("case_id")
+    where = f"{case_id}: " if isinstance(case_id, str) else ""
+    if kind == "reserve":
+        return f"{where}장부에 예약을 쓰지 못해 보내지 않았다(파일 쓰기 오류)"
+    if kind == "settle":
+        return (
+            f"{where}보낸 뒤 정산을 장부에 쓰지 못했다(파일 쓰기 오류)."
+            " 결과 불명으로 두고 최대액으로 센다"
+        )
+    if kind == "release":
+        return (
+            f"{where}보내지 않은 호출의 예약 해제를 장부에 쓰지 못했다(파일 쓰기 오류)."
+            " 최대액으로 센다"
+        )
+    return f"{where}장부에 기록하지 못했다(파일 쓰기 오류). 내보내기를 마치지 못했다"
 
 
 def ensure_initialized(workspace: Workspace, ledger: Ledger) -> None:
@@ -302,7 +327,7 @@ def load_history(workspace: Workspace) -> History:
         if path.name.startswith(".") and path.name.endswith(".tmp"):
             path.unlink()  # 쓰다 끊긴 임시 파일(바꿔 넣기 전): 기준 기록이 아니다
             continue
-        label = f"{path.parent.name}/{path.stem}"
+        label = f"{safe_name(path.parent.name)}/{safe_name(path.name)}"
         try:
             result = RunResult.model_validate(read_json(path))
         except (OSError, ValueError, ValidationError):

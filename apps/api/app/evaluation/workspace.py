@@ -56,12 +56,45 @@ def inside_git(path: Path) -> bool:
     return any((p / ".git").exists() for p in (path, *path.parents))
 
 
+# 도구가 만드는 고정 이름(오류 문장에 그대로 보여도 되는 이름)
+FIXED_NAMES = frozenset(
+    {
+        "cases",
+        "runs",
+        "scores",
+        "ledger.jsonl",
+        ".lock",
+        ".git",
+        "case.json",
+        "truth.json",
+        "image-1.jpg",
+        "summary.md",
+        "details.json",
+    }
+)
+UNKNOWN_NAME = "<알 수 없는 이름>"
+
+
+def safe_name(name: str) -> str:
+    """오류 문장용 이름. 사례 ID·모델 이름 형식(`.json` 결과 포함)·고정 이름만 그대로 쓴다.
+
+    사용자가 상품명 등을 파일·폴더 이름으로 붙였을 수 있어 나머지는 `<알 수 없는 이름>`."""
+    stem = name.removesuffix(".json")
+    if name in FIXED_NAMES or CASE_ID.fullmatch(stem) or MODEL_NAME.fullmatch(name):
+        return name
+    return UNKNOWN_NAME
+
+
+def safe_path(relative: Path) -> str:
+    return "/".join(safe_name(part) for part in relative.parts)
+
+
 def scan_tree(root: Path) -> None:
     """폴더 아래 심볼릭 링크·중첩 `.git`을 거부한다(링크는 따라가지 않는다)."""
     for current, dirs, files in os.walk(root, followlinks=False):
         for name in (*dirs, *files):
             path = Path(current) / name
-            relative = path.relative_to(root)
+            relative = safe_path(path.relative_to(root))
             if name == ".git":
                 raise EvalError(f"평가 폴더 안에 .git이 있다: {relative}")
             if path.is_symlink():
