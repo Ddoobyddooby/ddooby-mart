@@ -3815,7 +3815,7 @@ export interface components {
              * Action
              * @enum {string}
              */
-            action: "EDIT" | "SELECT_PRODUCT" | "HOLD" | "REJECT" | "APPROVE" | "REOPEN" | "COLLECTION_REJECT";
+            action: "EDIT" | "SELECT_PRODUCT" | "HOLD" | "REJECT" | "APPROVE" | "REOPEN" | "COLLECTION_REJECT" | "COLLECTION_COMPLETE";
             /** Admin Name */
             admin_name: string;
             /** After Values */
@@ -3841,7 +3841,7 @@ export interface components {
             id: string;
             /**
              * Item Id
-             * @description 수집 반려(COLLECTION_REJECT)는 null
+             * @description 수집 반려·완료(COLLECTION_REJECT·COLLECTION_COMPLETE)는 null
              */
             item_id: string | null;
             /**

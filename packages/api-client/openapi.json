@@ -6895,7 +6895,8 @@
               "REJECT",
               "APPROVE",
               "REOPEN",
-              "COLLECTION_REJECT"
+              "COLLECTION_REJECT",
+              "COLLECTION_COMPLETE"
             ],
             "title": "Action",
             "type": "string"
@@ -6935,7 +6936,7 @@
                 "type": "null"
               }
             ],
-            "description": "수집 반려(COLLECTION_REJECT)는 null",
+            "description": "수집 반려·완료(COLLECTION_REJECT·COLLECTION_COMPLETE)는 null",
             "title": "Item Id"
           },
           "item_name": {

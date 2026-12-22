@@ -149,14 +149,23 @@ class CollectionComplete(CreateModel):
 
 
 ReviewAction = Literal[
-    "EDIT", "SELECT_PRODUCT", "HOLD", "REJECT", "APPROVE", "REOPEN", "COLLECTION_REJECT"
+    "EDIT",
+    "SELECT_PRODUCT",
+    "HOLD",
+    "REJECT",
+    "APPROVE",
+    "REOPEN",
+    "COLLECTION_REJECT",
+    "COLLECTION_COMPLETE",
 ]
 
 
 class ReviewLog(BaseModel):
     id: uuid.UUID
     seq: int = Field(description="일어난 순서(같은 시각의 이력도 구분). 목록은 seq 최신순")
-    item_id: uuid.UUID | None = Field(description="수집 반려(COLLECTION_REJECT)는 null")
+    item_id: uuid.UUID | None = Field(
+        description="수집 반려·완료(COLLECTION_REJECT·COLLECTION_COMPLETE)는 null"
+    )
     item_no: int | None
     item_name: str | None = Field(description="품목의 현재 product_name")
     admin_name: str
