@@ -103,6 +103,17 @@ export function periodText(from: string, until: string): string | null {
   return start === end ? `${a} ${opens}–${closes}` : `${a} ${opens}–${b} ${closes}`;
 }
 
+/** 한쪽이 열린 기간까지 읽는다. 예: "2026.12.26까지". 양쪽 다 없으면 null */
+export function openPeriodText(from: string | null, until: string | null): string | null {
+  if (from && until) return periodText(from, until);
+  const edge = (iso: string, day: string | null) => {
+    const date = day ?? kstDateOf(iso);
+    return date && `${formatDateLabel(date)}${day ? "" : ` ${clockOf(iso)}`}`;
+  };
+  if (until) return `${edge(until, lastDayOf(until))}까지`;
+  return from ? `${edge(from, startDayOf(from))}부터` : null;
+}
+
 /** 매장과 출처. 전단지가 아니면 그 가격을 본 날(KST)을 붙인다: 행사 기간만으로는 언제 확인했는지 알 수 없다. */
 export function sourceText(offer: Pick<Offer, "store" | "source_type" | "observed_at">): string {
   const source = `${offer.store.name} ${SOURCE_LABELS[offer.source_type]}`;

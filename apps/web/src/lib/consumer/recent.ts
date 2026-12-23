@@ -1,7 +1,7 @@
 /**
- * 최근 조회(IndexedDB, 이 기기에만). 사용자가 상품을 실제로 열 때만 `recordRecent`를 부른다.
+ * 최근 조회(IndexedDB, 이 기기에만). 상품 상세가 상품을 읽는 데 성공했을 때만 `recordRecent`를 부른다.
  * 상품을 알아볼 정보만 담고 가격은 담지 않는다(오래된 가격을 다시 보여 주지 않기 위해).
- * T23 상품 상세는 같은 함수로 주소를 직접 연 경우도 기록한다.
+ * 누른 링크가 아니라 열린 화면이 기록하므로 주소로 직접 열어도 남고, 없는 상품은 남지 않는다.
  */
 
 export type RecentProduct = {
@@ -97,12 +97,5 @@ export function listRecent(): Promise<RecentResult<RecentProduct[]>> {
   return run("readonly", (store) => {
     const all = store.getAll();
     return () => newestFirst(all.result).slice(0, RECENT_SHOWN);
-  });
-}
-
-export function findRecent(productId: string): Promise<RecentResult<RecentProduct | null>> {
-  return run("readonly", (store) => {
-    const one = store.get(productId);
-    return () => (isStored(one.result) ? one.result : null);
   });
 }
