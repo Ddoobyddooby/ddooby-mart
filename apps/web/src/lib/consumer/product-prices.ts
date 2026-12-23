@@ -189,6 +189,14 @@ export function missingText(p: ProductPrices): { title: string; body: string } |
 /** "100g당 1,800원" */
 export const valueText = (value: string, basis: Basis) => unitPriceText({ value, ...basis });
 
+/**
+ * "최저"의 기준. 규격 없는 상품은 양이 달라 더 적은 금액이 있을 수 있으므로 "100g당 최저"라고 적는다(T22 리뷰 S2-1과 같은 문제).
+ */
+export function lowestText(product: { quantity: string | null }, basis: Basis): string {
+  const per = product.quantity === null ? valueText("1.00", basis)?.split("당 ")[0] : undefined;
+  return per ? `${per}당 최저` : "최저";
+}
+
 /** "브랜드·원산지가 달라요". 다른 점을 모르면 null */
 export function differsText(differs: readonly Differ[]): string | null {
   if (differs.length === 0) return null;

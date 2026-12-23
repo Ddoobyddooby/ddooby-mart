@@ -9,7 +9,7 @@ import { RowsNote, SectionHead } from "@/features/product/price-panels";
 import { kstDateOf } from "@/lib/admin/kst";
 import { SOURCE_LABELS, productText, specText } from "@/lib/consumer/offer-text";
 import { readProductPlace } from "@/lib/consumer/product-place";
-import { differsText, valueText, type Basis, type ProductPrices, type Related, type RelatedItem } from "@/lib/consumer/product-prices";
+import { differsText, lowestText, valueText, type Basis, type ProductPrices, type Related, type RelatedItem } from "@/lib/consumer/product-prices";
 import { formatDateLabel } from "@/lib/date";
 
 const SHOWN = 3;
@@ -85,7 +85,7 @@ function RelatedRow({ item, productId, basis, regionCode }: RowProps & { item: R
           </span>
           {differs ? <span className="block font-semibold text-primary">{differs}</span> : null}
           <span className="block">
-            일반가{regular.store_count > 1 ? ` · 마트 ${regular.store_count}곳 중 최저` : ""} · {SOURCE_LABELS[regular.source_type]} ·{" "}
+            일반가{regular.store_count > 1 ? ` · 마트 ${regular.store_count}곳 중 ${lowestText(item, basis)}` : ""} · {SOURCE_LABELS[regular.source_type]} ·{" "}
             {day ? `${formatDateLabel(day)} 확인` : "확인일 알 수 없음"}
           </span>
           {item.on_deal ? <span className="mt-1 inline-block rounded-[5px] bg-accent px-1.5 py-0.5 font-bold text-primary">행사 중</span> : null}

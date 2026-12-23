@@ -3,7 +3,7 @@ import { WonAmount } from "@/components/money/won";
 import { kstDateOf } from "@/lib/admin/kst";
 import { SOURCE_LABELS, conditionText, openPeriodText, specText } from "@/lib/consumer/offer-text";
 import type { Product } from "@/lib/consumer/product";
-import { valueText, type Basis, type DealPrice, type ProductPrices, type Rows, type StorePrice } from "@/lib/consumer/product-prices";
+import { lowestText, valueText, type Basis, type DealPrice, type ProductPrices, type Rows, type StorePrice } from "@/lib/consumer/product-prices";
 import { formatDateLabel } from "@/lib/date";
 import { formatPercent } from "@/lib/money";
 import { cn } from "@/lib/utils";
@@ -115,7 +115,7 @@ function PriceRow({
         <div className="min-w-0 flex-[1_1_7rem] [overflow-wrap:anywhere]">
           <p className="text-[17px] leading-snug font-bold">
             {price.store_name}
-            {lowest ? <span className="ml-1 text-[13px] text-primary">최저</span> : null}
+            {lowest ? <span className="ml-1 text-[13px] text-primary">{lowestText(product, basis)}</span> : null}
           </p>
           {product.quantity !== null ? <p className="text-[13px] text-muted-foreground">{spec}</p> : null}
         </div>

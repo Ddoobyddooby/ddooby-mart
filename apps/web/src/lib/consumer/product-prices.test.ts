@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { openPeriodText } from "./offer-text";
-import { differsText, firstTab, loadProductPrices, missingText, parseProductPrices, tabCounts } from "./product-prices";
+import { differsText, firstTab, loadProductPrices, lowestText, missingText, parseProductPrices, tabCounts } from "./product-prices";
 
 const AS_OF = "2026-12-23T03:00:00Z";
 const LATER = "2026-12-23T04:00:00Z";
@@ -141,6 +141,11 @@ describe("탭과 안내", () => {
     expect(title({})).toBe("아직 확인한 가격이 없어요");
     expect(title({ groups: [group("REGULAR", [price("a", { sale_price: "0" })])] })).toBe("일반가를 확인할 수 없어요");
     expect(title({ groups: [group("PROMOTION", [promo("p", { sale_price: "0" })])] })).toBe("가격을 확인할 수 없어요");
+  });
+  it("규격 없는 상품의 최저는 단위가격 기준임을 밝힌다", () => {
+    const basis = { base_quantity: "100", base_unit: "g" } as const;
+    expect(lowestText({ quantity: null }, basis)).toBe("100g당 최저");
+    expect(lowestText({ quantity: "500" }, basis)).toBe("최저");
   });
   it("다른 점과 한쪽만 아는 기간을 읽는다", () => {
     expect(differsText(["brand", "origin"])).toBe("브랜드·원산지가 달라요");
