@@ -12,6 +12,8 @@ from app.modules.comparison.model import ComparisonInput
 
 # 지난 일반가는 기준 상품의 매핑별로 규격마다 최신 후보만 필요하다.
 # 호환성은 엔진이 판정하므로 다른 규격의 최신 기록이 유효한 후보를 가리지 않는다.
+# 통계가 비어 있으면 가격 전체를 매핑마다 재탐색할 수 있다. LATERAL 안의 OFFSET 0은
+# 하위 쿼리 병합을 막아 매핑·행사·기록 키로 먼저 찾게 한다(T23 S3-1).
 _PUBLIC_QUERY = """
 with base as (
   select p.group_id from app.products p where p.id = %(product_id)s
@@ -38,21 +40,27 @@ with base as (
     join app.store_products sp on sp.product_id = pp.id
     join app.stores s on s.id = sp.store_id and s.region_id = %(region_id)s
     join app.regions r on r.id = s.region_id
-), picked as (
+), picked as materialized (
   select pr.id, m.product_id, m.mapping_active
     from maps m
-    join app.price_records pr on pr.store_product_id = m.id and pr.store_id = m.store_id
-   where m.mapping_active and pr.superseded_at is null
-     and pr.observed_at >= %(since)s
+    join lateral (
+      select id, store_id from app.price_records
+       where store_product_id = m.id and superseded_at is null and observed_at >= %(since)s
+       offset 0
+    ) pr on pr.store_id = m.store_id
+   where m.mapping_active
   union all
   select pr.id, m.product_id, m.mapping_active
     from maps m
     join app.promotions pm on pm.store_id = m.store_id and pm.active
      and pm.valid_from <= %(now)s and %(now)s < pm.valid_until
-    join app.price_records pr on pr.promotion_id = pm.id and pr.store_id = m.store_id
-     and pr.store_product_id = m.id
-   where m.mapping_active and pr.superseded_at is null and pr.price_type = 'PROMOTION'
-     and pr.observed_at < %(since)s
+    join lateral (
+      select id, store_id from app.price_records
+       where promotion_id = pm.id and store_product_id = m.id
+         and superseded_at is null and price_type = 'PROMOTION' and observed_at < %(since)s
+       offset 0
+    ) pr on pr.store_id = m.store_id
+   where m.mapping_active
   union all
   select past.id, m.product_id, m.mapping_active
     from maps m
@@ -78,7 +86,7 @@ with base as (
          pm.id as promotion_id, pm.active as promotion_active,
          pm.valid_from as promotion_valid_from, pm.valid_until as promotion_valid_until
     from picked
-    join app.price_records pr on pr.id = picked.id
+    cross join lateral (select * from app.price_records where id = picked.id offset 0) pr
     left join app.promotions pm on pm.id = pr.promotion_id
 )
 select (select json_agg(p) from prods p where p.active) as products,

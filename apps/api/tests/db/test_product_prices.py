@@ -19,6 +19,7 @@ from app.modules.product.price_loader import load_public
 from app.modules.product.price_service import get_prices
 from app.modules.product.prices import ProductPrices
 from app.modules.product.schemas import RegularSummary
+from app.modules.promotion import service as promotion_service
 from tests.comparison.factories import N
 from tests.db.helpers import Conn, World, insert, product_values, revoke
 from tests.db.test_price_api import Api, api, price_admin
@@ -322,3 +323,162 @@ def test_two_store_offers_have_no_sale_average(adb: Conn, aworld: World) -> None
     assert [g.bucket for g in groups] == ["PROMOTION", "MEMBER"]
     assert all(g.store_count == 2 and g.average_sale_price is None for g in groups)
     assert groups[0].prices[0].discount_rate == Decimal("25.0")
+
+
+def loose_product(adb: Conn, w: World) -> UUID:
+    return insert(
+        adb,
+        "products",
+        product_values(
+            w.group, name="양파", product_type="FRESH", quantity=None, quantity_unit=None
+        ),
+    )
+
+
+def test_unconvertible_offer_and_home_parity(adb: Conn, aworld: World) -> None:
+    w = aworld
+    pid = loose_product(adb, w)
+    a = mapping(adb, w.store_a, pid)
+    b = mapping(adb, w.store_b, pid)
+    promo = promotion(adb, w, w.store_a, N - WEEK, N + TICK)
+    net = regular(
+        adb,
+        w,
+        w.store_a,
+        a,
+        3900,
+        N,
+        price_type="PROMOTION",
+        promotion_id=promo,
+        quantity=1,
+        quantity_unit="net",
+    )
+    alone = prices(adb, w, pid)
+    (group,) = alone.groups
+    (item,) = group.prices
+    assert (item.price_id, item.sale_price, item.value, item.representative) == (
+        net,
+        3900,
+        None,
+        False,
+    )
+    assert group.sample == "NONE" and group.store_count == 0
+    assert (group.value, group.lowest, group.highest, group.average, group.average_sale_price) == (
+        None,
+    ) * 5
+    assert alone.refresh_at == N + TICK
+    assert not prices(adb, w, pid, N + TICK).groups
+    regular(adb, w, w.store_a, a, 1200, N, quantity=500, valid_until=N + timedelta(hours=2))
+    assert by_id(search(adb, w))[pid]["on_deal"]
+    related = prices(adb, w)
+    assert related.similar.items[0].on_deal and related.refresh_at == N + TICK
+    other = promotion(adb, w, w.store_b, N - WEEK, N + WEEK)
+    grams = regular(
+        adb, w, w.store_b, b, 1500, N, price_type="PROMOTION", promotion_id=other, quantity=500
+    )
+    member = regular(
+        adb,
+        w,
+        w.store_a,
+        a,
+        3000,
+        N,
+        price_type="MEMBER",
+        quantity=1,
+        quantity_unit="net",
+        conditions=Jsonb({"description": "회원"}),
+        valid_from=N - WEEK,
+        valid_until=N + WEEK,
+    )
+    body = prices(adb, w, pid)
+    _, group, conditional = body.groups
+    assert [(p.price_id, p.value, p.representative) for p in group.prices] == [
+        (grams, 300, True),
+        (net, None, False),
+    ]
+    assert (group.store_count, group.sample, group.value) == (1, "SINGLE", 300)
+    assert conditional.prices[0].price_id == member and conditional.value is None
+    code = code_of(adb, w.region)
+    old = adb.row_factory
+    adb.row_factory = dict_row  # pyright: ignore[reportAttributeAccessIssue]
+    try:
+        home, _ = promotion_service.list_public(cast(AppConn, adb), code, N, None, 100)
+    finally:
+        adb.row_factory = old
+    ids = {o["id"] for o in home if o["product_id"] == pid}
+    assert ids == {net, grams, member}
+    assert ids <= {p.price_id for g in body.groups for p in g.prices}
+
+
+def test_latest_past_across_specs_and_future_start(adb: Conn, aworld: World) -> None:
+    w = aworld
+    pid = loose_product(adb, w)
+    sp = mapping(adb, w.store_a, pid)
+    regular(adb, w, w.store_a, sp, 3000, N - WEEK * 3, quantity=300)
+    latest = regular(adb, w, w.store_a, sp, 4000, N - WEEK * 2, quantity=500)
+    regular(adb, w, w.store_a, sp, 2000, N - WEEK - TICK, quantity=500, valid_from=N + TICK)
+    assert [p.price_id for p in prices(adb, w, pid).past] == [latest]
+    regular(adb, w, w.store_a, sp, 1300, N, quantity=300)
+    rep = regular(adb, w, w.store_a, sp, 1500, N, quantity=500)
+    assert [p.price_id for p in prices(adb, w, pid).groups[0].prices] == [rep]
+
+
+def test_related_open_period_and_regular_expiry(adb: Conn, aworld: World) -> None:
+    w = aworld
+    regular(adb, w, w.store_a, w.sp_a2, 1200, N, valid_until=N + TICK)
+    regular(
+        adb,
+        w,
+        w.store_a,
+        w.sp_a2,
+        900,
+        N,
+        price_type="MEMBER",
+        conditions=Jsonb({"description": "회원"}),
+        valid_from=N - WEEK,
+    )
+    regular(
+        adb,
+        w,
+        w.store_a,
+        w.sp_a2,
+        800,
+        N,
+        price_type="MEMBER",
+        quantity=1,
+        quantity_unit="net",
+        conditions=Jsonb({"description": "회원"}),
+        valid_from=N - WEEK,
+    )
+    body = prices(adb, w)
+    assert not body.similar.items[0].on_deal
+    assert body.refresh_at == N + TICK
+    assert prices(adb, w, now=N + TICK).similar.total == 0
+    assert [p.sale_price for p in prices(adb, w, w.product2).groups[1].prices] == [900]
+
+
+def test_tied_values_and_best_record(adb: Conn, aworld: World) -> None:
+    w = aworld
+    lo, hi = sorted([uuid4(), uuid4()])
+    regular(adb, w, w.store_b, w.sp_b, 1200, N, id=lo)
+    regular(adb, w, w.store_a, w.sp_a, 1200, N, id=hi)
+    z, a = sorted([uuid4(), uuid4()])
+    for pid, name in ((z, "Z"), (a, "A")):
+        insert(adb, "products", product_values(w.group, id=pid, name=name, quantity=240))
+        s1, s2 = mapping(adb, w.store_a, pid), mapping(adb, w.store_b, pid)
+        first, last = sorted([uuid4(), uuid4()])
+        regular(adb, w, w.store_a, s1, 3600, N, id=first, quantity=240)
+        regular(adb, w, w.store_b, s2, 2400, N, id=last, quantity=240)
+    body = prices(adb, w)
+    assert [p.price_id for p in body.groups[0].prices] == [hi, lo]
+    assert [(i.name, i.value) for i in body.unit.items] == [("A", 1000), ("Z", 1000)]
+
+
+def test_public_loader_requires_aware_now(adb: Conn, aworld: World) -> None:
+    old = adb.row_factory
+    adb.row_factory = dict_row  # pyright: ignore[reportAttributeAccessIssue]
+    try:
+        with pytest.raises(ValueError, match="시간대"):
+            load_public(cast(AppConn, adb), aworld.product, aworld.region, N.replace(tzinfo=None))
+    finally:
+        adb.row_factory = old

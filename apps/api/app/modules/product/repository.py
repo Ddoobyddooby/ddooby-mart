@@ -313,10 +313,13 @@ def regular_records(
         " ps.source_type"
         " from app.store_products sp"
         " join app.stores s on s.id = sp.store_id and s.active and s.region_id = %(region)s"
-        " join app.price_records pr on pr.store_product_id = sp.id and pr.store_id = sp.store_id"
+        # 통계 갱신 전에도 가격마다 후보 상품 전체를 다시 읽지 않도록 매핑별로 조회한다.
+        " join lateral (select * from app.price_records"
+        " where store_product_id = sp.id and price_type = 'REGULAR'"
+        " and superseded_at is null and revoked_at is null"
+        " and observed_at >= %(since)s and observed_at <= %(until)s offset 0"
+        " ) pr on pr.store_id = sp.store_id"
         " join app.price_sources ps on ps.id = pr.source_id"
-        " where sp.active and sp.product_id = any(%(ids)s)"
-        " and pr.price_type = 'REGULAR' and pr.superseded_at is null and pr.revoked_at is null"
-        " and pr.observed_at >= %(since)s and pr.observed_at <= %(until)s",
+        " where sp.active and sp.product_id = any(%(ids)s)",
         {"region": region, "ids": product_ids, "since": since, "until": until},
     ).fetchall()

@@ -38,7 +38,7 @@ def _price(
     snapshot: PublicInput,
     record: PriceRecord,
     result: RecordResult,
-    value: Fraction,
+    value: Fraction | None,
     representative: bool,
 ) -> StorePrice:
     start, end = engine.effective_period(record)
@@ -52,7 +52,7 @@ def _price(
             sale_price=Decimal(record.sale_price),
             regular_price=None if record.regular_price is None else Decimal(record.regular_price),
             discount_rate=None if rate is None else percent1(rate * 100),
-            value=decimal2(value),
+            value=_decimal(value),
             quantity=record.quantity,
             quantity_unit=record.quantity_unit,
             pack_count=record.pack_count,
@@ -92,7 +92,6 @@ def _exact(
         reps = set(stats.representatives)
         current = {records[i].store_id for i in reps}
         deals: dict[tuple[object, ...], PriceRecord] = {}
-        values: dict[UUID, Fraction] = {}
         rows = {row.record_id: row for row in result.records}
         for row in result.records:
             r = records[row.record_id]
@@ -106,19 +105,31 @@ def _exact(
                 previous = past.get(r.store_id)
                 if value is not None and (previous is None or r.observed_at > previous.observed_at):
                     past[r.store_id] = _price(snapshot, r, row, value, False)
-            if row.value is None or (kind == PriceType.REGULAR and r.id not in reps):
+            if kind == PriceType.REGULAR:
+                if r.id not in reps:
+                    continue
+            elif not offers.displayable(row.excluded):
                 continue
-            values[r.id] = row.value
+            elif row.value is None and None in engine.effective_period(r):
+                # 새로 표시하는 환산 불가 거래는 5.14처럼 기간 양끝이 있어야 한다.
+                continue
             key = offers.deal_key(r)
             if key not in deals or offers.deal_rank(r) < offers.deal_rank(deals[key]):
                 deals[key] = r
-        if not stats.store_count:
+        if not deals:
             continue
         prices: list[StorePrice] = []
+
         for r in sorted(
-            deals.values(), key=lambda r: (values[r.id], snapshot.stores[r.store_id], r.id)
+            deals.values(),
+            key=lambda record: (
+                rows[record.id].value is None,
+                rows[record.id].value or Fraction(0),
+                snapshot.stores[record.store_id],
+                record.id,
+            ),
         ):
-            price = _price(snapshot, r, rows[r.id], values[r.id], r.id in reps)
+            price = _price(snapshot, r, rows[r.id], rows[r.id].value, r.id in reps)
             prices.append(price)
             deadlines.append(offers.display_until(r, price.valid_until))
         groups.append(
@@ -158,7 +169,7 @@ def _related(
         if start is None or end is None:
             continue
         value = engine.comparison_value(r, product, EXACT, product)
-        if engine.exclusion(r, product, value, now) in (None, Exclusion.UNIT_INCOMPATIBLE):
+        if offers.displayable(engine.exclusion(r, product, value, now)):
             key = offers.deal_key(r)
             if key not in deals or offers.deal_rank(r) < offers.deal_rank(deals[key]):
                 deals[key] = r
