@@ -7069,6 +7069,35 @@
             "title": "Observed At",
             "type": "string"
           },
+          "pack_count": {
+            "description": "그 가격 기록의 입수",
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "description": "그 가격 기록의 낱개 내용량(규격 없는 상품은 기록마다 다르다)",
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "quantity_unit": {
+            "description": "그 가격 기록의 단위",
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Quantity Unit",
+            "type": "string"
+          },
           "sale_price": {
             "description": "비교 값이 가장 낮은 대표 기록의 판매가",
             "examples": [
@@ -7102,6 +7131,9 @@
         "required": [
           "sale_price",
           "unit_price",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
           "store_count",
           "observed_at",
           "source_type"
