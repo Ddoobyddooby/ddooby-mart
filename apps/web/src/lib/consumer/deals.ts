@@ -19,7 +19,7 @@ export const HOME_DEAL_LIMIT = 3;
 const TYPES: Record<Offer["price_type"], true> = { PROMOTION: true, MEMBER: true, CARD: true, BULK: true, MULTIBUY: true, CLEARANCE: true };
 
 /** 유형별 필수 조건(contract 5.3). 다른 유형에 붙은 조건도 화면에서 빠지게 되므로 거부한다. */
-function validTerms(o: Obj): boolean {
+export function validTerms(o: Obj): boolean {
   const c = o.conditions;
   if (!isObj(c)) return false;
   const type = o.price_type;

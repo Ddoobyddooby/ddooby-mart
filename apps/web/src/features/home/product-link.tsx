@@ -1,26 +1,36 @@
 "use client";
 
 import Link from "next/link";
-import { recordRecent, type RecentProduct } from "@/lib/consumer/recent";
+import { openProduct } from "@/lib/consumer/product-place";
 import { withRegion } from "@/lib/consumer/region";
 
-/** 상품을 여는 링크. 사용자가 실제로 누를 때만 최근 조회에 남긴다(미리 가져오기로는 남지 않는다). */
+/** 상품을 여는 링크. 최근 조회는 열린 상품 화면이 남긴다. */
 export function ProductLink({
-  product,
+  productId,
   regionCode,
   className,
+  searchBack = 0,
   onOpen,
   children,
 }: {
-  product: RecentProduct;
+  productId: string;
   regionCode: string;
   className?: string;
+  /** 열린 상품에서 검색 목록까지 뒤로 갈 횟수. 0이면 검색에서 온 것이 아니다 */
+  searchBack?: number | (() => number);
   /** 이 화면을 떠나 상품으로 옮겨 갈 때만(새 탭으로 열 때는 부르지 않는다) */
   onOpen?: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <Link href={withRegion(`/products/${product.product_id}`, regionCode)} className={className} onClick={() => void recordRecent(product)} onNavigate={onOpen}>
+    <Link
+      href={withRegion(`/products/${productId}`, regionCode)}
+      className={className}
+      onNavigate={() => {
+        openProduct(productId, typeof searchBack === "function" ? searchBack() : searchBack);
+        onOpen?.();
+      }}
+    >
       {children}
     </Link>
   );

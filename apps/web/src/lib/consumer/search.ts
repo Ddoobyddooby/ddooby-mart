@@ -4,10 +4,10 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
-import { SOURCE_LABELS, UNIT_LABELS, specText } from "@/lib/consumer/offer-text";
+import { SOURCE_LABELS, specText } from "@/lib/consumer/offer-text";
 import { stopwatch, type FeedResult } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
-import { isCount, isKeyOf, isObj, isPositive, isText, isTextOrNull, isTime, isUnitPrice, isWon, type Obj } from "@/lib/consumer/response-check";
+import { hasSpec, isCount, isKeyOf, isObj, isText, isTextOrNull, isTime, isUnitPrice, isWon, type Obj } from "@/lib/consumer/response-check";
 
 // ───────────────────────────── 조건 ─────────────────────────────
 
@@ -59,8 +59,6 @@ export type SearchPage = Pick<Schema<"ProductSearchPage">, "as_of" | "query_kind
 
 const NO_SPEC: Spec = { quantity: null, quantity_unit: null, pack_count: 1 };
 
-const hasSpec = (o: Obj) => isPositive(o.quantity) && isKeyOf(UNIT_LABELS, o.quantity_unit) && isCount(o.pack_count, 1);
-
 /** 규격 없는 상품은 가격마다 양이 다르다. 그 양을 읽을 수 없으면 금액만 보여 줄 수 없다. */
 function parseRegular(v: unknown, product: Spec): SearchItem["regular"] {
   if (v === null) return null;
@@ -72,7 +70,7 @@ function parseRegular(v: unknown, product: Spec): SearchItem["regular"] {
   return { ...(v as RegularPrice), unit_price: isUnitPrice(v.unit_price) ? (v.unit_price as RegularPrice["unit_price"]) : null };
 }
 
-function parseItem(o: unknown): SearchItem | null {
+export function parseItem(o: unknown): SearchItem | null {
   if (!isObj(o) || !isText(o.id) || !isText(o.name) || !isText(o.category_code) || typeof o.on_deal !== "boolean") return null;
   const { quantity, quantity_unit, pack_count } = o as ApiItem;
   const spec = hasSpec(o) ? { quantity, quantity_unit, pack_count } : NO_SPEC;
