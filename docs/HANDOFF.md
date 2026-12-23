@@ -4,10 +4,10 @@
 
 진행 중인 태스크별로 아래 구역을 한 개씩 유지한다. 비어 있는 값은 `확인 필요`, 해당 사항이 없으면 `없음`으로 구분한다. 이 문서만으로 다른 PC의 작업 중단이나 Git 전송을 판단하지 않는다.
 
-## T23 · 시안 제작 중
+## T23 · 구현 중
 
-- 2026-12-23 KST · PM claude-main. 브랜치 `feat/T23-product-prices`. 범위와 결정은 [TASKS T23](TASKS.md), 계약은 [5.17](api/contract.md). 리뷰 claude-review(사용자 지정).
-- 다음 행동: codex-design 시안 2개 → 사용자 선택. 구현 담당 확정 → API 먼저, 화면은 시안 선택 뒤.
+- 2026-12-23 KST · PM claude-main. API codex-main `feat/T23-product-prices`(worktree ddooby-mart-t21-pm), 화면 claude-1 `feat/T23-product-prices-web`. API 브랜치로 합쳐 PR 하나로 올린다. 시안은 B안과 탭 건수. 범위와 결정은 [TASKS T23](TASKS.md), 계약은 [5.17](api/contract.md). 리뷰 claude-review(사용자 지정).
+- 다음 행동: 두 탭의 완료 보고 → 통합·전체 검사 → 독립 리뷰 → 캡처 확인과 사용자 병합 승인. Claude 주간 사용량(92%)이 한도에 가까우면 화면 작업을 커밋하고 멈춘다.
 
 ## T18-F · 세트 B 기관별 실통신 확인 대기
 
