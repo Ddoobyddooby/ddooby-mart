@@ -1477,6 +1477,26 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - **오류**: `region` 누락·형식, `q` 101자 이상 422, 없거나 비활성인 지역 404, 깨진 커서·다른 조건의 커서 400, DB 장애 503. 없거나 비활성인 `category`·`group`은 빈 목록이다
 - 오타 허용(`pg_trgm`)은 넣지 않는다. 실제 검색 실패 사례를 본 뒤 다시 정한다. 후보와 가격은 정해진 수의 쿼리로 읽는다(상품마다 추가 쿼리 없음)
 
+## 5.17 공개 상품 가격 비교 (T23, 2026-12-23 사용자 결정 + claude-main 계약)
+
+`GET /api/v1/products/{id}/prices?region=<코드>` · 공개 · 성공과 오류 모두 `no-store`. 상품 이름·규격은 기존 `GET /products/{id}`로 읽는다. 계산은 5.4 엔진 `compare`를 그대로 쓰고 가격 규칙을 새로 만들지 않는다.
+
+| 필드 | 뜻 |
+|---|---|
+| `as_of` · `refresh_at` | 기준 시각. 응답에 쓰인 현재 가격 중 가장 먼저 표시할 수 없게 되는 시각(없으면 null, 규칙은 5.16과 같음). `past`는 넣지 않는다 |
+| `value_kind` · `base_quantity` · `base_unit` | 비교 값의 뜻. 단위가격이면 기준량과 단위, 단·망·팩 1개당이면 기준량 "1"과 그 단위 |
+| `groups` | 같은 상품(EXACT)의 가격 묶음. 가격이 있는 묶음만 `REGULAR` → `PROMOTION` → `MEMBER` → `CARD` → `BULK` → `MULTIBUY` → `CLEARANCE` 순서 |
+| `past` | 지난 일반가(아래). 통계에 넣지 않는다 |
+| `unit` · `similar` | 용량이 다른 상품·비슷한 상품. 각각 `{total, items}`, items는 최대 20개 |
+
+- **groups 항목**: `{bucket, sample, store_count, value, lowest, highest, average, prices}`. 통계는 5.4의 값이며 1곳이면 `value`만, 2곳 이상이면 최저·최고·평균만 있다. 묶음끼리 통계를 합치지 않는다(BR-004·007).
+- **prices**: 통계 후보 중 마트와 판매 조건(5.14의 구분 기준)이 같은 것끼리 1건. 카드사가 다르면 둘 다 보인다. `representative`는 통계에 쓰인 마트 대표가인지 뜻한다. `REGULAR`는 대표가만 싣는다. 비교 값 → 마트 이름 → 가격 id 순.
+- **가격 1건**: `{price_id, store_id, store_name, price_type, sale_price, regular_price, discount_rate, value, quantity, quantity_unit, pack_count, conditions, observed_at, freshness, valid_from, valid_until, source_type, representative}`. 규격은 기록의 값이다. 행사 기간은 행사 기간과 기록 기간의 겹치는 구간이다. 조건의 공개 항목은 5.14와 같다. 출처 메모·작성자·매핑 id·제외 사유는 내보내지 않는다.
+- **past**: 관측 168시간이 지났다는 이유로만 통계에서 빠진 `REGULAR` 기록 중 마트별 최신 1건. 그 마트에 현재 일반가가 있으면 싣지 않는다. 정정·철회·기간 종료·비활성은 제외한다. 관측이 최근인 순. 화면은 "지난 가격 · 재확인 필요"와 확인 날짜를 함께 쓴다.
+- **unit·similar 항목**: 5.16 상품 항목의 필드(`regular`·`on_deal` 포함)에 `value`(이 상품의 기준량으로 환산한 일반가 단위가격), `differs`(brand·origin·grade·variety·storage 중 다른 속성, unit은 빈 배열), `comparable`을 더한다. `regular`는 그 상품을 5.16으로 찾았을 때와 같은 값이다. 현재 일반가가 있는 상품만 싣는다. 비교 가능한 상품을 반올림 전 단위가격이 낮은 순으로, 환산할 수 없는 상품(`value` null)을 그 뒤에 둔다. 같으면 이름 → id 순.
+- **오류**: region 누락·형식·상품 id 형식 422, 없거나 비활성인 상품·지역 404, 503. 가격이 하나도 없으면 200과 빈 배열이다.
+- 쿼리 수는 상품·마트·기록 수와 무관하게 일정하다. DB migration은 없다.
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |

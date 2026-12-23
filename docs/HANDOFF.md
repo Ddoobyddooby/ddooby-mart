@@ -4,6 +4,11 @@
 
 진행 중인 태스크별로 아래 구역을 한 개씩 유지한다. 비어 있는 값은 `확인 필요`, 해당 사항이 없으면 `없음`으로 구분한다. 이 문서만으로 다른 PC의 작업 중단이나 Git 전송을 판단하지 않는다.
 
+## T23 · 시안 제작 중
+
+- 2026-12-23 KST · PM claude-main. 브랜치 `feat/T23-product-prices`. 범위와 결정은 [TASKS T23](TASKS.md), 계약은 [5.17](api/contract.md). 리뷰 claude-review(사용자 지정).
+- 다음 행동: codex-design 시안 2개 → 사용자 선택. 구현 담당 확정 → API 먼저, 화면은 시안 선택 뒤.
+
 ## T18-F · 세트 B 기관별 실통신 확인 대기
 
 - 2026-12-22 · PM codex-main. T18 [PR #39](https://github.com/Ddoobyddooby/ddooby-mart/pull/39) 병합 `23c961b`. [회고](learning/T18-reference-prices.md)와 [ADR-0009](adr/0009-reference-prices.md)는 모의 통신과 DB 검증 범위다.
