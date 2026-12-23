@@ -41,8 +41,13 @@ from app.modules.promotion.offers import display_until
 
 _BARCODE = re.compile(r"[0-9]{8}|[0-9]{12,14}")
 _BARCODE_STRIP = re.compile(r"[\s-]+")
-# 규격 낱말: 수량(정수 9자리·소수 3자리 이하, 상품 내용량과 같은 범위) + 단위. NFKC·소문자 뒤에 본다
-_SPEC = re.compile(r"([0-9]{1,9}(?:\.[0-9]{1,3})?)(kg|g|ml|l|ea|개|단|망|팩)")
+# 규격 낱말: 수량 + 단위. NFKC·소문자 뒤에 본다. 정수부의 천 단위 쉼표(1,000)는 허용하고 뺀 뒤
+# 상품 내용량과 같은 범위(정수 9자리·소수 3자리 이하)인지 본다
+_SPEC = re.compile(r"([0-9][0-9,]*(?:\.[0-9]{1,3})?)(kg|g|ml|l|ea|개|단|망|팩)")
+_GROUPED = re.compile(r"[0-9]{1,3}(?:,[0-9]{3})+")
+_AMOUNT = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,3})?")
+# 단위와 띄어 쓴 수량 낱말(`2.3 L`·`1,000 ml`의 앞 낱말)
+_NUMBER_WORD = re.compile(r"[0-9][0-9,]*(?:\.[0-9]+)?")
 # 단위 → (상품 수량 단위의 환산 차원, 배수). 환산 차원은 SQL `_DIMENSION`과 같다
 _SPEC_UNITS: dict[str, tuple[str, int]] = {
     "g": ("g", 1),
@@ -65,10 +70,14 @@ class SpecTerm:
 
 @dataclass(frozen=True)
 class Word:
-    text: (
-        str  # 이름·브랜드·별칭·상품군 이름의 비교 키 부분 일치(키 계산은 DB `app.product_text_key`)
-    )
+    """낱말 하나의 조건: 글자 일치 OR 규격 일치 OR (나뉜 낱말 모두 글자 일치)."""
+
+    # 이름·브랜드·별칭·상품군 이름의 비교 키 부분 일치(키 계산은 DB `app.product_text_key`)
+    text: str
     spec: SpecTerm | None  # 규격으로도 읽히면 그 값(글자 일치와 OR)
+    # 수량과 단위를 띄어 써서 합친 낱말이면 원래 두 낱말. 둘 다 글자로 맞아도 일치한다
+    # (합치기 전보다 결과가 줄지 않게)
+    parts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,13 +89,43 @@ class Query:
     barcode_issue: str | None  # invalid·restricted
 
 
+def _fold(word: str) -> str:
+    return unicodedata.normalize("NFKC", word).lower()
+
+
 def spec_term(word: str) -> SpecTerm | None:
-    """`1L`·`1000ml`·`1.5kg`·`10개` 등. NFKC(`㎖`→`mL`, 전각 숫자) 뒤 대소문자를 무시한다."""
-    match = _SPEC.fullmatch(unicodedata.normalize("NFKC", word).lower())
+    """`1L`·`1000ml`·`1,000ml`·`1.5kg`·`10개` 등. NFKC(`㎖`→`mL`, 전각 숫자) 뒤 대소문자 무시."""
+    match = _SPEC.fullmatch(_fold(word))
     if match is None:
         return None
+    integer, dot, fraction = match.group(1).partition(".")
+    if "," in integer:
+        if not _GROUPED.fullmatch(integer):
+            return None
+        integer = integer.replace(",", "")
+    number = integer + dot + fraction
+    if not _AMOUNT.fullmatch(number):
+        return None
     dimension, factor = _SPEC_UNITS[match.group(2)]
-    return SpecTerm(dimension, Decimal(match.group(1)) * factor)
+    return SpecTerm(dimension, Decimal(number) * factor)
+
+
+def _words(q: str) -> tuple[Word, ...]:
+    """공백으로 나눈 낱말. 수량 낱말 바로 뒤가 단위 낱말이면(`2.3 L`) 한 낱말로 합친다."""
+    tokens = q.split()
+    words: list[Word] = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        unit = tokens[i + 1] if i + 1 < len(tokens) else None
+        if unit is not None and _NUMBER_WORD.fullmatch(_fold(token)) and _fold(unit) in _SPEC_UNITS:
+            joined = token + unit
+            words.append(Word(joined, spec_term(joined), (token, unit)))
+            i += 2
+        else:
+            words.append(Word(token, spec_term(token)))
+            i += 1
+    return tuple(dict.fromkeys(words))  # 같은 낱말은 한 번만(조건이 같다)
 
 
 def parse_query(q: str | None) -> Query:
@@ -102,8 +141,7 @@ def parse_query(q: str | None) -> Query:
             issue = "restricted" if exc.type == "restricted_barcode" else "invalid"
             return Query("barcode", None, (), None, issue)
         return Query("barcode", None, (), to_gtin(raw), None)
-    words = tuple(dict.fromkeys(q.split()))  # 같은 낱말은 한 번만(조건이 같다)
-    return Query("text", q, tuple(Word(w, spec_term(w)) for w in words), None, None)
+    return Query("text", q, _words(q), None, None)
 
 
 def fingerprint(region: str, query: str | None, category: str | None, group: UUID | None) -> str:

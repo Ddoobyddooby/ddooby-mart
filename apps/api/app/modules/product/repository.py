@@ -228,25 +228,44 @@ def region_id(conn: Conn, region_code: str) -> uuid.UUID | None:
     return found if isinstance(found, uuid.UUID) else None
 
 
-def _word_condition(i: int, has_spec: bool) -> sql.Composable:
-    """낱말 i: 이름·브랜드·상품군 이름·별칭의 비교 키 부분 일치(strpos라 %·_·\\에 특별한 뜻 없음),
-    또는 규격(환산 수량 = 낱말 수량, 개는 입수도 본다). 별칭은 EXISTS라 상품이 겹치지 않는다."""
-    key = sql.SQL("app.product_text_key({}::text)").format(sql.Placeholder(f"w{i}"))
-    text = sql.SQL(
+def _text_condition(name: str) -> sql.Composable:
+    """이름·브랜드·상품군 이름·별칭의 비교 키 부분 일치(strpos라 %·_·\\에 특별한 뜻 없음).
+    별칭은 EXISTS라 상품이 겹치지 않는다."""
+    key = sql.SQL("app.product_text_key({}::text)").format(sql.Placeholder(name))
+    return sql.SQL(
         "(strpos(app.product_text_key(p.name), {k}) > 0"
         " or strpos(coalesce(app.product_text_key(p.brand), ''), {k}) > 0"
         " or strpos(app.product_text_key(g.name), {k}) > 0"
         " or exists (select 1 from app.product_aliases a where a.product_id = p.id"
-        "            and strpos(app.product_text_key(a.alias), {k}) > 0)"
+        "            and strpos(app.product_text_key(a.alias), {k}) > 0))"
     ).format(k=key)
-    if not has_spec:
-        return sql.SQL("{} )").format(text)
-    dim = sql.SQL("{}::text").format(sql.Placeholder(f"d{i}"))
-    amount = sql.SQL("{}::numeric").format(sql.Placeholder(f"a{i}"))
-    return sql.SQL(
-        "{text} or (p.quantity is not null and {dimension} = {dim} and {converted} = {amount})"
-        " or ({dim} = 'ea' and p.pack_count > 1 and p.pack_count = {amount}))"
-    ).format(text=text, dimension=_DIMENSION, converted=_CONVERTED, dim=dim, amount=amount)
+
+
+def _word_condition(i: int, word: Any, params: dict[str, Any]) -> sql.Composable:
+    """낱말 i(`search.Word`): 글자 일치, 또는 규격(환산 낱개 내용량 = 낱말 수량, 개는 입수도 본다),
+    또는 합친 낱말이면 원래 낱말 모두 글자 일치. params에 값을 넣는다."""
+    params[f"w{i}"] = word.text
+    alternatives: list[sql.Composable] = [_text_condition(f"w{i}")]
+    if word.spec is not None:
+        params[f"d{i}"] = word.spec.dimension
+        params[f"a{i}"] = word.spec.amount
+        dim = sql.SQL("{}::text").format(sql.Placeholder(f"d{i}"))
+        amount = sql.SQL("{}::numeric").format(sql.Placeholder(f"a{i}"))
+        alternatives.append(
+            sql.SQL(
+                "(p.quantity is not null and {dimension} = {dim} and {converted} = {amount})"
+                " or ({dim} = 'ea' and p.pack_count > 1 and p.pack_count = {amount})"
+            ).format(dimension=_DIMENSION, converted=_CONVERTED, dim=dim, amount=amount)
+        )
+    if word.parts:
+        for j, part in enumerate(word.parts):
+            params[f"w{i}_{j}"] = part
+        alternatives.append(
+            sql.SQL("({})").format(
+                sql.SQL(" and ").join(_text_condition(f"w{i}_{j}") for j in range(len(word.parts)))
+            )
+        )
+    return sql.SQL("({})").format(sql.SQL(" or ").join(alternatives))
 
 
 def search_candidates(conn: Conn, filters: dict[str, Any], words: list[Any]) -> list[Row]:
@@ -256,13 +275,7 @@ def search_candidates(conn: Conn, filters: dict[str, Any], words: list[Any]) -> 
     words: `search.Word` 목록. 일치 정도 = 이름 키가 검색어 키와 같음 0 → 앞부분 1 → 그 밖 2.
     """
     params: dict[str, Any] = dict(filters)
-    conditions: list[sql.Composable] = []
-    for i, word in enumerate(words):
-        params[f"w{i}"] = word.text
-        if word.spec is not None:
-            params[f"d{i}"] = word.spec.dimension
-            params[f"a{i}"] = word.spec.amount
-        conditions.append(_word_condition(i, word.spec is not None))
+    conditions = [_word_condition(i, word, params) for i, word in enumerate(words)]
     word_filter = sql.SQL("").join(sql.SQL(" and {}").format(c) for c in conditions)
     query = sql.SQL(
         "select p.id, p.name, p.brand, p.origin, p.group_id, g.name as group_name,"

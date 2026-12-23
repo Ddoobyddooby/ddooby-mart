@@ -1,5 +1,6 @@
 """T22 검색어 해석·정렬·커서 조건(contract 5.16절). DB 없이 도는 순수 함수."""
 
+import random
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -8,9 +9,9 @@ import pytest
 
 from app.core.cursor import encode_cursor
 from app.core.errors import AppError
-from app.modules.comparison.model import PriceRecord, PriceType
+from app.modules.comparison.model import PriceRecord, PriceType, ProductInfo
 from app.modules.product import search
-from app.modules.product.search import SpecTerm, parse_query, spec_term
+from app.modules.product.search import SpecTerm, Word, parse_query, spec_term
 from app.modules.product.service import PUBLIC_CURSOR, _search_cursor  # pyright: ignore[reportPrivateUsage]
 from app.modules.promotion.offers import display_until
 
@@ -43,6 +44,13 @@ def full(text: str) -> str:
         ("1234567890g", None),
         ("1 L", None),  # 낱말 하나만 본다(공백으로 나뉜다)
         ("-1L", None),
+        ("1,000ml", SpecTerm("mL", Decimal(1000))),  # 천 단위 쉼표(리뷰 S3-2)
+        ("1,000.5g", SpecTerm("g", Decimal("1000.5"))),
+        ("1,000,000g", SpecTerm("g", Decimal(1000000))),
+        ("1,0ml", None),  # 천 단위가 아닌 쉼표
+        ("10,00g", None),
+        (",100g", None),
+        ("1,234,567,890g", None),  # 정수 10자리
     ],
 )
 def test_spec_term(word: str, expected: SpecTerm | None) -> None:
@@ -173,3 +181,128 @@ def test_regular_display_until() -> None:
     end = seen + timedelta(hours=10)
     assert display_until(_regular(seen, end), end) == end
     assert search.earliest([None, edge, end]) == end and search.earliest([None]) is None
+
+
+@pytest.mark.parametrize(
+    ("q", "expected"),
+    [
+        (
+            "우유 2.3 L",
+            [Word("우유", None), Word("2.3L", SpecTerm("mL", Decimal(2300)), ("2.3", "L"))],
+        ),
+        ("우유 1 L", [Word("우유", None), Word("1L", SpecTerm("mL", Decimal(1000)), ("1", "L"))]),
+        ("1,000 ml", [Word("1,000ml", SpecTerm("mL", Decimal(1000)), ("1,000", "ml"))]),
+        (
+            "계란 30 개",
+            [Word("계란", None), Word("30개", SpecTerm("ea", Decimal(30)), ("30", "개"))],
+        ),
+        # 단위가 아닌 낱말 앞의 숫자는 그대로 둔다
+        ("3 우유", [Word("3", None), Word("우유", None)]),
+        ("우유 3", [Word("우유", None), Word("3", None)]),
+        # 쉼표가 천 단위가 아니면 규격은 아니지만 합친 낱말·원래 낱말 글자 일치는 남는다
+        ("1,0 L", [Word("1,0L", None, ("1,0", "L"))]),
+        ("L 2", [Word("L", None), Word("2", None)]),
+    ],
+)
+def test_number_and_unit_are_joined(q: str, expected: list[Word]) -> None:
+    assert list(parse_query(q).words) == expected
+
+
+# ── has_regular ≡ regular_summary is not None (리뷰 S3-1: 운영 assert 대신 테스트로 고정) ──
+
+NOW = datetime(2026, 12, 13, 3, 0, tzinfo=UTC)
+
+
+def _product(quantity: Decimal | None, unit: str | None, base_unit: str = "g") -> ProductInfo:
+    return ProductInfo(
+        id=uuid.UUID(int=7),
+        group_id=uuid.UUID(int=8),
+        product_type="FRESH" if unit in (None, "net", "pack", "bunch") else "STANDARD",
+        active=True,
+        brand_key=None,
+        origin_key=None,
+        grade_key=None,
+        variety_key=None,
+        storage=None,
+        quantity=quantity,
+        quantity_unit=unit,
+        pack_count=1,
+        base_quantity=Decimal(100),
+        base_unit=base_unit,
+    )
+
+
+PRODUCTS = [
+    _product(Decimal(120), "g"),
+    _product(Decimal(1), "kg"),
+    _product(None, None),
+    _product(None, None, "ea"),
+    _product(Decimal(1), "net"),
+    _product(Decimal(2), "pack"),
+    _product(Decimal(10), "ea", "ea"),
+]
+SPECS = [
+    (Decimal(120), "g", 1),
+    (Decimal(1), "kg", 1),
+    (Decimal(1000), "g", 1),
+    (Decimal(500), "g", 1),
+    (Decimal(1), "net", 1),
+    (Decimal(2), "pack", 1),
+    (Decimal(10), "ea", 1),
+    (Decimal(1), "L", 1),
+    (Decimal(120), "g", 5),
+]
+OFFSETS = [
+    timedelta(0),
+    timedelta(hours=-1),
+    timedelta(hours=-168),
+    timedelta(hours=-168, microseconds=-1),
+    timedelta(minutes=5),
+    timedelta(minutes=5, microseconds=1),
+    timedelta(hours=-30),
+]
+PERIODS = [None, None, None, timedelta(hours=-1), timedelta(hours=1), timedelta(0)]
+
+
+def _random_record(rng: random.Random, product: ProductInfo) -> PriceRecord:
+    quantity, unit, pack = rng.choice(SPECS)
+    start, end = rng.choice(PERIODS), rng.choice(PERIODS)
+    return PriceRecord(
+        id=uuid.UUID(int=rng.getrandbits(128)),
+        store_id=uuid.UUID(int=rng.randint(1, 4)),
+        product_id=product.id,
+        mapping_active=True,
+        price_type=PriceType.REGULAR,
+        sale_price=rng.choice([1000, 990, 2500, 1000, 990, 0, -1]),
+        regular_price=None,
+        quantity=quantity,
+        quantity_unit=unit,
+        pack_count=pack,
+        buy_count=None,
+        free_count=None,
+        bundle_quantity=None,
+        conditions=(),
+        observed_at=NOW + rng.choice(OFFSETS),
+        valid_from=None if start is None else NOW + start,
+        valid_until=None if end is None else NOW + end,
+        superseded=False,
+        revoked=False,
+        promotion=None,
+    )
+
+
+def test_has_regular_matches_summary_for_random_records() -> None:
+    rng = random.Random(22)
+    seen = {True: 0, False: 0}
+    for _ in range(3000):
+        product = rng.choice(PRODUCTS)
+        records = [_random_record(rng, product) for _ in range(rng.randint(0, 5))]
+        sources = {r.id: "MANUAL" for r in records}
+        now = NOW + rng.choice([timedelta(0), timedelta(microseconds=1), timedelta(hours=1)])
+        summary = search.regular_summary(product, records, sources, now)
+        assert search.has_regular(product, records, now) == (summary is not None), (
+            product,
+            records,
+        )
+        seen[summary is not None] += 1
+    assert min(seen.values()) > 300  # 양쪽 경우가 충분히 나왔다

@@ -3,6 +3,7 @@
 규격 검사 → 부모 잠금·실효 활성 확인 → 쓰기(제약 위반은 integrity.RULES로 매핑).
 """
 
+import logging
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -27,6 +28,8 @@ from app.modules.product.schemas import (
 from app.modules.promotion import offers
 from app.modules.promotion import repository as promotion_repository
 from app.modules.region.service import not_found
+
+logger = logging.getLogger(__name__)
 
 ADMIN_CURSOR = "admin-products"
 # 바코드 INSERT 시도 횟수(처음 + 재시도 2회).
@@ -325,7 +328,10 @@ def search_public(
     for item in items:
         own = [search.price_record(r) for r in by_product.get(item["id"], [])]
         regular = search.regular_summary(item["product"], own, sources, now)
-        assert (regular is not None) == item["has_regular"]
+        if (regular is not None) != item["has_regular"]:
+            # 두 판정은 같은 엔진 함수를 쓰므로 어긋나지 않는다(테스트로 고정). 어긋나도 응답은
+            # 표시 값(compare)을 따르고 목록 전체를 실패시키지 않는다(리뷰 S3-1)
+            logger.warning("search_regular_mismatch product_id=%s", item["id"])
         item["regular"] = None if regular is None else regular.summary
         item["regular_refresh_at"] = None if regular is None else regular.refresh_at
     refresh_at = search.earliest(

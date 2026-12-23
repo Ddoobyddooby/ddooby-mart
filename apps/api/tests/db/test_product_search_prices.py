@@ -21,7 +21,15 @@ from app.modules.comparison.output import decimal2
 from app.modules.product import service
 from app.modules.promotion import service as promotion_service
 from tests.comparison.factories import N
-from tests.db.helpers import Conn, World, insert, insert_price, product_values, revoke
+from tests.db.helpers import (
+    Conn,
+    World,
+    add_source,
+    insert,
+    insert_price,
+    product_values,
+    revoke,
+)
 
 TICK = timedelta(microseconds=1)
 WEEK = timedelta(hours=168)
@@ -408,3 +416,91 @@ def test_regular_reads_utc_now_regardless_of_offset(adb: Conn, aworld: World) ->
     utc = search(adb, w, N.astimezone(UTC))
     assert by_id(kst)[w.product]["regular"] == by_id(utc)[w.product]["regular"]
     assert by_id(kst)[w.product]["regular"]["store_count"] == 1
+
+
+# ── 리뷰 1차 보완 ──
+
+
+def test_loose_product_shows_record_spec(adb: Conn, aworld: World) -> None:
+    """S2-1: 규격 없는 상품은 기록마다 양이 다르다. 판매가와 함께 그 기록의 규격을 싣는다."""
+    w = aworld
+    potato = insert(
+        adb,
+        "products",
+        product_values(
+            w.group, product_type="FRESH", name="감자(규격 없음)", quantity=None, quantity_unit=None
+        ),
+    )
+    sp_a, sp_b = mapping(adb, w.store_a, potato), mapping(adb, w.store_b, potato)
+    observed = N - timedelta(hours=1)
+    regular(adb, w, w.store_a, sp_a, 9502, observed, quantity=Decimal(500))  # 100g당 1,900.40
+    regular(adb, w, w.store_b, sp_b, 6000, observed, quantity=Decimal(300))  # 100g당 2,000
+    item = by_id(search(adb, w))[potato]
+    assert summary(item) == oracle(adb, w, potato, N)
+    got = item["regular"]
+    # 판매가가 더 싼 6,000원이 아니라 단위가격이 낮은 9,502원(500g)이다. 양을 함께 보여야 한다
+    assert (got["sale_price"], got["unit_price"]["value"]) == (Decimal(9502), Decimal("1900.40"))
+    assert (got["quantity"], got["quantity_unit"], got["pack_count"]) == (Decimal(500), "g", 1)
+    assert got["store_count"] == 2
+    assert item["quantity"] is None  # 상품 규격은 비어 있다
+
+
+def test_record_spec_follows_chosen_record(adb: Conn, mixed: dict[str, Any]) -> None:
+    w: World = mixed["w"]
+    items = by_id(search(adb, w))
+    pack = items[mixed["pack"]]["regular"]
+    assert (pack["quantity"], pack["quantity_unit"], pack["pack_count"]) == (Decimal(2), "pack", 1)
+    main = items[w.product]["regular"]
+    assert (main["quantity"], main["quantity_unit"], main["pack_count"]) == (Decimal(120), "g", 1)
+
+
+def test_correction_that_raises_price_uses_new_value(adb: Conn, aworld: World) -> None:
+    """S3-3(M02): 정정본만 본다. 정정으로 값이 오르면 원본(더 쌈)이 남아 있으면 안 된다."""
+    w = aworld
+    observed = N - timedelta(hours=1)
+    first = regular(adb, w, w.store_a, w.sp_a, 700, observed)
+    fixed = regular(adb, w, w.store_a, w.sp_a, 1100, observed, supersedes_id=first)
+    item = by_id(search(adb, w))[w.product]
+    assert summary(item) == oracle(adb, w, w.product, N)
+    assert item["regular"]["sale_price"] == Decimal(1100)
+    assert item["regular"]["store_count"] == 1
+    revoke(adb, w, fixed)  # 정정본을 철회해도 원본은 되살아나지 않는다
+    assert by_id(search(adb, w))[w.product]["regular"] is None
+
+
+def test_tied_lowest_uses_store_id_order(adb: Conn, aworld: World) -> None:
+    """S3-3(M16): 최저 비교 값이 같으면 마트 id(문자열) 순 첫째의 기록을 싣는다."""
+    w = aworld
+    first, second = sorted((w.store_a, w.store_b), key=str)
+    sp = {w.store_a: w.sp_a, w.store_b: w.sp_b}
+    receipt = add_source(adb, w, "RECEIPT", second)
+    regular(adb, w, first, sp[first], 1000, N - timedelta(hours=3))
+    regular(adb, w, second, sp[second], 1000, N - timedelta(hours=1), source_id=receipt)
+    got = by_id(search(adb, w))[w.product]["regular"]
+    assert got["store_count"] == 2
+    assert (got["observed_at"], got["source_type"]) == (N - timedelta(hours=3), "MANUAL")
+    assert summary(by_id(search(adb, w))[w.product]) == oracle(adb, w, w.product, N)
+
+
+def test_record_spec_is_record_unit_not_product_unit(adb: Conn, aworld: World) -> None:
+    """1kg 상품의 1000g 기록은 EXACT(환산 규격 같음)다. 싣는 규격은 기록 값 그대로다."""
+    w = aworld
+    kilo = insert(
+        adb,
+        "products",
+        product_values(w.group, name="1kg 상품", quantity=Decimal(1), quantity_unit="kg"),
+    )
+    sp = mapping(adb, w.store_a, kilo)
+    regular(
+        adb,
+        w,
+        w.store_a,
+        sp,
+        5000,
+        N - timedelta(hours=1),
+        quantity=Decimal(1000),
+        quantity_unit="g",
+    )
+    got = by_id(search(adb, w))[kilo]["regular"]
+    assert (got["quantity"], got["quantity_unit"], got["pack_count"]) == (Decimal(1000), "g", 1)
+    assert got["unit_price"]["value"] == Decimal("500.00")

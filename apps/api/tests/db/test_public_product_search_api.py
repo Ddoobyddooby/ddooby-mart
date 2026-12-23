@@ -50,9 +50,13 @@ def names(api: Api, w: World, **params: object) -> list[str]:
 
 
 def world(api: Api) -> World:
-    """기준 상품 이름을 고정한다(무작위 태그 글자가 검색어와 우연히 겹치지 않게)."""
+    """기준 상품·상품군 이름을 고정한다(무작위 태그 글자가 검색어와 우연히 겹치지 않게).
+
+    상품군 이름도 글자 검색 대상이라 태그(16진수)가 `abc`·`3` 같은 낱말에 걸릴 수 있다.
+    """
     w = api.world()
     assert api.patch("products", w.product, {"name": "기준 품목"}).status_code == 200
+    assert api.patch("product-groups", w.group, {"name": "기준 묶음"}).status_code == 200
     return w
 
 
@@ -389,3 +393,28 @@ def test_cursor_from_other_conditions_is_rejected(api: Api) -> None:
             r.json()["error"]["code"] == "BAD_REQUEST" and r.headers["cache-control"] == "no-store"
         )
     assert get(api, w, cursor="x").status_code == 400
+
+
+def test_spaced_and_grouped_spec_terms(api: Api) -> None:
+    """리뷰 S3-2: `2.3 L`·`1,000ml`·`우유 1 L`도 규격으로 찾는다. 글자 검색 결과는 줄지 않는다."""
+    w = world(api)
+    category = api.category("mL")
+    group = api.group(category)
+    # 상품군 이름의 무작위 태그 숫자가 "3" 같은 낱말에 걸리지 않게 고정한다
+    assert api.patch("product-groups", group, {"name": "음료 묶음"}).status_code == 200
+    big = api.product(group, name="우유 대용량", quantity="2.3", quantity_unit="L")
+    liter = api.product(group, name="우유 보통", quantity="1", quantity_unit="L")
+    # 규격은 다르지만 이름에 "2.3"과 "L"이 따로 있는 상품: 띄어 쓴 검색은 전처럼 글자로 찾는다
+    named = api.product(group, name="L사이즈 2.3 세트", quantity="500", quantity_unit="mL")
+
+    def found(q: str) -> set[str]:
+        return {i["id"] for i in listing(api, w, group=group, q=q)["items"]}
+
+    assert found("우유 2.3 L") == {big}
+    assert found("2.3 L") == {big, named}
+    assert found("2.3L") == {big}
+    assert found("1,000ml") == {liter}
+    assert found("1,000 ml") == {liter}
+    assert found("우유 1 L") == {liter}
+    assert found("3 우유") == set()  # 단위가 아닌 낱말 앞 숫자는 그대로(글자 "3" 없음)
+    assert found("우유 3") == set()
