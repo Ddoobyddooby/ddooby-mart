@@ -20,12 +20,13 @@ import {
   hasConditions,
   isTooLong,
   loadSearch,
-  priceSuffix,
+  priceText,
   type SearchConditions,
   type SearchItem,
   type SearchPage,
   type SearchProduct,
 } from "@/lib/consumer/search";
+import { placeKey, readPlace, savePlace } from "@/lib/consumer/search-place";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
 import { cn } from "@/lib/utils";
@@ -71,17 +72,18 @@ export function SearchResults(props: Props) {
 }
 
 function ResultFeed({ q, category, group, regionCode }: Props) {
+  const key = placeKey({ q, category, group }, regionCode);
   const create = useCallback(
     (on: Pick<FeedOptions<SearchPage, SearchProduct[]>, "onState" | "onRegionGone">) => {
       const conditions = { q, category, group };
       return createPriceFeed<SearchPage, SearchProduct[]>({
         ...on,
         outlineOf,
-        load: (signal, outline) => loadSearch(conditions, regionCode, { signal, count: Math.max(PAGE_SIZE, outline?.length ?? 0) }),
+        load: (signal, outline) => loadSearch(conditions, regionCode, { signal, count: Math.max(PAGE_SIZE, outline?.length ?? readPlace(key)?.count ?? 0) }),
         loadMore: (signal, after) => loadSearch(conditions, regionCode, { signal, after }),
       });
     },
-    [q, category, group, regionCode],
+    [q, category, group, regionCode, key],
   );
   const { state, start, more } = usePriceFeed(create);
 
@@ -95,6 +97,22 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
     if (index === null || state.kind !== "ok" || state.more !== "idle") return;
     listRef.current?.children[index]?.querySelector("a")?.focus({ preventScroll: true });
   }, [state]);
+
+  // 불러온 개수를 방문 기록에 남기고, 뒤로 왔을 때 처음 한 번만 연 상품으로 돌아간다
+  const arrivedFor = useRef<unknown>(null);
+  useEffect(() => {
+    if (state.kind !== "ok") return;
+    const count = state.page.items.length;
+    const opened = readPlace(key)?.opened ?? null;
+    if (arrivedFor.current === create) return savePlace(key, { count, opened });
+    arrivedFor.current = create;
+    savePlace(key, { count, opened: null });
+    // 그사이 다른 곳을 쓰고 있거나 그 상품이 목록에서 빠졌으면 움직이지 않는다
+    if (opened === null || document.activeElement !== document.body) return;
+    const link = listRef.current?.children[state.page.items.findIndex((item) => item.id === opened)]?.querySelector("a");
+    link?.focus({ preventScroll: true });
+    link?.scrollIntoView({ block: "center" });
+  }, [state, key, create]);
 
   const page = state.kind === "ok" ? state.page : null;
   const asOf = page && kstDateOf(page.as_of);
@@ -140,7 +158,12 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
             <ul ref={listRef} className="divide-y border-y">
               {rows.map((row) => (
                 <li key={row.id}>
-                  <ProductRow product={row} price={"regular" in row ? row : null} regionCode={regionCode} />
+                  <ProductRow
+                    product={row}
+                    price={"regular" in row ? row : null}
+                    regionCode={regionCode}
+                    onOpen={() => savePlace(key, { count: rows.length, opened: row.id })}
+                  />
                 </li>
               ))}
             </ul>
@@ -174,14 +197,26 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
 }
 
 /** price가 null이면 가격을 다시 확인하는 중이다. 상품은 그대로 두어 보던 자리를 잃지 않게 한다. */
-function ProductRow({ product, price, regionCode }: { product: SearchProduct; price: Pick<SearchItem, "regular" | "on_deal"> | null; regionCode: string }) {
+function ProductRow({
+  product,
+  price,
+  regionCode,
+  onOpen,
+}: {
+  product: SearchProduct;
+  price: Pick<SearchItem, "regular" | "on_deal"> | null;
+  regionCode: string;
+  onOpen: () => void;
+}) {
   const spec = productText(product);
   const regular = price?.regular;
+  const text = regular && regular !== "invalid" ? priceText(product, regular) : null;
   const unitPrice = regular && regular !== "invalid" ? unitPriceText(regular.unit_price) : null;
   return (
     <ProductLink
       product={{ product_id: product.id, name: product.name, spec, category_code: product.category_code }}
       regionCode={regionCode}
+      onOpen={onOpen}
       className="block py-3 hover:bg-muted focus-visible:-outline-offset-3 min-[800px]:py-4"
     >
       <span className="flex items-center gap-2.5">
@@ -197,8 +232,9 @@ function ProductRow({ product, price, regionCode }: { product: SearchProduct; pr
           <span className="ml-auto text-right">
             {regular && regular !== "invalid" ? (
               <span className="block leading-tight">
+                {text?.amount ? <span className="mr-1.5 text-sm font-bold">{text.amount}</span> : null}
                 <WonAmount value={regular.sale_price} className="text-[22px] font-extrabold tracking-tight" unitClassName="text-sm font-bold" />
-                <span className="text-sm font-bold">{priceSuffix(regular)}</span>
+                <span className="text-sm font-bold">{text?.suffix}</span>
               </span>
             ) : (
               <span className="block text-sm font-medium text-muted-foreground">
@@ -214,7 +250,7 @@ function ProductRow({ product, price, regionCode }: { product: SearchProduct; pr
           {price?.on_deal ? <span className="rounded-[5px] bg-accent px-1.5 py-0.5 font-bold text-primary">행사 중</span> : null}
           {regular && regular !== "invalid" ? (
             <span>
-              일반가 · 마트 {regular.store_count}곳 · {SOURCE_LABELS[regular.source_type]} {checkedOn(regular.observed_at)}
+              일반가 · {text?.stores} · {SOURCE_LABELS[regular.source_type]} {checkedOn(regular.observed_at)}
             </span>
           ) : regular === null ? (
             <span>지금은 행사 가격만 있어요</span>

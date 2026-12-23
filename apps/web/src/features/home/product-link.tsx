@@ -9,15 +9,18 @@ export function ProductLink({
   product,
   regionCode,
   className,
+  onOpen,
   children,
 }: {
   product: RecentProduct;
   regionCode: string;
   className?: string;
+  /** 이 화면을 떠나 상품으로 옮겨 갈 때만(새 탭으로 열 때는 부르지 않는다) */
+  onOpen?: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <Link href={withRegion(`/products/${product.product_id}`, regionCode)} className={className} onClick={() => void recordRecent(product)}>
+    <Link href={withRegion(`/products/${product.product_id}`, regionCode)} className={className} onClick={() => void recordRecent(product)} onNavigate={onOpen}>
       {children}
     </Link>
   );

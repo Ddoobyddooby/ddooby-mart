@@ -2,14 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { productText } from "./offer-text";
 import {
-  NO_CONDITIONS, emptyText, fetchGroups, hasConditions, isTooLong, loadSearch, parseSearchPage, priceSuffix, readConditions, searchHref, type SearchPage,
+  NO_CONDITIONS, emptyText, fetchGroups, hasConditions, isTooLong, loadSearch, parseSearchPage, priceText, readConditions, searchHref, type SearchPage,
 } from "./search";
 
 const AS_OF = "2026-12-23T03:00:00Z";
 const after = (seconds: number) => new Date(Date.parse(AS_OF) + seconds * 1000).toISOString();
 const regular = {
   sale_price: "4290", unit_price: { value: "429.00", base_quantity: "100", base_unit: "mL" }, store_count: 2,
-  observed_at: "2026-12-22T03:00:00Z", source_type: "RECEIPT",
+  quantity: "1", quantity_unit: "L", pack_count: 1, observed_at: "2026-12-22T03:00:00Z", source_type: "RECEIPT",
 };
 const item = (id: string, extra: object = {}) => ({
   id, name: `상품 ${id}`, brand: null, origin: "국산", group_id: "g", group_name: "우유", category_code: "milk",
@@ -154,8 +154,29 @@ describe("읽기", () => {
   });
 });
 
-it("마트가 한 곳이면 부터를 붙이지 않는다", () => {
-  expect([1, 2, 3].map((store_count) => priceSuffix({ store_count }))).toEqual(["", "부터", "부터"]);
+describe("일반가 읽는 법", () => {
+  const none = { quantity: null, quantity_unit: null, pack_count: 1 };
+  const g500 = { quantity: "500", quantity_unit: "g" as const, pack_count: 1 };
+
+  it("규격이 정해진 상품은 여러 마트일 때만 부터", () => {
+    expect(priceText(g500, { ...g500, store_count: 1 })).toEqual({ amount: "", suffix: "", stores: "마트 1곳" });
+    expect(priceText(g500, { ...g500, store_count: 2 })).toEqual({ amount: "", suffix: "부터", stores: "마트 2곳" });
+  });
+
+  it("규격 없는 상품은 양을 적고 부터를 붙이지 않는다(리뷰 S2-1)", () => {
+    expect(priceText(none, { ...g500, store_count: 1 })).toEqual({ amount: "500g", suffix: "", stores: "마트 1곳" });
+    expect(priceText(none, { ...g500, store_count: 2 })).toEqual({ amount: "500g", suffix: "", stores: "마트 2곳 중 단위가격이 가장 낮아요" });
+  });
+
+  it("규격 없는 상품인데 기록의 양을 읽을 수 없으면 금액을 보이지 않는다", () => {
+    const regularOf = (product: object, record: object) =>
+      parseSearchPage(body([item("a", { ...product, regular: { ...regular, ...record } })]))!.page.items[0]!.regular;
+    for (const record of [{ quantity: null }, { quantity: "0" }, { quantity: undefined }, { quantity_unit: "x" }, { pack_count: 0 }]) {
+      expect(regularOf(none, record)).toBe("invalid");
+      expect(regularOf({}, record)).toMatchObject({ sale_price: "4290" }); // 상품 규격이 있으면 필요 없다
+    }
+    expect(regularOf(none, g500)).toMatchObject(g500);
+  });
 });
 
 it("결과 없음 안내: 바코드 문제는 상품 이름 검색을 권한다", () => {

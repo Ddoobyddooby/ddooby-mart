@@ -4,7 +4,7 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
-import { SOURCE_LABELS, UNIT_LABELS } from "@/lib/consumer/offer-text";
+import { SOURCE_LABELS, UNIT_LABELS, specText } from "@/lib/consumer/offer-text";
 import { stopwatch, type FeedResult } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
 import { isCount, isKeyOf, isObj, isPositive, isText, isTextOrNull, isTime, isUnitPrice, isWon, type Obj } from "@/lib/consumer/response-check";
@@ -40,6 +40,8 @@ export const isTooLong = (q: string) => [...q.trim()].length > QUERY_MAX;
 // ───────────────────────────── 응답 검사 ─────────────────────────────
 
 type ApiItem = Schema<"ProductSearchItem">;
+type Spec = Pick<ApiItem, "quantity" | "quantity_unit" | "pack_count">;
+/** 규격 세 필드는 상품이 아니라 그 가격 기록의 값이고 항상 있다. */
 export type RegularPrice = Omit<Schema<"RegularSummary">, "unit_price"> & { unit_price: Schema<"RegularUnitPrice"> | null };
 /** 가격을 뺀 상품 정보. 다시 읽는 동안에도 보여 줄 수 있다. */
 export type SearchProduct = Omit<ApiItem, "regular" | "on_deal" | "group_id" | "group_name">;
@@ -55,28 +57,33 @@ export type SearchPage = Pick<Schema<"ProductSearchPage">, "as_of" | "query_kind
   incomplete: boolean;
 };
 
-function parseRegular(v: unknown): SearchItem["regular"] {
+const NO_SPEC: Spec = { quantity: null, quantity_unit: null, pack_count: 1 };
+
+const hasSpec = (o: Obj) => isPositive(o.quantity) && isKeyOf(UNIT_LABELS, o.quantity_unit) && isCount(o.pack_count, 1);
+
+/** 규격 없는 상품은 가격마다 양이 다르다. 그 양을 읽을 수 없으면 금액만 보여 줄 수 없다. */
+function parseRegular(v: unknown, product: Spec): SearchItem["regular"] {
   if (v === null) return null;
   if (!isObj(v) || !isWon(v.sale_price) || !isCount(v.store_count, 1) || !isTime(v.observed_at) || !isKeyOf(SOURCE_LABELS, v.source_type)) {
     return "invalid";
   }
+  if (product.quantity === null && !hasSpec(v)) return "invalid";
   // 단위가격만 이상하면 그 줄만 뺀다
   return { ...(v as RegularPrice), unit_price: isUnitPrice(v.unit_price) ? (v.unit_price as RegularPrice["unit_price"]) : null };
 }
 
 function parseItem(o: unknown): SearchItem | null {
   if (!isObj(o) || !isText(o.id) || !isText(o.name) || !isText(o.category_code) || typeof o.on_deal !== "boolean") return null;
-  const hasSpec = isPositive(o.quantity) && isKeyOf(UNIT_LABELS, o.quantity_unit) && isCount(o.pack_count, 1);
+  const { quantity, quantity_unit, pack_count } = o as ApiItem;
+  const spec = hasSpec(o) ? { quantity, quantity_unit, pack_count } : NO_SPEC;
   return {
     id: o.id,
     name: o.name,
     brand: isTextOrNull(o.brand) ? (o.brand as string | null) : null,
     origin: isTextOrNull(o.origin) ? (o.origin as string | null) : null,
     category_code: o.category_code,
-    quantity: hasSpec ? (o.quantity as string) : null,
-    quantity_unit: hasSpec ? (o.quantity_unit as SearchProduct["quantity_unit"]) : null,
-    pack_count: hasSpec ? (o.pack_count as number) : 1,
-    regular: parseRegular(o.regular),
+    ...spec,
+    regular: parseRegular(o.regular, spec),
     on_deal: o.on_deal,
   };
 }
@@ -166,8 +173,25 @@ export async function fetchGroups(category: string, options: Options = {}): Prom
 
 // ───────────────────────────── 문구 ─────────────────────────────
 
-/** 여러 마트 가운데 가장 낮은 값일 때만 "부터"를 붙인다. 한 곳이면 그 값이 전부다. */
-export const priceSuffix = (regular: Pick<RegularPrice, "store_count">): string => (regular.store_count > 1 ? "부터" : "");
+export type PriceText = {
+  /** 금액 앞에 적는 양. 상품에 규격이 있으면 이름 아래에 이미 있어 비운다 */
+  amount: string;
+  suffix: "" | "부터";
+  stores: string;
+};
+
+/**
+ * 일반가를 읽는 법(contract 5.16, 리뷰 S2-1). 서버는 단위가격이 가장 낮은 기록을 준다.
+ * - 규격이 정해진 상품: 마트마다 같은 양이라 판매가도 가장 낮다. 여러 곳이면 "부터"
+ * - 규격 없는 상품: 양이 달라 더 적은 금액이 있을 수 있다. "500g 9,502원"처럼 양을 적고 "부터"를 쓰지 않는다
+ */
+export function priceText(product: Pick<Spec, "quantity">, regular: Pick<RegularPrice, "store_count" | "quantity" | "quantity_unit" | "pack_count">): PriceText {
+  const count = regular.store_count;
+  if (product.quantity === null) {
+    return { amount: specText(regular), suffix: "", stores: count > 1 ? `마트 ${count}곳 중 단위가격이 가장 낮아요` : "마트 1곳" };
+  }
+  return { amount: "", suffix: count > 1 ? "부터" : "", stores: `마트 ${count}곳` };
+}
 
 /** 결과가 없을 때의 안내. `clear`면 조건을 지우는 길을, 아니면 다시 검색하는 길을 먼저 권한다. */
 export function emptyText(page: Pick<SearchPage, "query_kind" | "barcode_issue">, c: SearchConditions): { title: string; body: string } {
