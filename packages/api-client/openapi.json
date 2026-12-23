@@ -6058,6 +6058,201 @@
         "title": "ProductPublic",
         "type": "object"
       },
+      "ProductSearchItem": {
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "category_code": {
+            "title": "Category Code",
+            "type": "string"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "on_deal": {
+            "description": "공개 행사 가격 목록(/promotions)에 이 상품이 있다",
+            "title": "On Deal",
+            "type": "boolean"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "examples": [
+                  "100"
+                ],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "g",
+                  "kg",
+                  "mL",
+                  "L",
+                  "ea",
+                  "bunch",
+                  "net",
+                  "pack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
+          },
+          "regular": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegularSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 지역에 유효한 일반가가 없으면 null"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "brand",
+          "origin",
+          "group_id",
+          "group_name",
+          "category_code",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "regular",
+          "on_deal"
+        ],
+        "title": "ProductSearchItem",
+        "type": "object"
+      },
+      "ProductSearchPage": {
+        "properties": {
+          "as_of": {
+            "description": "가격 유효 여부를 판정한 서버 시각",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "barcode_issue": {
+            "anyOf": [
+              {
+                "enum": [
+                  "invalid",
+                  "restricted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "바코드 형식·체크 숫자 오류(invalid) 또는 매장 내·쿠폰 범위(restricted)",
+            "title": "Barcode Issue"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProductSearchItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          },
+          "query_kind": {
+            "enum": [
+              "text",
+              "barcode"
+            ],
+            "title": "Query Kind",
+            "type": "string"
+          },
+          "refresh_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 응답의 가격 중 가장 먼저 표시할 수 없게 되는 시각(제외 경계). 없으면 null",
+            "title": "Refresh At"
+          }
+        },
+        "required": [
+          "items",
+          "as_of",
+          "refresh_at",
+          "query_kind",
+          "barcode_issue"
+        ],
+        "title": "ProductSearchPage",
+        "type": "object"
+      },
       "ProductUpdate": {
         "additionalProperties": false,
         "description": "유형·규격·원산지·속성은 불변, 상품군은 같은 카테고리 안에서만.\n\n불변 필드를 보내면 422(extra forbid).",
@@ -6863,6 +7058,130 @@
           }
         },
         "title": "RegionUpdate",
+        "type": "object"
+      },
+      "RegularSummary": {
+        "description": "이 지역 일반가(REGULAR) 요약. 행사·회원·카드 가격은 섞지 않는다(BR-007).",
+        "properties": {
+          "observed_at": {
+            "description": "그 대표 기록의 관측 시각",
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "pack_count": {
+            "description": "그 가격 기록의 입수",
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "description": "그 가격 기록의 낱개 내용량(규격 없는 상품은 기록마다 다르다)",
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "quantity_unit": {
+            "description": "그 가격 기록의 단위",
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Quantity Unit",
+            "type": "string"
+          },
+          "sale_price": {
+            "description": "비교 값이 가장 낮은 대표 기록의 판매가",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "MANUAL",
+              "BULK_IMPORT",
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "store_count": {
+            "description": "대표 일반가가 있는 마트 수",
+            "title": "Store Count",
+            "type": "integer"
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/RegularUnitPrice"
+          }
+        },
+        "required": [
+          "sale_price",
+          "unit_price",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "store_count",
+          "observed_at",
+          "source_type"
+        ],
+        "title": "RegularSummary",
+        "type": "object"
+      },
+      "RegularUnitPrice": {
+        "properties": {
+          "base_quantity": {
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Base Quantity",
+            "type": "string"
+          },
+          "base_unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "value": {
+            "description": "기준량당 금액(소수 2자리). 단·망·팩 상품은 그 단위 1개당",
+            "examples": [
+              "12.90"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "base_quantity",
+          "base_unit"
+        ],
+        "title": "RegularUnitPrice",
         "type": "object"
       },
       "ReviewError": {
@@ -15952,6 +16271,170 @@
         "summary": "상품군 목록",
         "tags": [
           "product-groups"
+        ]
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "operationId": "search_products_api_v1_products_get",
+        "parameters": [
+          {
+            "description": "지역 코드",
+            "in": "query",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "description": "지역 코드",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Region",
+              "type": "string"
+            }
+          },
+          {
+            "description": "카테고리 코드",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "카테고리 코드",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "상품군 id",
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "상품군 id",
+              "title": "Group"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "상품 이름·브랜드·별칭·상품군 이름 또는 규격(1L 등), 바코드 숫자. 앞뒤 공백을 뺀 1~100자. 비우면 조건 없음",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "상품 이름·브랜드·별칭·상품군 이름 또는 규격(1L 등), 바코드 숫자. 앞뒤 공백을 뺀 1~100자. 비우면 조건 없음",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductSearchPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못되었거나 다른 조건의 커서 (BAD_REQUEST)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 지역 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "상품 검색(가격 있는 상품 → 일치 정도 → 이름 순)",
+        "tags": [
+          "products"
         ]
       }
     },

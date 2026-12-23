@@ -2,17 +2,17 @@
 
 import Link from "next/link";
 import { ChevronRight, ReceiptText, Tag } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useCallback } from "react";
 import { CategoryArt, tileColor } from "@/components/icons";
 import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { ProductLink } from "@/features/home/product-link";
 import { kstDateOf } from "@/lib/admin/kst";
-import { createDealsFeed, fetchHomeDeals, type DealsFeed, type DealsState, type Offer } from "@/lib/consumer/deals";
+import { createDealsFeed, fetchHomeDeals, type Offer, type OfferPage } from "@/lib/consumer/deals";
 import { cautionText, conditionText, periodText, productText, sourceText, unitPriceText } from "@/lib/consumer/offer-text";
+import type { FeedOptions } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
+import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
@@ -21,32 +21,12 @@ import { cn } from "@/lib/utils";
  * 화면 단위로 보관했다가 뒤로·앞으로 가기에서 철회·종료된 가격을 그대로 되살린다(리뷰 S1-1).
  */
 export function TodaysDeals({ regionCode }: { regionCode: string }) {
-  const router = useRouter();
-  const [state, setState] = useState<DealsState>({ kind: "loading" });
-  const feedRef = useRef<DealsFeed | null>(null);
-
-  useEffect(() => {
-    const feed = createDealsFeed({
-      load: (signal) => fetchHomeDeals(regionCode, { signal }),
-      onState: setState,
-      onRegionGone: () => router.refresh(), // 지역이 비활성으로 바뀜: 미지원 화면으로
-    });
-    feedRef.current = feed;
-    feed.start();
-    const onVisible = () => document.visibilityState === "visible" && feed.resume();
-    // 브라우저가 화면을 통째로 보관(BFCache)하기 전에 가격을 지워, 되살아난 첫 장면에도 없게 한다
-    const onHide = () => flushSync(() => feed.suspend());
-    const onShow = () => feed.resume();
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("pagehide", onHide);
-    window.addEventListener("pageshow", onShow);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("pagehide", onHide);
-      window.removeEventListener("pageshow", onShow);
-      feed.stop();
-    };
-  }, [regionCode, router]);
+  const create = useCallback(
+    (on: Pick<FeedOptions<OfferPage>, "onState" | "onRegionGone">) =>
+      createDealsFeed({ ...on, load: (signal) => fetchHomeDeals(regionCode, { signal }) }),
+    [regionCode],
+  );
+  const { state, start } = usePriceFeed(create);
 
   const page = state.kind === "ok" ? state.page : null;
   const asOf = page && kstDateOf(page.as_of);
@@ -72,7 +52,7 @@ export function TodaysDeals({ regionCode }: { regionCode: string }) {
           불러오는 중이에요.
         </p>
       ) : page === null ? (
-        <SectionError message="오늘 특가를 불러오지 못했어요." onRetry={() => feedRef.current?.start()} />
+        <SectionError message="오늘 특가를 불러오지 못했어요." onRetry={start} />
       ) : (
         <>
           {page.items.length === 0 ? (

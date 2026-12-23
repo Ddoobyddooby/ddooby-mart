@@ -35,5 +35,6 @@
 | T18 | [외부 가격 수집에 실패하면 어떤 날짜를 보여 줄까?](T18-reference-prices.md) | [ADR-0009](../adr/0009-reference-prices.md) |
 | T19 | [비용이 $0.00으로 보이면 정말 쓰지 않은 걸까?](T19-operations.md) | 없음(ADR-0006 조회) |
 | T21 | [뒤로 갔을 때도 이 가격이 유효할까?](T21-consumer-home.md) | [ADR-0013](../adr/0013-consumer-offers.md) |
+| T22 | ["9,502원부터"인데 왜 6,000원짜리가 있을까?](T22-product-search.md) | [ADR-0014](../adr/0014-product-search.md) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.

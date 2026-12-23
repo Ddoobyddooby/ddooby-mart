@@ -4,11 +4,6 @@
 
 진행 중인 태스크별로 아래 구역을 한 개씩 유지한다. 비어 있는 값은 `확인 필요`, 해당 사항이 없으면 `없음`으로 구분한다. 이 문서만으로 다른 PC의 작업 중단이나 Git 전송을 판단하지 않는다.
 
-## T19 · 구현과 재검증 종료, 사용자 병합 승인 대기
-
-- 2026-12-23 KST · PM claude-main. [PR #50](https://github.com/Ddoobyddooby/ddooby-mart/pull/50) `feat/T19-operations`. 리뷰 통과, 구현을 다시 배정하지 않는다. 병합 여부는 PR에서 확인하고 병합 뒤 이 구역을 제거한다.
-- 결과·미확인·후속은 [TASKS T19](TASKS.md)와 [회고](learning/T19-operations.md)에 있다. T18-F는 실제 연결을 확인한 뒤 운영 화면에 수집 실행 버튼을 더한다.
-
 ## T18-F · 세트 B 기관별 실통신 확인 대기
 
 - 2026-12-22 · PM codex-main. T18 [PR #39](https://github.com/Ddoobyddooby/ddooby-mart/pull/39) 병합 `23c961b`. [회고](learning/T18-reference-prices.md)와 [ADR-0009](adr/0009-reference-prices.md)는 모의 통신과 DB 검증 범위다.

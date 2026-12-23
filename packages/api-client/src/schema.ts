@@ -990,6 +990,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 상품 검색(가격 있는 상품 → 일치 정도 → 이름 순) */
+        get: operations["search_products_api_v1_products_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/barcode/{code}": {
         parameters: {
             query?: never;
@@ -3428,6 +3445,73 @@ export interface components {
             /** Quantity Unit */
             quantity_unit: ("g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack") | null;
         };
+        /** ProductSearchItem */
+        ProductSearchItem: {
+            /** Brand */
+            brand: string | null;
+            /** Category Code */
+            category_code: string;
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * On Deal
+             * @description 공개 행사 가격 목록(/promotions)에 이 상품이 있다
+             */
+            on_deal: boolean;
+            /** Origin */
+            origin: string | null;
+            /** Pack Count */
+            pack_count: number;
+            /** Quantity */
+            quantity: string | null;
+            /** Quantity Unit */
+            quantity_unit: ("g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack") | null;
+            /** @description 이 지역에 유효한 일반가가 없으면 null */
+            regular: components["schemas"]["RegularSummary"] | null;
+        };
+        /** ProductSearchPage */
+        ProductSearchPage: {
+            /**
+             * As Of
+             * Format: date-time
+             * @description 가격 유효 여부를 판정한 서버 시각
+             */
+            as_of: string;
+            /**
+             * Barcode Issue
+             * @description 바코드 형식·체크 숫자 오류(invalid) 또는 매장 내·쿠폰 범위(restricted)
+             */
+            barcode_issue: ("invalid" | "restricted") | null;
+            /** Items */
+            items: components["schemas"]["ProductSearchItem"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+            /**
+             * Query Kind
+             * @enum {string}
+             */
+            query_kind: "text" | "barcode";
+            /**
+             * Refresh At
+             * @description 이 응답의 가격 중 가장 먼저 표시할 수 없게 되는 시각(제외 경계). 없으면 null
+             */
+            refresh_at: string | null;
+        };
         /**
          * ProductUpdate
          * @description 유형·규격·원산지·속성은 불변, 상품군은 같은 카테고리 안에서만.
@@ -3795,6 +3879,71 @@ export interface components {
             active?: boolean | null;
             /** Name */
             name?: string | null;
+        };
+        /**
+         * RegularSummary
+         * @description 이 지역 일반가(REGULAR) 요약. 행사·회원·카드 가격은 섞지 않는다(BR-007).
+         */
+        RegularSummary: {
+            /**
+             * Observed At
+             * Format: date-time
+             * @description 그 대표 기록의 관측 시각
+             */
+            observed_at: string;
+            /**
+             * Pack Count
+             * @description 그 가격 기록의 입수
+             */
+            pack_count: number;
+            /**
+             * Quantity
+             * @description 그 가격 기록의 낱개 내용량(규격 없는 상품은 기록마다 다르다)
+             * @example 100
+             */
+            quantity: string;
+            /**
+             * Quantity Unit
+             * @description 그 가격 기록의 단위
+             * @enum {string}
+             */
+            quantity_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /**
+             * Sale Price
+             * @description 비교 값이 가장 낮은 대표 기록의 판매가
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "MANUAL" | "BULK_IMPORT" | "FLYER" | "RECEIPT" | "PRICE_TAG";
+            /**
+             * Store Count
+             * @description 대표 일반가가 있는 마트 수
+             */
+            store_count: number;
+            unit_price: components["schemas"]["RegularUnitPrice"];
+        };
+        /** RegularUnitPrice */
+        RegularUnitPrice: {
+            /**
+             * Base Quantity
+             * @example 100
+             */
+            base_quantity: string;
+            /**
+             * Base Unit
+             * @enum {string}
+             */
+            base_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /**
+             * Value
+             * @description 기준량당 금액(소수 2자리). 단·망·팩 상품은 그 단위 1개당
+             * @example 12.90
+             */
+            value: string;
         };
         /** ReviewError */
         ReviewError: {
@@ -10036,6 +10185,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_ProductGroupPublic_"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    search_products_api_v1_products_get: {
+        parameters: {
+            query: {
+                /** @description 지역 코드 */
+                region: string;
+                /** @description 카테고리 코드 */
+                category?: string | null;
+                /** @description 상품군 id */
+                group?: string | null;
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+                /** @description 상품 이름·브랜드·별칭·상품군 이름 또는 규격(1L 등), 바코드 숫자. 앞뒤 공백을 뺀 1~100자. 비우면 조건 없음 */
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSearchPage"];
+                };
+            };
+            /** @description 잘못되었거나 다른 조건의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 없거나 비활성인 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
