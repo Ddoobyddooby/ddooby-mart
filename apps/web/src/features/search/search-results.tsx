@@ -232,7 +232,7 @@ function ProductRow({
           <span className="ml-auto text-right">
             {regular && regular !== "invalid" ? (
               <span className="block leading-tight">
-                {text?.amount ? <span className="mr-1.5 text-sm font-bold">{text.amount}</span> : null}
+                {text?.amount ? <span className="mr-1 text-sm font-bold">{text.amount}</span> : null}{" "}
                 <WonAmount value={regular.sale_price} className="text-[22px] font-extrabold tracking-tight" unitClassName="text-sm font-bold" />
                 <span className="text-sm font-bold">{text?.suffix}</span>
               </span>
