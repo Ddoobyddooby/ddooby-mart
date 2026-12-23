@@ -2920,6 +2920,16 @@
         "title": "ExtractionAttempt",
         "type": "object"
       },
+      "Freshness": {
+        "enum": [
+          "FRESH",
+          "RECENT",
+          "AGING",
+          "STALE"
+        ],
+        "title": "Freshness",
+        "type": "string"
+      },
       "ItemMatch": {
         "properties": {
           "barcode_excluded": {
@@ -5076,6 +5086,103 @@
         "title": "PriceDetail",
         "type": "object"
       },
+      "PriceGroup": {
+        "properties": {
+          "average": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average"
+          },
+          "bucket": {
+            "$ref": "#/components/schemas/PriceType"
+          },
+          "highest": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highest"
+          },
+          "lowest": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lowest"
+          },
+          "prices": {
+            "items": {
+              "$ref": "#/components/schemas/StorePrice"
+            },
+            "title": "Prices",
+            "type": "array"
+          },
+          "sample": {
+            "$ref": "#/components/schemas/SampleStatus"
+          },
+          "store_count": {
+            "title": "Store Count",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "bucket",
+          "sample",
+          "store_count",
+          "value",
+          "lowest",
+          "highest",
+          "average",
+          "prices"
+        ],
+        "title": "PriceGroup",
+        "type": "object"
+      },
       "PriceRevoke": {
         "additionalProperties": false,
         "properties": {
@@ -5203,6 +5310,19 @@
         ],
         "title": "PriceSourceCreate",
         "type": "object"
+      },
+      "PriceType": {
+        "enum": [
+          "REGULAR",
+          "PROMOTION",
+          "MEMBER",
+          "CARD",
+          "BULK",
+          "MULTIBUY",
+          "CLEARANCE"
+        ],
+        "title": "PriceType",
+        "type": "string"
       },
       "ProductAdmin": {
         "properties": {
@@ -5897,6 +6017,85 @@
           }
         },
         "title": "ProductGroupUpdate",
+        "type": "object"
+      },
+      "ProductPrices": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "base_quantity": {
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Base Quantity",
+            "type": "string"
+          },
+          "base_unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Base Unit",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PriceGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "past": {
+            "items": {
+              "$ref": "#/components/schemas/StorePrice"
+            },
+            "title": "Past",
+            "type": "array"
+          },
+          "refresh_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh At"
+          },
+          "similar": {
+            "$ref": "#/components/schemas/RelatedProducts"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/RelatedProducts"
+          },
+          "value_kind": {
+            "$ref": "#/components/schemas/ValueKind"
+          }
+        },
+        "required": [
+          "as_of",
+          "refresh_at",
+          "value_kind",
+          "base_quantity",
+          "base_unit",
+          "groups",
+          "past",
+          "unit",
+          "similar"
+        ],
+        "title": "ProductPrices",
         "type": "object"
       },
       "ProductPublic": {
@@ -7184,6 +7383,176 @@
         "title": "RegularUnitPrice",
         "type": "object"
       },
+      "RelatedProduct": {
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "category_code": {
+            "title": "Category Code",
+            "type": "string"
+          },
+          "comparable": {
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "differs": {
+            "items": {
+              "enum": [
+                "brand",
+                "origin",
+                "grade",
+                "variety",
+                "storage"
+              ],
+              "type": "string"
+            },
+            "title": "Differs",
+            "type": "array"
+          },
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "on_deal": {
+            "description": "공개 행사 가격 목록(/promotions)에 이 상품이 있다",
+            "title": "On Deal",
+            "type": "boolean"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "examples": [
+                  "100"
+                ],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "g",
+                  "kg",
+                  "mL",
+                  "L",
+                  "ea",
+                  "bunch",
+                  "net",
+                  "pack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
+          },
+          "regular": {
+            "$ref": "#/components/schemas/RegularSummary"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "brand",
+          "origin",
+          "group_id",
+          "group_name",
+          "category_code",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "regular",
+          "on_deal",
+          "value",
+          "differs",
+          "comparable"
+        ],
+        "title": "RelatedProduct",
+        "type": "object"
+      },
+      "RelatedProducts": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedProduct"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "RelatedProducts",
+        "type": "object"
+      },
       "ReviewError": {
         "properties": {
           "field": {
@@ -7334,6 +7703,16 @@
         ],
         "title": "ReviewedItems",
         "type": "object"
+      },
+      "SampleStatus": {
+        "enum": [
+          "NONE",
+          "SINGLE",
+          "LOW_SAMPLE",
+          "OK"
+        ],
+        "title": "SampleStatus",
+        "type": "string"
       },
       "SourceStatus": {
         "properties": {
@@ -7496,6 +7875,199 @@
           "name"
         ],
         "title": "StoreCreate",
+        "type": "object"
+      },
+      "StorePrice": {
+        "properties": {
+          "buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Count"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/OfferConditions"
+          },
+          "discount_rate": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Rate"
+          },
+          "free_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Count"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "price_type": {
+            "$ref": "#/components/schemas/PriceType"
+          },
+          "quantity": {
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "quantity_unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Quantity Unit",
+            "type": "string"
+          },
+          "regular_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1290"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Price"
+          },
+          "representative": {
+            "title": "Representative",
+            "type": "boolean"
+          },
+          "sale_price": {
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "MANUAL",
+              "BULK_IMPORT",
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid From"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid Until"
+          },
+          "value": {
+            "examples": [
+              "12.90"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "price_id",
+          "store_id",
+          "store_name",
+          "price_type",
+          "sale_price",
+          "regular_price",
+          "discount_rate",
+          "value",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "buy_count",
+          "free_count",
+          "conditions",
+          "observed_at",
+          "freshness",
+          "valid_from",
+          "valid_until",
+          "source_type",
+          "representative"
+        ],
+        "title": "StorePrice",
         "type": "object"
       },
       "StoreProductAdmin": {
@@ -8021,6 +8593,14 @@
         },
         "title": "UploadUrlRequest",
         "type": "object"
+      },
+      "ValueKind": {
+        "enum": [
+          "UNIT_PRICE",
+          "PER_UNIT"
+        ],
+        "title": "ValueKind",
+        "type": "string"
       },
       "VerifyRequest": {
         "additionalProperties": false,
@@ -16488,6 +17068,81 @@
           }
         },
         "summary": "바코드 조회",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/products/{id}/prices": {
+      "get": {
+        "operationId": "product_prices_api_v1_products__id__prices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "지역 코드",
+            "in": "query",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "description": "지역 코드",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Region",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductPrices"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 상품 또는 지역 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "지역별 상품 가격 비교",
         "tags": [
           "products"
         ]

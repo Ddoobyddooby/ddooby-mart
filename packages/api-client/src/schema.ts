@@ -1024,6 +1024,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{id}/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 지역별 상품 가격 비교 */
+        get: operations["product_prices_api_v1_products__id__prices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/{product_id}": {
         parameters: {
             query?: never;
@@ -2278,6 +2295,11 @@ export interface components {
              */
             started_at: string;
         };
+        /**
+         * Freshness
+         * @enum {string}
+         */
+        Freshness: "FRESH" | "RECENT" | "AGING" | "STALE";
         /** ItemMatch */
         ItemMatch: {
             /**
@@ -3085,6 +3107,23 @@ export interface components {
             /** Valid Until */
             valid_until: string | null;
         };
+        /** PriceGroup */
+        PriceGroup: {
+            /** Average */
+            average: string | null;
+            bucket: components["schemas"]["PriceType"];
+            /** Highest */
+            highest: string | null;
+            /** Lowest */
+            lowest: string | null;
+            /** Prices */
+            prices: components["schemas"]["StorePrice"][];
+            sample: components["schemas"]["SampleStatus"];
+            /** Store Count */
+            store_count: number;
+            /** Value */
+            value: string | null;
+        };
         /** PriceRevoke */
         PriceRevoke: {
             /** Reason */
@@ -3134,6 +3173,11 @@ export interface components {
              */
             store_id?: string | null;
         };
+        /**
+         * PriceType
+         * @enum {string}
+         */
+        PriceType: "REGULAR" | "PROMOTION" | "MEMBER" | "CARD" | "BULK" | "MULTIBUY" | "CLEARANCE";
         /** ProductAdmin */
         ProductAdmin: {
             /** Active */
@@ -3387,6 +3431,33 @@ export interface components {
             active?: boolean | null;
             /** Name */
             name?: string | null;
+        };
+        /** ProductPrices */
+        ProductPrices: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Base Quantity
+             * @example 100
+             */
+            base_quantity: string;
+            /**
+             * Base Unit
+             * @enum {string}
+             */
+            base_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /** Groups */
+            groups: components["schemas"]["PriceGroup"][];
+            /** Past */
+            past: components["schemas"]["StorePrice"][];
+            /** Refresh At */
+            refresh_at: string | null;
+            similar: components["schemas"]["RelatedProducts"];
+            unit: components["schemas"]["RelatedProducts"];
+            value_kind: components["schemas"]["ValueKind"];
         };
         /** ProductPublic */
         ProductPublic: {
@@ -3945,6 +4016,54 @@ export interface components {
              */
             value: string;
         };
+        /** RelatedProduct */
+        RelatedProduct: {
+            /** Brand */
+            brand: string | null;
+            /** Category Code */
+            category_code: string;
+            /** Comparable */
+            comparable: boolean;
+            /** Differs */
+            differs: ("brand" | "origin" | "grade" | "variety" | "storage")[];
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * On Deal
+             * @description 공개 행사 가격 목록(/promotions)에 이 상품이 있다
+             */
+            on_deal: boolean;
+            /** Origin */
+            origin: string | null;
+            /** Pack Count */
+            pack_count: number;
+            /** Quantity */
+            quantity: string | null;
+            /** Quantity Unit */
+            quantity_unit: ("g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack") | null;
+            regular: components["schemas"]["RegularSummary"];
+            /** Value */
+            value: string | null;
+        };
+        /** RelatedProducts */
+        RelatedProducts: {
+            /** Items */
+            items: components["schemas"]["RelatedProduct"][];
+            /** Total */
+            total: number;
+        };
         /** ReviewError */
         ReviewError: {
             /**
@@ -4021,6 +4140,11 @@ export interface components {
              */
             items: components["schemas"]["ExtractedItem"][];
         };
+        /**
+         * SampleStatus
+         * @enum {string}
+         */
+        SampleStatus: "NONE" | "SINGLE" | "LOW_SAMPLE" | "OK";
         /** SourceStatus */
         SourceStatus: {
             /**
@@ -4096,6 +4220,70 @@ export interface components {
              * Format: uuid
              */
             region_id: string;
+        };
+        /** StorePrice */
+        StorePrice: {
+            /** Buy Count */
+            buy_count: number | null;
+            conditions: components["schemas"]["OfferConditions"];
+            /** Discount Rate */
+            discount_rate: string | null;
+            /** Free Count */
+            free_count: number | null;
+            freshness: components["schemas"]["Freshness"];
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Pack Count */
+            pack_count: number;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            price_type: components["schemas"]["PriceType"];
+            /**
+             * Quantity
+             * @example 100
+             */
+            quantity: string;
+            /**
+             * Quantity Unit
+             * @enum {string}
+             */
+            quantity_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /** Regular Price */
+            regular_price: string | null;
+            /** Representative */
+            representative: boolean;
+            /**
+             * Sale Price
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "MANUAL" | "BULK_IMPORT" | "FLYER" | "RECEIPT" | "PRICE_TAG";
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Store Name */
+            store_name: string;
+            /** Valid From */
+            valid_from: string | null;
+            /** Valid Until */
+            valid_until: string | null;
+            /**
+             * Value
+             * @example 12.90
+             */
+            value: string;
         };
         /** StoreProductAdmin */
         StoreProductAdmin: {
@@ -4324,6 +4512,11 @@ export interface components {
              */
             replace: boolean;
         };
+        /**
+         * ValueKind
+         * @enum {string}
+         */
+        ValueKind: "UNIT_PRICE" | "PER_UNIT";
         /** VerifyRequest */
         VerifyRequest: {
             /**
@@ -10295,6 +10488,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductPublic"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    product_prices_api_v1_products__id__prices_get: {
+        parameters: {
+            query: {
+                /** @description 지역 코드 */
+                region: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductPrices"];
+                };
+            };
+            /** @description 없거나 비활성인 상품 또는 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
