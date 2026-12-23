@@ -81,6 +81,23 @@ describe("응답 검사", () => {
     expect(page.conditional.incomplete).toBe(true);
   });
 
+  it("단위가격을 낼 수 없는 행사는 남기고 건수에도 넣는다. 일반가와 지난 가격은 빠진다", () => {
+    const net = { value: null, quantity: "1", quantity_unit: "net", sale_price: "3900", representative: false };
+    const none = { sample: "NONE", store_count: 0, value: null };
+    const page = parse({
+      groups: [
+        group("PROMOTION", [promo("a", net), promo("b", { ...net, value: undefined }), promo("c", { ...net, value: "" }), promo("d", { ...net, sale_price: "0" })], none),
+        group("MEMBER", [promo("e", { ...net, price_type: "MEMBER", conditions: { ...NO_TERMS, description: "회원" } })], none),
+      ],
+    });
+    expect(page.promotions).toMatchObject({ items: [{ price_id: "a", value: null, sale_price: "3900", quantity_unit: "net" }], incomplete: true });
+    expect(tabCounts(page).deals).toBe(2);
+    expect(firstTab(page)).toBe("deals");
+    expect(missingText(page)?.title).toBe("지금은 행사·조건부 가격만 있어요");
+    const regular = parse({ groups: [group("REGULAR", [price("a", net)])], past: [price("b", net)] });
+    expect([regular.regular.items, regular.past.items]).toEqual([[], []]);
+  });
+
   it("정상가가 없으면 할인율도 버린다", () => {
     const [none, both, zero] = parse({
       groups: [group("PROMOTION", [
@@ -101,10 +118,11 @@ describe("응답 검사", () => {
         related("b", { value: null }),
         related("c", { value: null, comparable: false }),
         related("d", { regular: null }),
+        related("e", { comparable: false }), // 비교할 수 없다면서 값이 있다
       ], 35),
     });
     expect(similar.items.map((i) => [i.id, i.value, i.differs])).toEqual([["a", "270.00", ["brand"]], ["c", null, []]]);
-    expect(similar).toMatchObject({ total: 35, received: 4, incomplete: true });
+    expect(similar).toMatchObject({ total: 35, received: 5, incomplete: true });
   });
 
   it.each([

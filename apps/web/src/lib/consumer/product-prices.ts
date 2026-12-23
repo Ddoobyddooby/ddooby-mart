@@ -12,6 +12,7 @@ import { parseItem, type RegularPrice, type SearchProduct } from "@/lib/consumer
 
 type ApiPrice = Schema<"StorePrice">;
 type PriceType = ApiPrice["price_type"];
+/** value가 null이면 단위가격을 낼 수 없는 행사·조건부 가격이다(100g 기준 상품의 1망 등). 일반가와 지난 가격에는 항상 있다 */
 export type StorePrice = Omit<ApiPrice, "price_type" | "representative" | "freshness">;
 export type DealPrice = StorePrice & { price_type: Exclude<PriceType, "REGULAR"> };
 export type Basis = Pick<Schema<"ProductPrices">, "base_quantity" | "base_unit">;
@@ -52,7 +53,8 @@ const isTimeOrNull = (v: unknown) => v === null || isTime(v);
 
 function parsePrice(o: unknown, type: unknown): StorePrice | null {
   if (!isObj(o) || o.price_type !== type || !isText(o.price_id) || !isText(o.store_id) || !isText(o.store_name)) return null;
-  if (!isWon(o.sale_price) || !isUnitValue(o.value) || !hasSpec(o) || !isTime(o.observed_at) || !isKeyOf(SOURCE_LABELS, o.source_type)) return null;
+  if (!isUnitValue(o.value) && (o.value !== null || type === "REGULAR")) return null;
+  if (!isWon(o.sale_price) || !hasSpec(o) || !isTime(o.observed_at) || !isKeyOf(SOURCE_LABELS, o.source_type)) return null;
   if (!isTimeOrNull(o.valid_from) || !isTimeOrNull(o.valid_until)) return null;
   if (o.valid_from !== null && o.valid_until !== null && Date.parse(o.valid_from as string) >= Date.parse(o.valid_until as string)) return null;
   // 조건을 다 읽지 못하면 누구나 사는 가격처럼 보일 수 있다

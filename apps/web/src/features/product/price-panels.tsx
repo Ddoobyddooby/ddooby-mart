@@ -105,7 +105,7 @@ function PriceRow({
   deal?: DealPrice;
 }) {
   const spec = specText(price);
-  const unitPrice = valueText(price.value, basis);
+  const unitPrice = price.value === null ? null : valueText(price.value, basis);
   const condition = deal && conditionText(deal);
   const day = kstDateOf(price.observed_at);
   return (
