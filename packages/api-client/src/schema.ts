@@ -4281,11 +4281,8 @@ export interface components {
             valid_from: string | null;
             /** Valid Until */
             valid_until: string | null;
-            /**
-             * Value
-             * @example 12.90
-             */
-            value: string;
+            /** Value */
+            value: string | null;
         };
         /** StoreProductAdmin */
         StoreProductAdmin: {

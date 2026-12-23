@@ -21,7 +21,7 @@ class StorePrice(BaseModel):
     sale_price: Won
     regular_price: Won | None
     discount_rate: DecimalStr | None
-    value: DecimalStr
+    value: DecimalStr | None
     quantity: QuantityOut
     quantity_unit: QuantityUnit
     pack_count: int
