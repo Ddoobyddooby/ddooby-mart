@@ -91,7 +91,12 @@ def _record(row: Row) -> PriceRecord:
     )
 
 
-def _deal_key(r: PriceRecord) -> tuple[object, ...]:
+def displayable(reason: Exclusion | None) -> bool:
+    """비교 값만 없는 거래도 판매 조건과 금액은 표시한다."""
+    return reason in (None, Exclusion.UNIT_INCOMPATIBLE)
+
+
+def deal_key(r: PriceRecord) -> tuple[object, ...]:
     """같은 거래의 되풀이된 관측을 묶는 키. 규격이 다르거나 조건이 다르면 다른 거래다."""
     terms = (r.conditions, r.buy_count, r.free_count) if r.price_type in _TERMS_MATTER else ()
     return (
@@ -103,6 +108,11 @@ def _deal_key(r: PriceRecord) -> tuple[object, ...]:
         r.pack_count,
         terms,
     )
+
+
+def deal_rank(record: PriceRecord) -> tuple[int, int, str]:
+    """같은 규격·조건 안에서 최근 KST 관측일 → 낮은 금액 → id."""
+    return (-kst_day(record.observed_at).toordinal(), record.sale_price, str(record.id))
 
 
 def display_until(r: PriceRecord, valid_until: datetime | None) -> datetime | None:
@@ -122,11 +132,11 @@ def select(rows: Sequence[Row], now: datetime) -> list[Row]:
     for row in rows:
         record, product = _record(row), _product(row)
         value = comparison_value(record, product, ComparisonType.EXACT, product)
-        if exclusion(record, product, value, now) not in (None, Exclusion.UNIT_INCOMPATIBLE):
+        if not displayable(exclusion(record, product, value, now)):
             continue
         # T09 대표 규칙(D1): 최근 KST 관측일 → 낮은 값 → id. 규격이 같으므로 값 순서 = 금액 순서
-        rank = (-kst_day(record.observed_at).toordinal(), record.sale_price, str(record.id))
-        key = _deal_key(record)
+        rank = deal_rank(record)
+        key = deal_key(record)
         if key in best and best[key][0] <= rank:
             continue
         unit_price = None

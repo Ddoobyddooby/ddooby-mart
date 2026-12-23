@@ -219,6 +219,7 @@ def has_regular(product: ProductInfo, records: Iterable[PriceRecord], now: datet
 
 @dataclass(frozen=True)
 class Regular:
+    record: PriceRecord
     summary: dict[str, Any]
     refresh_at: datetime | None  # 대표 기록 중 가장 먼저 표시할 수 없게 되는 시각
 
@@ -249,6 +250,7 @@ def regular_summary(
         is not None
     ]
     return Regular(
+        record=record,
         summary={
             "sale_price": Decimal(best.sale_price),
             "unit_price": {

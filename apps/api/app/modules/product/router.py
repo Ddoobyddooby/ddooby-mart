@@ -15,7 +15,8 @@ from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_
 from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
-from app.modules.product import service
+from app.modules.product import price_service, service
+from app.modules.product.prices import ProductPrices
 from app.modules.product.schemas import (
     AliasCreate,
     AliasItem,
@@ -205,3 +206,17 @@ def admin_add_alias(db: DB, product_id: uuid.UUID, body: AliasCreate) -> AliasIt
 def admin_remove_alias(db: DB, product_id: uuid.UUID, alias_id: uuid.UUID) -> Response:
     service.remove_alias(db, product_id, alias_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@public_router.get(
+    "/products/{id}/prices",
+    response_model=ProductPrices,
+    summary="지역별 상품 가격 비교",
+    responses=error_responses({404: "없거나 비활성인 상품 또는 지역 (NOT_FOUND)"}),
+)
+def product_prices(
+    db: DB,
+    id: uuid.UUID,
+    region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
+) -> ProductPrices:
+    return price_service.get_prices(db, id, region, datetime.now(UTC))

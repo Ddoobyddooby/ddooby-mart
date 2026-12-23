@@ -56,7 +56,7 @@ function RecentBody({ result, regionCode, onRetry }: { result: RecentResult<Rece
     <ul>
       {result.value.map((item) => (
         <li key={item.product_id} className="border-b">
-          <ProductLink product={item} regionCode={regionCode} className="flex min-h-12 items-center gap-2.5 py-1.5 text-[15px] hover:bg-muted">
+          <ProductLink productId={item.product_id} regionCode={regionCode} className="flex min-h-12 items-center gap-2.5 py-1.5 text-[15px] hover:bg-muted">
             <CategoryArt code={item.category_code} className="size-7 shrink-0" />
             <span className="min-w-0 [overflow-wrap:anywhere]">
               <strong className="font-bold">{item.name}</strong> <span className="ml-1 text-[13px] text-muted-foreground">{item.spec}</span>

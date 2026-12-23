@@ -10,36 +10,27 @@ import { ProductLink } from "@/features/home/product-link";
 import { RESULTS_HEADING_ID, openSearch } from "@/lib/consumer/open-search";
 import { kstDateOf } from "@/lib/admin/kst";
 import { SOURCE_LABELS, productText, unitPriceText } from "@/lib/consumer/offer-text";
-import { createPriceFeed, type FeedOptions } from "@/lib/consumer/price-feed";
+import type { FeedOptions } from "@/lib/consumer/price-feed";
 import {
   NO_CONDITIONS,
-  PAGE_SIZE,
   QUERY_MAX,
   SEARCH_INPUT_ID,
   emptyText,
   hasConditions,
   isTooLong,
-  loadSearch,
   priceText,
   type SearchConditions,
   type SearchItem,
   type SearchPage,
   type SearchProduct,
 } from "@/lib/consumer/search";
+import { createSearchFeed } from "@/lib/consumer/search-feed";
 import { placeKey, readPlace, savePlace } from "@/lib/consumer/search-place";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
 type Props = SearchConditions & { categoryName?: string; regionCode: string };
-
-function withoutPrice(item: SearchItem): SearchProduct {
-  const product: Partial<SearchItem> = { ...item };
-  delete product.regular;
-  delete product.on_deal;
-  return product as SearchProduct;
-}
-const outlineOf = (page: SearchPage) => page.items.map(withoutPrice);
 
 export function SearchResults(props: Props) {
   const { q, category, group, categoryName, regionCode } = props;
@@ -74,16 +65,9 @@ export function SearchResults(props: Props) {
 function ResultFeed({ q, category, group, regionCode }: Props) {
   const key = placeKey({ q, category, group }, regionCode);
   const create = useCallback(
-    (on: Pick<FeedOptions<SearchPage, SearchProduct[]>, "onState" | "onRegionGone">) => {
-      const conditions = { q, category, group };
-      return createPriceFeed<SearchPage, SearchProduct[]>({
-        ...on,
-        outlineOf,
-        load: (signal, outline) => loadSearch(conditions, regionCode, { signal, count: Math.max(PAGE_SIZE, outline?.length ?? readPlace(key)?.count ?? 0) }),
-        loadMore: (signal, after) => loadSearch(conditions, regionCode, { signal, after }),
-      });
-    },
-    [q, category, group, regionCode, key],
+    (on: Pick<FeedOptions<SearchPage, SearchProduct[]>, "onState" | "onRegionGone">) =>
+      createSearchFeed({ q, category, group }, regionCode, on),
+    [q, category, group, regionCode],
   );
   const { state, start, more } = usePriceFeed(create);
 
@@ -214,8 +198,9 @@ function ProductRow({
   const unitPrice = regular && regular !== "invalid" ? unitPriceText(regular.unit_price) : null;
   return (
     <ProductLink
-      product={{ product_id: product.id, name: product.name, spec, category_code: product.category_code }}
+      productId={product.id}
       regionCode={regionCode}
+      searchBack={1}
       onOpen={onOpen}
       className="block py-3 hover:bg-muted focus-visible:-outline-offset-3 min-[800px]:py-4"
     >

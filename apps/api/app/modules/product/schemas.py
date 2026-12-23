@@ -173,7 +173,7 @@ class RegularSummary(BaseModel):
     source_type: SourceType
 
 
-class ProductSearchItem(BaseModel):
+class SearchProductFields(BaseModel):
     id: uuid.UUID
     name: str
     brand: str | None
@@ -184,8 +184,11 @@ class ProductSearchItem(BaseModel):
     quantity: QuantityOut | None
     quantity_unit: QuantityUnit | None
     pack_count: int
-    regular: RegularSummary | None = Field(description="이 지역에 유효한 일반가가 없으면 null")
     on_deal: bool = Field(description="공개 행사 가격 목록(/promotions)에 이 상품이 있다")
+
+
+class ProductSearchItem(SearchProductFields):
+    regular: RegularSummary | None = Field(description="이 지역에 유효한 일반가가 없으면 null")
 
 
 class ProductSearchPage(CursorPage[ProductSearchItem]):

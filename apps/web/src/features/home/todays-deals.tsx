@@ -86,7 +86,7 @@ function DealRow({ offer, regionCode }: { offer: Offer; regionCode: string }) {
   const unitPrice = unitPriceText(offer.unit_price);
   return (
     <ProductLink
-      product={{ product_id: product.id, name: product.name, spec, category_code: product.category_code }}
+      productId={product.id}
       regionCode={regionCode}
       className="block py-3 hover:bg-muted min-[800px]:py-5"
     >
