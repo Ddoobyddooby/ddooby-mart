@@ -504,3 +504,16 @@ def test_record_spec_is_record_unit_not_product_unit(adb: Conn, aworld: World) -
     got = by_id(search(adb, w))[kilo]["regular"]
     assert (got["quantity"], got["quantity_unit"], got["pack_count"]) == (Decimal(1000), "g", 1)
     assert got["unit_price"]["value"] == Decimal("500.00")
+
+
+def test_loose_regular_pack_count(adb: Conn, aworld: World) -> None:
+    w = aworld
+    p = insert(
+        adb,
+        "products",
+        product_values(w.group, product_type="FRESH", quantity=None, quantity_unit=None),
+    )
+    regular(adb, w, w.store_a, mapping(adb, w.store_a, p), 5000, N, quantity=500, pack_count=2)
+    item = by_id(search(adb, w))[p]["regular"]
+    assert (item["quantity"], item["quantity_unit"], item["pack_count"]) == (500, "g", 2)
+    assert item["unit_price"]["value"] == 500

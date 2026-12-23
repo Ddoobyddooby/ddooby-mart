@@ -49,6 +49,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         NoStoreMiddleware,
         prefixes=[ADMIN_PREFIX, f"{API_V1_PREFIX}/promotions"],
         exact=[f"{API_V1_PREFIX}/products"],
+        patterns=[rf"{API_V1_PREFIX}/products/(?!barcode/)[^/]+/prices"],
     )
     if settings.cors_origins:
         app.add_middleware(

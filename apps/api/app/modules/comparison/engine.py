@@ -102,6 +102,18 @@ def _promotion_period_known(record: PriceRecord) -> bool:
     return promo is not None and promo.valid_from is not None and promo.valid_until is not None
 
 
+def effective_period(record: PriceRecord) -> tuple[datetime | None, datetime | None]:
+    """행사 기간과 기록 기간의 교집합. 없는 끝은 열려 있다."""
+    start, end = record.valid_from, record.valid_until
+    promo = record.promotion if record.price_type == PriceType.PROMOTION else None
+    if promo is not None:
+        if promo.valid_from is not None:
+            start = promo.valid_from if start is None else max(start, promo.valid_from)
+        if promo.valid_until is not None:
+            end = promo.valid_until if end is None else min(end, promo.valid_until)
+    return start, end
+
+
 def period_state(record: PriceRecord, now: datetime) -> PriceStatus:
     """기간 상태 UPCOMING·EXPIRED·ACTIVE·UNCONFIRMED_PERIOD. 표시 상태와 통계 포함이 함께 쓴다
     (리뷰 1차 codex S2-2·claude S3-2).
@@ -110,13 +122,7 @@ def period_state(record: PriceRecord, now: datetime) -> PriceStatus:
     UPCOMING, 끝났으면 EXPIRED. 그 밖에 행사 기간이 불명(한쪽이라도 없음)이면 UNCONFIRMED_PERIOD,
     아니면 ACTIVE. 시작 포함·종료 제외.
     """
-    start, end = record.valid_from, record.valid_until
-    promo = record.promotion if record.price_type == PriceType.PROMOTION else None
-    if promo is not None:
-        if promo.valid_from is not None:
-            start = promo.valid_from if start is None else max(start, promo.valid_from)
-        if promo.valid_until is not None:
-            end = promo.valid_until if end is None else min(end, promo.valid_until)
+    start, end = effective_period(record)
     if start is not None and now < start:
         return PriceStatus.UPCOMING
     if end is not None and end <= now:
@@ -334,7 +340,11 @@ def _stats(
 
 
 def _utc(value: datetime | None) -> datetime | None:
-    return None if value is None else value.astimezone(UTC)
+    if value is None:
+        return None
+    if value.utcoffset() is None:
+        raise ValueError("관측·기록 기간·행사 기간은 시간대가 있는 시각이어야 합니다")
+    return value.astimezone(UTC)
 
 
 def to_utc(record: PriceRecord) -> PriceRecord:

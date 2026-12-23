@@ -162,7 +162,7 @@ def _dec(value: Any) -> Decimal | None:
     return None if value is None else Decimal(value)
 
 
-def _product(row: dict[str, Any]) -> ProductInfo:
+def product_from_row(row: dict[str, Any]) -> ProductInfo:
     base_quantity = _dec(row["base_quantity"])
     assert base_quantity is not None
     return ProductInfo(
@@ -183,7 +183,7 @@ def _product(row: dict[str, Any]) -> ProductInfo:
     )
 
 
-def _record(row: dict[str, Any]) -> PriceRecord:
+def record_from_row(row: dict[str, Any]) -> PriceRecord:
     conditions: dict[str, Any] = row["conditions"] or {}
     times, unreadable = _times(
         row,
@@ -254,6 +254,6 @@ def load_comparison_input(
         return None
     return ComparisonInput(
         base_product_id=product_id,
-        products=tuple(_product(p) for p in row["products"]),
-        records=tuple(_record(r) for r in row["records"]),
+        products=tuple(product_from_row(p) for p in row["products"]),
+        records=tuple(record_from_row(r) for r in row["records"]),
     )

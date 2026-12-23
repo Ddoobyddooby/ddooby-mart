@@ -15,7 +15,7 @@ from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_
 from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
-from app.modules.product import service
+from app.modules.product import price_service, service
 from app.modules.product.prices import ProductPrices
 from app.modules.product.schemas import (
     AliasCreate,
@@ -219,4 +219,4 @@ def product_prices(
     id: uuid.UUID,
     region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
 ) -> ProductPrices:
-    raise AppError(503, "SERVICE_UNAVAILABLE", "가격 비교를 준비 중입니다.")
+    return price_service.get_prices(db, id, region, datetime.now(UTC))
