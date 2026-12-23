@@ -3892,6 +3892,23 @@ export interface components {
              */
             observed_at: string;
             /**
+             * Pack Count
+             * @description 그 가격 기록의 입수
+             */
+            pack_count: number;
+            /**
+             * Quantity
+             * @description 그 가격 기록의 낱개 내용량(규격 없는 상품은 기록마다 다르다)
+             * @example 100
+             */
+            quantity: string;
+            /**
+             * Quantity Unit
+             * @description 그 가격 기록의 단위
+             * @enum {string}
+             */
+            quantity_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /**
              * Sale Price
              * @description 비교 값이 가장 낮은 대표 기록의 판매가
              * @example 1290

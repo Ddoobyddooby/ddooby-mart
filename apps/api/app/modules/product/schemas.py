@@ -163,6 +163,11 @@ class RegularSummary(BaseModel):
 
     sale_price: Won = Field(description="비교 값이 가장 낮은 대표 기록의 판매가")
     unit_price: RegularUnitPrice
+    quantity: QuantityOut = Field(
+        description="그 가격 기록의 낱개 내용량(규격 없는 상품은 기록마다 다르다)"
+    )
+    quantity_unit: QuantityUnit = Field(description="그 가격 기록의 단위")
+    pack_count: int = Field(description="그 가격 기록의 입수")
     store_count: int = Field(description="대표 일반가가 있는 마트 수")
     observed_at: UtcTimestamp = Field(description="그 대표 기록의 관측 시각")
     source_type: SourceType

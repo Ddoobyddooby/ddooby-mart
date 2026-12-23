@@ -97,6 +97,9 @@ def test_shape_hides_admin_fields(api: Api) -> None:
     assert item["regular"] == {
         "sale_price": "1200",
         "unit_price": {"value": "1000.00", "base_quantity": "100", "base_unit": "g"},
+        "quantity": "120",
+        "quantity_unit": "g",
+        "pack_count": 1,
         "store_count": 1,
         "observed_at": item["regular"]["observed_at"],
         "source_type": "FLYER",
