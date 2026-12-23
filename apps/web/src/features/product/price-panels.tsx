@@ -30,23 +30,27 @@ export function RowsNote({ rows, empty }: { rows: Rows<unknown>; empty: string }
 /** 마트별 일반가와 지난 가격. 지난 가격은 순위·평균에 들어가지 않는다. */
 export function RegularPanel({ product, prices }: Props) {
   const { regular, past, basis } = prices;
+  // 지난 가격만 있으면 최근 가격이 없다는 말은 위 요약에 이미 있다
+  const showRegular = regular.items.length > 0 || regular.incomplete || past.items.length === 0;
   return (
-    <>
-      <section aria-labelledby="regular-prices">
-        <SectionHead
-          id="regular-prices"
-          title="마트별 일반가"
-          note={regular.items.length > 1 ? `마트 ${regular.store_count}곳 · ${product.quantity === null ? "단위가격" : "가격"} 낮은 순` : undefined}
-        />
-        <ul className="divide-y border-b empty:hidden">
-          {regular.items.map((price) => (
-            <PriceRow key={price.price_id} product={product} price={price} basis={basis} lowest={regular.lowest !== null && price.value === regular.lowest} />
-          ))}
-        </ul>
-        <RowsNote rows={regular} empty="최근 7일 안에 확인한 일반가가 없어요." />
-      </section>
+    <div className="space-y-9">
+      {showRegular ? (
+        <section aria-labelledby="regular-prices">
+          <SectionHead
+            id="regular-prices"
+            title="마트별 일반가"
+            note={regular.items.length > 1 ? `마트 ${regular.store_count}곳 · ${product.quantity === null ? "단위가격" : "가격"} 낮은 순` : undefined}
+          />
+          <ul className="divide-y border-b empty:hidden">
+            {regular.items.map((price) => (
+              <PriceRow key={price.price_id} product={product} price={price} basis={basis} lowest={regular.lowest !== null && price.value === regular.lowest} />
+            ))}
+          </ul>
+          <RowsNote rows={regular} empty="최근 7일 안에 확인한 일반가가 없어요." />
+        </section>
+      ) : null}
       {past.items.length > 0 ? (
-        <section aria-labelledby="past-prices" className="mt-9">
+        <section aria-labelledby="past-prices">
           <SectionHead id="past-prices" title="지난 가격 · 재확인 필요" faded />
           <ul className="divide-y border-b">
             {past.items.map((price) => (
@@ -56,7 +60,7 @@ export function RegularPanel({ product, prices }: Props) {
           <p className="mt-2.5 text-[13px] text-muted-foreground">확인한 지 7일이 지나 비교에 넣지 않았어요.</p>
         </section>
       ) : null}
-    </>
+    </div>
   );
 }
 
