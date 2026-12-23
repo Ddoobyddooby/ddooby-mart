@@ -9,7 +9,7 @@ from app.core.fields import QuantityOut, UtcTimestamp
 from app.core.money import DecimalStr, Won
 from app.modules.comparison.model import Freshness, PriceType, SampleStatus, ValueKind
 from app.modules.price_source.schemas import SourceType
-from app.modules.product.schemas import ProductSearchItem, QuantityUnit, RegularSummary
+from app.modules.product.schemas import QuantityUnit, RegularSummary, SearchProductFields
 from app.modules.promotion.schemas import OfferConditions
 
 
@@ -44,10 +44,11 @@ class PriceGroup(BaseModel):
     lowest: DecimalStr | None
     highest: DecimalStr | None
     average: DecimalStr | None
+    average_sale_price: Won | None
     prices: list[StorePrice]
 
 
-class RelatedProduct(ProductSearchItem):
+class RelatedProduct(SearchProductFields):
     regular: RegularSummary
     value: DecimalStr | None
     differs: list[Literal["brand", "origin", "grade", "variety", "storage"]]

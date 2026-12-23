@@ -1489,7 +1489,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | `past` | 지난 일반가(아래). 통계에 넣지 않는다 |
 | `unit` · `similar` | 용량이 다른 상품·비슷한 상품. 각각 `{total, items}`, items는 최대 20개 |
 
-- **groups 항목**: `{bucket, sample, store_count, value, lowest, highest, average, prices}`. 통계는 5.4의 값이며 1곳이면 `value`만, 2곳 이상이면 최저·최고·평균만 있다. 조건부는 각 가격 유형의 EXACT 기록만 따로 넣어 `compare`의 CONDITIONAL 통계를 쓴다. 묶음끼리 통계를 합치지 않는다(BR-004·007).
+- **groups 항목**: `{bucket, sample, store_count, value, lowest, highest, average, average_sale_price, prices}`. 통계는 5.4의 값이며 1곳이면 `value`만, 2곳 이상이면 최저·최고·평균만 있다. `average_sale_price`는 규격(quantity)이 있는 상품의 REGULAR 묶음에서 마트가 2곳 이상일 때만 마트별 대표 판매가의 평균을 원 단위로 한 번 HALF_UP한 정수 문자열이다. 그 밖에는 null이다. 조건부는 각 가격 유형의 EXACT 기록만 따로 넣어 `compare`의 CONDITIONAL 통계를 쓴다. 묶음끼리 통계를 합치지 않는다(BR-004·007).
 - **prices**: 통계 후보 중 마트와 판매 조건(5.14의 구분 기준)이 같은 것끼리 1건. 카드사가 다르면 둘 다 보인다. `representative`는 통계에 쓰인 마트 대표가인지 뜻한다. `REGULAR`는 대표가만 싣는다. 비교 값 → 마트 이름 → 가격 id 순.
 - **가격 1건**: `{price_id, store_id, store_name, price_type, sale_price, regular_price, discount_rate, value, quantity, quantity_unit, pack_count, buy_count, free_count, conditions, observed_at, freshness, valid_from, valid_until, source_type, representative}`. 규격은 기록의 값이다. buy_count·free_count는 5.14와 같고 MULTIBUY 외에는 null이다. 행사 기간은 행사 기간과 기록 기간의 겹치는 구간이다. 조건의 공개 항목은 5.14와 같다. 출처 메모·작성자·매핑 id·제외 사유는 내보내지 않는다.
 - **past**: 관측 168시간이 지났다는 이유로만 통계에서 빠진 `REGULAR` 기록 중 비교 값을 낼 수 없는 기록을 먼저 제외한 뒤 마트별 최신 1건을 고른다. `representative=false`다. 그 마트에 현재 일반가가 있으면 싣지 않는다. 정정·철회·기간 종료·비활성은 제외한다. 관측이 최근인 순. 화면은 "지난 가격 · 재확인 필요"와 확인 날짜를 함께 쓴다.

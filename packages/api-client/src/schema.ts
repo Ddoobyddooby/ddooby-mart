@@ -3111,6 +3111,8 @@ export interface components {
         PriceGroup: {
             /** Average */
             average: string | null;
+            /** Average Sale Price */
+            average_sale_price: string | null;
             bucket: components["schemas"]["PriceType"];
             /** Highest */
             highest: string | null;

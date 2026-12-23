@@ -5104,6 +5104,22 @@
             ],
             "title": "Average"
           },
+          "average_sale_price": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1290"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Average Sale Price"
+          },
           "bucket": {
             "$ref": "#/components/schemas/PriceType"
           },
@@ -5178,6 +5194,7 @@
           "lowest",
           "highest",
           "average",
+          "average_sale_price",
           "prices"
         ],
         "title": "PriceGroup",
@@ -6371,8 +6388,8 @@
           "quantity",
           "quantity_unit",
           "pack_count",
-          "regular",
-          "on_deal"
+          "on_deal",
+          "regular"
         ],
         "title": "ProductSearchItem",
         "type": "object"
@@ -7523,8 +7540,8 @@
           "quantity",
           "quantity_unit",
           "pack_count",
-          "regular",
           "on_deal",
+          "regular",
           "value",
           "differs",
           "comparable"
