@@ -82,8 +82,11 @@ const FIXED: Lens = { id: "2", facing: "environment", focus: ["manual"] };
 const AUTO: Lens = { id: "0", facing: "environment", focus: ["manual", "continuous"] };
 const GALAXY: Lens[] = [{ id: "1", facing: "user", focus: ["manual", "continuous"] }, { id: "3", facing: "user", focus: ["manual"] }, FIXED, AUTO];
 
-/** 한 번에 하나만 열리는 휴대폰. `cancelAt`번째 요청이 답하기 직전에 취소한다. */
-function phone(lenses: Lens[], { cancelAt = 0, cancelOnList = false, firstId = "2" } = {}) {
+/**
+ * 한 번에 하나만 열리는 휴대폰. `cancelAt`번째 요청이 답하기 직전에, `cancelOnPlay`번째 재생 중에 취소한다.
+ * `unplayable` 카메라는 켜지지만 재생되지 않는다.
+ */
+function phone(lenses: Lens[], { cancelAt = 0, cancelOnPlay = 0, cancelOnList = false, listFails = false, firstId = "2", unplayable = "" } = {}) {
   const run = new AbortController();
   const opened: string[] = [];
   const tracks: (EventTarget & { live: boolean; id: string })[] = [];
@@ -113,6 +116,7 @@ function phone(lenses: Lens[], { cancelAt = 0, cancelOnList = false, firstId = "
   };
   const enumerateDevices = async () => {
     if (cancelOnList) run.abort();
+    if (listFails) throw new DOMException("", "InvalidStateError");
     return lenses.map((l) => ({
       kind: "videoinput",
       deviceId: l.id,
@@ -122,7 +126,11 @@ function phone(lenses: Lens[], { cancelAt = 0, cancelOnList = false, firstId = "
   };
   const setting = { mediaDevices: { getUserMedia, enumerateDevices }, secure: true, memory: { deviceId: null as string | null } };
   const onLost = vi.fn();
-  const video = fakeVideo();
+  let played = 0;
+  const video = fakeVideo(async () => {
+    if (++played === cancelOnPlay) run.abort();
+    if (live()[0] === unplayable) throw new DOMException("", "AbortError");
+  });
   return { run, opened, live, tracks, onLost, video, memory: setting.memory, open: (signal = run.signal) => openCamera(video, signal, onLost, setting) };
 }
 
@@ -190,6 +198,39 @@ describe("자동 초점 카메라 고르기", () => {
     const failing = phone([FIXED, { ...AUTO, broken: "NotReadableError" }], { cancelAt: 2 });
     await failing.open();
     expect([failing.opened, failing.live()]).toEqual([["2", "0"], []]);
+  });
+
+  it("재생을 기다리는 동안 취소되면 기억하지 않고 더 열지 않는다", async () => {
+    for (const cancelOnPlay of [1, 2]) {
+      const t = phone([...GALAXY, { ...FIXED, id: "4" }], { cancelOnPlay });
+      await t.open();
+      expect([t.opened, t.live(), t.video.srcObject, t.memory.deviceId]).toEqual([["2", "0"].slice(0, cancelOnPlay), [], null, null]);
+    }
+  });
+
+  it("재생하지 못한 카메라는 끄고 다음 카메라를 연다", async () => {
+    const t = phone([FIXED, { ...AUTO, id: "4" }, AUTO], { unplayable: "4" });
+    await t.open();
+    expect([t.opened, t.live(), t.memory.deviceId]).toEqual([["2", "4", "0"], ["0"], "0"]);
+    // 처음 카메라를 재생하지 못하면 알리고, 켜 둔 채 두지 않는다
+    const first = phone(GALAXY, { unplayable: "2" });
+    await expect(first.open()).rejects.toMatchObject({ name: "AbortError" });
+    expect([first.opened, first.live(), first.video.srcObject]).toEqual([["2"], [], null]);
+  });
+
+  it("카메라 목록을 읽지 못하면 켜 둔 카메라를 그대로 쓴다", async () => {
+    const t = phone(GALAXY, { listFails: true });
+    await t.open();
+    expect([t.opened, t.live()]).toEqual([["2"], ["2"]]);
+  });
+
+  it("못 연 기억은 지운다. 다음 스캔은 처음 카메라부터 연다", async () => {
+    const t = phone(GALAXY, { firstId: "0" });
+    t.memory.deviceId = "없어진 카메라";
+    await t.open();
+    t.run.abort();
+    await t.open(new AbortController().signal);
+    expect([t.opened, t.memory.deviceId]).toEqual([["없어진 카메라", "0", "0"], null]);
   });
 
   it("고른 카메라를 기억해 다시 스캔할 때 한 번만 연다", async () => {

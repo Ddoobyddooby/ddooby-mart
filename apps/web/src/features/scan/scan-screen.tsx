@@ -1,10 +1,11 @@
 "use client";
 
 import { CameraOff, SearchX, ShieldCheck } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { NameSearchLink } from "@/features/search/name-search-link";
+import { checkHref } from "@/lib/consumer/price-check-place";
 import { openProduct } from "@/lib/consumer/product-place";
 import { withRegion } from "@/lib/consumer/region";
 import { codeFromInput } from "@/lib/scan/barcode";
@@ -31,7 +32,8 @@ const CAMERA_TEXT: Record<CameraProblem, { title: string; body: string }> = {
 
 const RESULT_ID = "scan-result";
 
-export function ScanScreen({ regionCode }: { regionCode: string }) {
+/** forCheck: 가격 체크 탭에서 열었다. 찾은 상품의 상세가 아니라 가격 입력으로 간다. */
+export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCheck: boolean }) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -49,8 +51,9 @@ export function ScanScreen({ regionCode }: { regionCode: string }) {
       lookup: lookupBarcode,
       onState: setState,
       onFound: (productId) => {
-        openProduct(productId, 0);
         // 뒤로 가면 카메라가 아니라 스캔 전 화면이 나온다
+        if (forCheck) return router.replace(checkHref(productId, regionCode));
+        openProduct(productId, 0);
         router.replace(withRegion(`/products/${productId}`, regionCode));
       },
     });
@@ -62,7 +65,7 @@ export function ScanScreen({ regionCode }: { regionCode: string }) {
       document.removeEventListener("visibilitychange", onVisibility);
       scanner.dispose();
     };
-  }, [router, regionCode]);
+  }, [router, regionCode, forCheck]);
 
   useEffect(() => {
     if (state.kind === "result") resultRef.current?.focus();
@@ -227,9 +230,9 @@ function ManualForm({ busy, onSubmit }: { busy: boolean; onSubmit: (code: string
 function SearchLink({ regionCode }: { regionCode: string }) {
   return (
     <Button asChild variant="outline" size="lg">
-      <Link href={withRegion("/search", regionCode)} replace>
+      <NameSearchLink regionCode={regionCode} replace>
         상품 이름으로 검색
-      </Link>
+      </NameSearchLink>
     </Button>
   );
 }
