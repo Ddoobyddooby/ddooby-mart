@@ -1,15 +1,18 @@
 """5.17 공개 가격 비교. 통계와 기록 판정은 5.4, 판매 조건은 5.14, 일반가 요약은 5.16을 따른다."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from fractions import Fraction
 from uuid import UUID
 
+from app.core.errors import DEFAULT_MESSAGES, AppError, ErrorDetail
 from app.db.connection import Conn
-from app.modules.comparison import engine
+from app.modules.comparison import engine, price_check
 from app.modules.comparison.model import (
     ComparisonInput,
+    ComparisonResult,
     ComparisonType,
     Exclusion,
     PriceRecord,
@@ -18,8 +21,9 @@ from app.modules.comparison.model import (
     RecordResult,
     ValueKind,
 )
-from app.modules.comparison.output import decimal2, percent1, won
+from app.modules.comparison.output import decimal2, percent1, price_check_output, won
 from app.modules.product import repository, search
+from app.modules.product.checks import PriceCheck, PriceCheckRequest
 from app.modules.product.price_loader import PublicInput, load_public
 from app.modules.product.prices import (
     PriceGroup,
@@ -73,10 +77,23 @@ def _decimal(value: Fraction | None) -> Decimal | None:
     return None if value is None else decimal2(value)
 
 
+@dataclass(frozen=True)
+class Exact:
+    """같은 상품(EXACT)의 가격 묶음.
+
+    `regular`는 REGULAR 묶음을 낸 계산이다. 5.18은 이것으로 판단해 목록과 같은 대표를 쓴다.
+    """
+
+    groups: list[PriceGroup]
+    past: list[StorePrice]
+    regular: ComparisonResult
+
+
 def _exact(
     snapshot: PublicInput, base: ProductInfo, now: datetime, deadlines: list[datetime | None]
-) -> tuple[list[PriceGroup], list[StorePrice]]:
+) -> Exact:
     groups: list[PriceGroup] = []
+    regular: ComparisonResult | None = None
     past: dict[UUID, StorePrice] = {}
     by_type: dict[PriceType, dict[UUID, PriceRecord]] = defaultdict(dict)
     for r in snapshot.data.records:
@@ -89,6 +106,8 @@ def _exact(
         records = by_type[kind]
         result = engine.compare(ComparisonInput(base.id, (base,), tuple(records.values())), now)
         stats = result.group(EXACT, engine.BUCKET_OF[kind])
+        if kind == PriceType.REGULAR:
+            regular = result
         reps = set(stats.representatives)
         current = {records[i].store_id for i in reps}
         deals: dict[tuple[object, ...], PriceRecord] = {}
@@ -149,7 +168,10 @@ def _exact(
                 prices=prices,
             )
         )
-    return groups, sorted(past.values(), key=lambda p: p.observed_at, reverse=True)
+    if regular is None:
+        # 일반가 기록이 없으면 빈 입력의 계산(NONE). 통계 규칙은 그대로다.
+        regular = engine.compare(ComparisonInput(base.id, (base,), ()), now)
+    return Exact(groups, sorted(past.values(), key=lambda p: p.observed_at, reverse=True), regular)
 
 
 def _related(
@@ -221,7 +243,9 @@ def _related(
     return section(ComparisonType.UNIT), section(ComparisonType.SIMILAR)
 
 
-def get_prices(conn: Conn, product_id: UUID, region: str, now: datetime) -> ProductPrices:
+def _load(
+    conn: Conn, product_id: UUID, region: str, now: datetime
+) -> tuple[PublicInput, ProductInfo]:
     region_id = repository.region_id(conn, region)
     if region_id is None:
         raise not_found()
@@ -229,21 +253,90 @@ def get_prices(conn: Conn, product_id: UUID, region: str, now: datetime) -> Prod
     base = next((p for p in snapshot.data.products if p.id == product_id), None)
     if base is None:
         raise not_found()
-    deadlines: list[datetime | None] = []
-    groups, past = _exact(snapshot, base, now, deadlines)
-    unit, similar = _related(snapshot, base, now, deadlines)
+    return snapshot, base
+
+
+def _value_basis(base: ProductInfo) -> dict[str, object]:
     kind = engine.value_kind(base)
     per_unit = kind == ValueKind.PER_UNIT
+    return dict(
+        value_kind=kind,
+        base_quantity=Decimal(1) if per_unit else base.base_quantity,
+        base_unit=base.quantity_unit if per_unit else base.base_unit,
+    )
+
+
+def get_prices(conn: Conn, product_id: UUID, region: str, now: datetime) -> ProductPrices:
+    snapshot, base = _load(conn, product_id, region, now)
+    deadlines: list[datetime | None] = []
+    exact = _exact(snapshot, base, now, deadlines)
+    unit, similar = _related(snapshot, base, now, deadlines)
     return ProductPrices.model_validate(
         dict(
             as_of=now,
             refresh_at=search.earliest(deadlines),
-            value_kind=kind,
-            base_quantity=Decimal(1) if per_unit else base.base_quantity,
-            base_unit=base.quantity_unit if per_unit else base.base_unit,
-            groups=groups,
-            past=past,
+            **_value_basis(base),
+            groups=exact.groups,
+            past=exact.past,
             unit=unit,
             similar=similar,
         )
     )
+
+
+# check_price 오류 코드 → 요청 위치(5.18). 메시지에 입력값을 넣지 않는다
+_CHECK_LOC = {
+    "invalid_amount": "amount",
+    "quantity_required": "quantity",
+    "invalid_quantity": "quantity",
+    "unit_incompatible": "quantity_unit",
+}
+
+
+def check(conn: Conn, body: PriceCheckRequest, now: datetime) -> PriceCheck:
+    """5.18. 판단은 5.17 REGULAR 묶음을 낸 계산(같은 대표 기록)으로 한다.
+
+    unit·similar(`_related`)는 계산하지 않는다.
+    """
+    snapshot, base = _load(conn, body.product_id, body.region, now)
+    deadlines: list[datetime | None] = []
+    exact = _exact(snapshot, base, now, deadlines)
+    try:
+        result = price_check.check_price(
+            exact.regular, int(body.amount), body.quantity, body.quantity_unit
+        )
+    except price_check.PriceCheckError as exc:
+        detail = ErrorDetail(loc=["body", _CHECK_LOC[exc.code]], message=str(exc), type=exc.code)
+        raise AppError(422, "VALIDATION_ERROR", DEFAULT_MESSAGES[422], [detail]) from None
+    regular = next((g for g in exact.groups if g.bucket == PriceType.REGULAR), None)
+    prices = [] if regular is None else regular.prices
+    # 판단과 목록이 같은 대표 기록이어야 한다(5.18 "같은 시각의 같은 자료")
+    assert {p.price_id for p in prices} == set(result.representatives)
+    assert len(prices) == result.store_count
+    deals = [p for g in exact.groups if g.bucket != PriceType.REGULAR for p in g.prices]
+    shown = price_check_output(result)
+    return PriceCheck.model_validate(
+        dict(
+            as_of=now,
+            refresh_at=search.earliest(deadlines),
+            **_value_basis(base),
+            **{k: shown[k] for k in _CHECK_FIELDS},
+            prices=prices,
+            deals=deals,
+        )
+    )
+
+
+_CHECK_FIELDS = (
+    "mode",
+    "input",
+    "sample",
+    "store_count",
+    "value",
+    "lowest",
+    "highest",
+    "average",
+    "ratio_percent",
+    "judgement",
+    "difference",
+)

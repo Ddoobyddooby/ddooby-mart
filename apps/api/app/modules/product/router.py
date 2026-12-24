@@ -2,6 +2,7 @@
 
 공개: GET /api/v1/products/{id}, /products/barcode/{code}(실효 활성 상품만).
 공개 검색: GET /api/v1/products(T22, contract 5.16절).
+공개 가격 체크: POST /api/v1/price-check(T25, contract 5.18절).
 관리자: /api/v1/admin/products(+ 바코드·별칭 하위 자원).
 """
 
@@ -16,6 +17,7 @@ from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
 from app.modules.product import price_service, service
+from app.modules.product.checks import PriceCheck, PriceCheckRequest
 from app.modules.product.prices import ProductPrices
 from app.modules.product.schemas import (
     AliasCreate,
@@ -220,3 +222,14 @@ def product_prices(
     region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
 ) -> ProductPrices:
     return price_service.get_prices(db, id, region, datetime.now(UTC))
+
+
+@public_router.post(
+    "/price-check",
+    response_model=PriceCheck,
+    tags=["price-check"],
+    summary="매장에서 본 가격을 같은 상품의 현재 일반가와 비교(저장하지 않음)",
+    responses=error_responses({404: "없거나 비활성인 상품 또는 지역 (NOT_FOUND)"}),
+)
+def price_check(db: DB, body: PriceCheckRequest) -> PriceCheck:
+    return price_service.check(db, body, datetime.now(UTC))
