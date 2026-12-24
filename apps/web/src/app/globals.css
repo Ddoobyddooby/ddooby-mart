@@ -81,8 +81,9 @@
   }
 }
 
-/* 자판이 화면 높이까지 줄이는 브라우저에서는 하단 탭이 자판 위로 올라와 입력칸과 버튼을 가린다. 쓰는 동안만 감춘다 */
-@media (max-height: 480px) and (max-width: 799px) {
+/* 자판이 화면 높이까지 줄이는 브라우저에서는 하단 탭이 자판 위로 올라와 입력칸과 버튼을 가린다. 가로로 든 휴대폰은 폭이 800px을 넘는다.
+   낮게 줄인 PC 창도 같다. 쓰는 동안만 감춘다 */
+@media (max-height: 480px) {
   body:has(main input:focus) nav[aria-label="주요 메뉴"] {
     display: none;
   }
