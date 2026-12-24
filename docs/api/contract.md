@@ -1503,7 +1503,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 **요청** `{region, product_id, amount, quantity?, quantity_unit?}`
 
-- `amount`: 1~99999999 정수 문자열(1.1절). `quantity`: 0보다 큰 수의 문자열, `quantity_unit`: `g`·`kg`·`mL`·`L`·`개`. 양과 단위는 함께 보내거나 함께 뺀다. 모르는 필드는 거부한다.
+- `amount`: 1~99999999 정수 문자열(1.1절). `quantity`: 0보다 큰 수의 문자열, `quantity_unit`: `g`·`kg`·`mL`·`L`·`ea`. 양과 단위는 함께 보내거나 함께 뺀다. 모르는 필드는 거부한다.
 - 규격이 없는 상품은 양이 필요하다. 규격이 있는 상품은 금액만 보낸다(양을 보내면 5.4대로 단위가격으로 비교한다).
 
 **응답 200**
