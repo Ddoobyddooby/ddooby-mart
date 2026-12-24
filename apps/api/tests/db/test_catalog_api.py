@@ -15,6 +15,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import parse_qsl
 
 import pytest
 from fastapi.testclient import TestClient
@@ -109,14 +110,20 @@ def codes(r: Response) -> set[str]:
     return {item["code"] for item in r.json()["items"]}
 
 
+def get_page(client: TestClient, url: str, limit: int, cursor: str | None) -> Response:
+    """url의 조건(region 등)을 지키며 한 쪽을 읽는다. params를 넘기면 url의 쿼리는 버려진다."""
+    path, _, query = url.partition("?")
+    params: dict[str, str | int] = {**dict(parse_qsl(query)), "limit": limit}
+    if cursor:
+        params["cursor"] = cursor
+    return client.get(path, params=params)
+
+
 def all_pages(client: TestClient, url: str, limit: int) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     cursor: str | None = None
     for _ in range(50):
-        params: dict[str, str | int] = {"limit": limit}
-        if cursor:
-            params["cursor"] = cursor
-        r = client.get(url, params=params)
+        r = get_page(client, url, limit, cursor)
         assert r.status_code == 200, r.text
         body = r.json()
         assert len(body["items"]) <= limit
@@ -650,11 +657,8 @@ def test_cursor_from_longest_names_walks_every_list(api: Api, filler: str) -> No
         items: list[dict[str, Any]] = []
         cursor: str | None = None
         for _ in range(500):
-            params: dict[str, str | int] = {"limit": 1}
-            if cursor:
-                assert len(cursor) <= CURSOR_MAX
-                params["cursor"] = cursor
-            r = api.client.get(url, params=params)
+            assert cursor is None or len(cursor) <= CURSOR_MAX
+            r = get_page(api.client, url, 1, cursor)
             assert r.status_code == 200, r.text
             items += r.json()["items"]
             cursor = r.json()["next_cursor"]
@@ -689,9 +693,9 @@ def test_cursor_row_need_not_exist(api: Api, url: str) -> None:
     params: dict[str, str] = {"cursor": encode_cursor(CURSOR_KIND[url], keys)}
     if url.endswith("stores"):
         api.store(region["id"], "남은 마트")
-        params["region" if url.startswith(PUBLIC) else "region_id"] = (
-            region["code"] if url.startswith(PUBLIC) else region["id"]
-        )
+        # PUBLIC은 ADMIN의 앞부분이기도 하므로 ADMIN으로 가른다
+        admin = url.startswith(ADMIN)
+        params["region_id" if admin else "region"] = region["id"] if admin else region["code"]
     r = api.client.get(url, params=params)
     assert r.status_code == 200, r.text
     if url.endswith("stores"):

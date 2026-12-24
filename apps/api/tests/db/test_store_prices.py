@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -516,3 +517,10 @@ def test_inactive_store_or_region_is_404(api: Api, target: str) -> None:
     assert api.patch(target, target_id, {"active": False}).status_code == 200
     r = api.client.get(path)
     assert r.status_code == 404 and r.headers["cache-control"] == "no-store"
+
+
+def test_db_unavailable(client: TestClient) -> None:
+    """DB에 닿지 못하면 503이고 이 오류도 캐시하지 않는다(마트 일반가)."""
+    r = client.get(f"{PUBLIC}/{uuid.uuid4()}/prices")
+    assert r.status_code == 503 and r.headers["cache-control"] == "no-store"
+    assert r.json()["error"]["code"] == "DATABASE_UNAVAILABLE"

@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any, cast
 
 import pytest
+from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -556,3 +557,10 @@ def test_http_detail_ends_with_period(api: Api) -> None:
     for promo in (past, future):
         r = api.client.get(f"{PUBLIC}/{promo['id']}", params={"region": code})
         assert r.status_code == 404 and r.headers["cache-control"] == "no-store"
+
+
+def test_db_unavailable(client: TestClient) -> None:
+    """DB에 닿지 못하면 503이고 이 오류도 캐시하지 않는다(행사 상세)."""
+    r = client.get(f"{PUBLIC}/{uuid.uuid4()}", params={"region": "a"})
+    assert r.status_code == 503 and r.headers["cache-control"] == "no-store"
+    assert r.json()["error"]["code"] == "DATABASE_UNAVAILABLE"
