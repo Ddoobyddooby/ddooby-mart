@@ -47,11 +47,11 @@ export type ProductPrices = {
 // ───────────────────────────── 응답 검사 ─────────────────────────────
 
 const DIFFERS: Record<Differ, string> = { brand: "브랜드", origin: "원산지", grade: "등급", variety: "품종", storage: "보관 방법" };
-const CONDITIONAL: Record<Exclude<PriceType, "REGULAR" | "PROMOTION">, true> = { MEMBER: true, CARD: true, BULK: true, MULTIBUY: true, CLEARANCE: true };
+export const CONDITIONAL: Record<Exclude<PriceType, "REGULAR" | "PROMOTION">, true> = { MEMBER: true, CARD: true, BULK: true, MULTIBUY: true, CLEARANCE: true };
 
-const isTimeOrNull = (v: unknown) => v === null || isTime(v);
+export const isTimeOrNull = (v: unknown) => v === null || isTime(v);
 
-function parsePrice(o: unknown, type: unknown): StorePrice | null {
+export function parsePrice(o: unknown, type: unknown): StorePrice | null {
   if (!isObj(o) || o.price_type !== type || !isText(o.price_id) || !isText(o.store_id) || !isText(o.store_name)) return null;
   if (!isUnitValue(o.value) && (o.value !== null || type === "REGULAR")) return null;
   if (!isWon(o.sale_price) || !hasSpec(o) || !isTime(o.observed_at) || !isKeyOf(SOURCE_LABELS, o.source_type)) return null;
@@ -65,7 +65,7 @@ function parsePrice(o: unknown, type: unknown): StorePrice | null {
   return { ...(o as ApiPrice), regular_price, discount_rate };
 }
 
-function rowsOf<V, T>(values: readonly V[], parse: (value: V) => T | null): Rows<T> {
+export function rowsOf<V, T>(values: readonly V[], parse: (value: V) => T | null): Rows<T> {
   const items = values.map(parse).filter((v) => v !== null);
   return { items, incomplete: items.length < values.length };
 }

@@ -1497,6 +1497,48 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - **오류**: region 누락·형식·상품 id 형식 422, 없거나 비활성인 상품·지역 404, 503. 가격이 하나도 없으면 200과 빈 배열이다.
 - 쿼리 수는 상품·마트·기록 수와 무관하게 일정하다. DB migration은 없다.
 
+## 5.18 가격 체크 (T25, 2026-12-24 사용자 결정 + claude-main 계약)
+
+`POST /api/v1/price-check` · 공개 · 성공과 오류 모두 `no-store`. 매장에서 본 가격을 같은 상품의 현재 일반가와 비교한다. 저장하지 않고, 입력한 금액과 양을 로그에 남기지 않는다. 판단은 5.4의 `check_price`, 가격 목록은 5.17의 규칙을 그대로 쓴다. 새 가격 규칙과 DB 변경은 없다.
+
+**요청** `{region, product_id, amount, quantity?, quantity_unit?}`
+
+- `amount`: 1~99999999 정수 문자열(1.1절). `quantity`: 0보다 큰 수의 문자열, `quantity_unit`: `g`·`kg`·`mL`·`L`·`ea`. 양과 단위는 함께 보내거나 함께 뺀다. 양은 정수 9자리·소수 3자리까지다(상품 규격과 같음). 모르는 필드는 거부한다.
+- 규격이 없는 상품은 양이 필요하다. 규격이 있는 상품은 금액만 보낸다(양을 보내면 5.4대로 단위가격으로 비교한다).
+
+**응답 200**
+
+| 필드 | 뜻 |
+|---|---|
+| `as_of` · `refresh_at` | 5.17과 같다. 응답에 실은 `prices`·`deals`만 본다 |
+| `mode` | `AMOUNT`(원끼리) · `UNIT_PRICE`(기준량당 가격끼리) |
+| `value_kind` · `base_quantity` · `base_unit` | 5.17과 같다 |
+| `input` | 비교에 쓴 입력값. `AMOUNT`는 입력 금액, `UNIT_PRICE`는 환산한 단위가격 |
+| `sample` · `store_count` | 표본 상태와 비교한 마트 수. `prices`의 개수와 같다 |
+| `value` | 1곳일 때 그 마트의 값. 그 밖 null |
+| `lowest` · `highest` · `average` · `ratio_percent` · `judgement` | 2곳부터. 그 밖 null |
+| `difference` | 입력 − 최저. 1곳이면 입력 − 그 가격. 0곳이면 null |
+| `prices` | 비교에 쓴 마트별 대표 일반가. 항목은 5.17의 가격 1건, 비교한 값이 낮은 순 → 마트 이름 → 가격 id |
+| `deals` | 참고용 행사·조건부 가격. 5.17에서 `REGULAR`를 뺀 묶음의 `prices`를 묶음 순서대로 이은 것. 비교 값에 넣지 않는다 |
+
+금액·차액은 `AMOUNT`면 원 정수, `UNIT_PRICE`면 소수 2자리다. 평균은 항상 소수 2자리, 비율은 소수 1자리다. 0곳이면 200과 `sample: "NONE"`, 빈 `prices`이며 `deals`는 있을 수 있다.
+
+**같은 시각의 같은 자료**: 한 응답의 판단과 `prices`, 같은 기준 시각의 5.17 `REGULAR` 통계는 서로 같아야 한다.
+
+**오류**: 형식 422. 아래 세 가지도 422 `VALIDATION_ERROR`이며 `details[].type`으로 구분한다: `quantity_required`(`["body","quantity"]`), `invalid_quantity`(`["body","quantity"]`), `unit_incompatible`(`["body","quantity_unit"]`). 금액 범위는 `invalid_amount`(`["body","amount"]`). 없거나 비활성인 상품·지역 404, 503. 양에 관한 세 오류는 상품을 읽은 뒤 판단하므로 없는 상품이면 404가 먼저다.
+
+**화면 문구**(사실만 말하고 구매를 권하지 않는다. 사용자 결정)
+
+| 조건 | 제목 |
+|---|---|
+| `LOWEST`, `difference` < 0 | 최저가보다 싸요 |
+| `LOWEST`, `difference` = 0 | 최저가와 같아요 |
+| `BELOW_AVERAGE` · `AVERAGE` · `ABOVE_AVERAGE` · `HIGHEST` | 평균보다 싸요 · 평균과 같아요 · 평균보다 비싸요 · 최고가보다 비싸요 |
+| 1곳 | 한 곳만 확인됐어요(판단·평균·비율 없음) |
+| 0곳 | 비교할 일반가가 없어요 |
+
+늘 "확인된 마트 N곳 기준"을 함께 쓰고, 2곳이면 표본이 적다고 알린다. 판단은 반올림 전 값으로 하므로 비율이 `0.0`인데 `AVERAGE`가 아니면 "0.1% 미만 싸요/비싸요"로 쓴다. 단, 2곳부터 판단이 `LOWEST`이고 비율이 `0.0`이며 `lowest`·`highest`·`input`이 모두 같으면 평균과의 차이는 "같아요"로 쓴다. 판단이 다르거나 비율이 `0.0`이 아니면 값이 같아 보여도 쓰지 않는다(반올림해 같아진 값, T25 리뷰 S2-1). `UNIT_PRICE`에서 `LOWEST`가 아닌데 차액이 `0.00`이면 "0.01원 미만 비싸요"로 쓴다. `LOWEST`이면서 `0.00`이면 0.01원 미만으로 더 싼 경우와 구분할 수 없어 "최저가와 같아요"로 쓴다. 1곳일 때 차액이 `0.00`이면 같은 이유로 "같아요"로 쓴다.
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |

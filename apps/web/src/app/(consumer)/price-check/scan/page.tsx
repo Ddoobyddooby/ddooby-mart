@@ -5,13 +5,14 @@ import { RegionLink } from "@/components/layout/app-header";
 import { PageShell } from "@/components/layout/page-shell";
 import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
 import { ScanScreen } from "@/features/scan/scan-screen";
+import { isScanForCheck } from "@/lib/consumer/price-check-place";
 import { regionCodeOf, withRegion } from "@/lib/consumer/region";
 import { loadRegionState } from "@/lib/consumer/region-server";
 
 export const metadata: Metadata = { title: "바코드 스캔" };
 
 export default async function ScanPage({ searchParams }: PageProps<"/price-check/scan">) {
-  const region = await loadRegionState(searchParams);
+  const [region, params] = await Promise.all([loadRegionState(searchParams), searchParams]);
   const header = (
     <header className="bg-header px-5 py-2 min-[800px]:py-4">
       <div className="mx-auto flex max-w-[1060px] items-center justify-between gap-x-3">
@@ -30,7 +31,7 @@ export default async function ScanPage({ searchParams }: PageProps<"/price-check
   return (
     <PageShell region={region} header={header}>
       {region.kind === "ok" ? (
-        <ScanScreen regionCode={region.region.code} />
+        <ScanScreen regionCode={region.region.code} forCheck={isScanForCheck(params)} />
       ) : (
         <>
           <h1 className="sr-only">바코드 스캔</h1>

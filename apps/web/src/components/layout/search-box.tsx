@@ -3,10 +3,10 @@
 import { ScanBarcode, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DEFAULT_REGION_CODE, REGION_PARAM, withRegion } from "@/lib/consumer/region";
 import { NO_CONDITIONS, QUERY_MAX, SEARCH_INPUT_ID, isTooLong, readConditions, searchHref } from "@/lib/consumer/search";
-import { openSearch } from "@/lib/consumer/open-search";
+import { openSearch, takeSearchFocus } from "@/lib/consumer/open-search";
 import { cn } from "@/lib/utils";
 
 /** 상품 검색창(홈·가격비교). 가격비교에서는 지금 검색어로 채우고, 고른 카테고리·상품군을 유지한 채 검색어만 바꾼다. */
@@ -24,6 +24,11 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
     setDraft(conditions.q);
   }
   const tooLong = isTooLong(draft);
+
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (onSearchPage && takeSearchFocus()) inputRef.current?.focus();
+  }, [onSearchPage]);
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -50,6 +55,7 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
       >
         <Search aria-hidden="true" className="size-5 shrink-0 text-foreground" />
         <input
+          ref={inputRef}
           id={SEARCH_INPUT_ID}
           name="q"
           type="search"
