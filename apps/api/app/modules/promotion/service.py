@@ -8,7 +8,7 @@
 import uuid
 from datetime import datetime
 
-from app.core.cursor import decode_cursor
+from app.core.cursor import decode_cursor, invalid_cursor
 from app.core.errors import AppError
 from app.core.listing import page
 from app.db.connection import Conn, Row
@@ -241,20 +241,78 @@ def confirm_period(
     return get(conn, new_id), len(prices), True
 
 
-# ───────────────────────────── 공개(T21) ─────────────────────────────
+# ───────────────────────────── 공개(T21·T26) ─────────────────────────────
+
+# 커서는 발급 조건에 묶는다(5.19). store 없는 5.14 커서는 모양·종류를 바꾸지 않는다
+STORE_CURSOR = "store-promotions"
+DETAIL_CURSOR = "promotion-items"
+
+
+def _bound_after(
+    cursor: str | None, kind: str, bound: uuid.UUID
+) -> tuple[datetime, uuid.UUID] | None:
+    """[조건 id, 종료, 가격 id] 커서. 다른 조건(마트·행사)에서 받은 커서는 400."""
+    if not cursor:
+        return None
+    issued, at, price_id = decode_cursor(cursor, kind, ["uuid", "timestamp", "uuid"])
+    if issued != bound:
+        raise invalid_cursor()
+    assert isinstance(at, datetime) and isinstance(price_id, uuid.UUID)
+    return at, price_id
+
+
+def _after(rows: list[Row], after: tuple[datetime, uuid.UUID] | None) -> list[Row]:
+    return rows if after is None else [r for r in rows if offers.sort_key(r) > after]
 
 
 def list_public(
-    conn: Conn, region_code: str, now: datetime, cursor: str | None, limit: int
+    conn: Conn,
+    region_code: str,
+    now: datetime,
+    cursor: str | None,
+    limit: int,
+    store_id: uuid.UUID | None = None,
 ) -> tuple[list[Row], str | None]:
-    after = None
-    if cursor:
-        at, price_id = decode_cursor(cursor, PUBLIC_CURSOR, ["timestamp", "uuid"])
-        assert isinstance(at, datetime) and isinstance(price_id, uuid.UUID)
-        after = (at, price_id)
+    """5.14 목록. store_id가 있으면 같은 목록에서 그 마트 항목만 남긴다(5.19 (1)).
+
+    없거나 비활성이거나 다른 지역인 마트는 목록에 항목이 없으므로 빈 목록이다.
+    """
+    if store_id is None:
+        after = None
+        if cursor:
+            at, price_id = decode_cursor(cursor, PUBLIC_CURSOR, ["timestamp", "uuid"])
+            assert isinstance(at, datetime) and isinstance(price_id, uuid.UUID)
+            after = (at, price_id)
+    else:
+        after = _bound_after(cursor, STORE_CURSOR, store_id)
     if not repository.region_active(conn, region_code):
         raise not_found()
     rows = offers.select(repository.current_offers(conn, region_code, now), now)
-    if after is not None:
-        rows = [r for r in rows if offers.sort_key(r) > after]
-    return page(rows, limit, PUBLIC_CURSOR, offers.sort_key)
+    if store_id is None:
+        return page(_after(rows, after), limit, PUBLIC_CURSOR, offers.sort_key)
+    mine = [r for r in rows if r["store_id"] == store_id]
+    return page(_after(mine, after), limit, STORE_CURSOR, lambda r: [store_id, *offers.sort_key(r)])
+
+
+def get_public(
+    conn: Conn,
+    promotion_id: uuid.UUID,
+    region_code: str,
+    now: datetime,
+    cursor: str | None,
+    limit: int,
+) -> tuple[Row, list[Row], str | None]:
+    """5.19 (2) 행사 1건과 같은 기준 시각 5.14 목록 중 이 행사의 항목.
+
+    종료·시작 전·기간 모름·비활성·대체된 행사, 비활성 마트·지역, 다른 지역, 없는 id는 모두 404다.
+    """
+    after = _bound_after(cursor, DETAIL_CURSOR, promotion_id)
+    promotion = repository.get_public(conn, promotion_id, region_code, now)
+    if promotion is None:
+        raise not_found()
+    rows = offers.select(repository.current_offers(conn, region_code, now), now)
+    mine = [r for r in rows if r["promotion_id"] == promotion_id]
+    items, next_cursor = page(
+        _after(mine, after), limit, DETAIL_CURSOR, lambda r: [promotion_id, *offers.sort_key(r)]
+    )
+    return promotion, items, next_cursor
