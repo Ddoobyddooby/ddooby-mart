@@ -12,6 +12,7 @@ describe("lookupBarcode", () => {
     const fetcher = answer(200, { id: "p1", name: "라면" });
     expect(await look(fetcher)).toEqual({ kind: "found", productId: "p1" });
     expect(vi.mocked(fetcher).mock.calls[0]![0]).toBe("/api/v1/products/barcode/8801043014809");
+    expect(vi.mocked(fetcher).mock.calls[0]![1]).toMatchObject({ credentials: "omit" });
   });
 
   it("미등록·매장 내·번호 오류를 가른다", async () => {

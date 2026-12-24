@@ -162,6 +162,32 @@ describe("카메라 종료", () => {
     expect(t.onFound).toHaveBeenCalledWith("p1");
   });
 
+  it("취소된 실행에서 늦게 온 카메라 오류는 조회 중·결과 안내를 덮지 않는다", async () => {
+    const deny: ((error: unknown) => void)[] = [];
+    let answer!: (result: LookupResult) => void;
+    const t = setup({
+      openCamera: () => new Promise((_resolve, reject) => deny.push(reject)),
+      lookup: () => new Promise((resolve) => (answer = resolve)),
+    });
+    const denied = new DOMException("", "NotAllowedError");
+
+    // 권한 창이 떠 있는 동안 번호를 직접 넣었고, 조회 중에 거부가 온다
+    t.scanner.start();
+    t.scanner.look("96385074");
+    deny[0]!(denied);
+    await settle();
+    expect(t.last()).toEqual({ kind: "looking", code: "96385074" });
+
+    // 이번에는 결과 안내가 나온 뒤에 거부가 온다
+    t.scanner.start();
+    t.scanner.look("96385074");
+    answer({ kind: "missing" });
+    await settle();
+    deny[1]!(denied);
+    await settle();
+    expect(t.last()).toEqual({ kind: "result", code: "96385074", problem: "missing" });
+  });
+
   it("쓰는 중에 카메라를 빼앗기면 남은 track도 끈다", async () => {
     const t = setup();
     t.scanner.start();

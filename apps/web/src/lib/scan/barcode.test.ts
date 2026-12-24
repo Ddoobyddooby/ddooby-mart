@@ -23,6 +23,15 @@ describe("expandUpcE", () => {
     expect(withCheck("0123459")).toEqual([expect.stringMatching(/^01234500009\d$/)]);
   });
 
+  // 기대값은 GS1 규칙으로 손으로 구했다. d1~d6 = 1·2·3·4·5·끝자리, 체크 숫자는 펼친 UPC-A 11자리로 계산한다.
+  // 끝자리 2: 0 d1 d2 2 0000 d3 d4 d5 / 5~9: 0 d1~d5 0000 끝자리
+  it.each([
+    ["01234523", "012200003453"],
+    ["01234558", "012345000058"],
+    ["01234572", "012345000072"],
+    ["01234589", "012345000089"],
+  ])("%s → %s", (upcE, upcA) => expect(expandUpcE(upcE)).toBe(upcA));
+
   it("첫 자리가 0·1이 아니면 UPC-E가 아니다", () => expect(expandUpcE("96385074")).toBeNull());
 });
 
