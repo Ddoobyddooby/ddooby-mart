@@ -1,6 +1,8 @@
-import { ReceiptText } from "lucide-react";
+import { ChevronRight, ReceiptText } from "lucide-react";
 import { WonAmount } from "@/components/money/won";
+import { DetailLink } from "@/features/deals/detail-link";
 import { kstDateOf } from "@/lib/admin/kst";
+import { storeHref } from "@/lib/consumer/events";
 import { SOURCE_LABELS, conditionText, openPeriodText, specText } from "@/lib/consumer/offer-text";
 import type { Product } from "@/lib/consumer/product";
 import { lowestText, valueText, type Basis, type DealPrice, type ProductPrices, type Rows, type StorePrice } from "@/lib/consumer/product-prices";
@@ -8,7 +10,7 @@ import { formatDateLabel } from "@/lib/date";
 import { formatPercent } from "@/lib/money";
 import { cn } from "@/lib/utils";
 
-type Props = { product: Product; prices: ProductPrices };
+type Props = { product: Product; prices: ProductPrices; regionCode: string };
 
 export function SectionHead({ id, title, note, faded }: { id: string; title: string; note?: string; faded?: boolean }) {
   return (
@@ -28,7 +30,7 @@ export function RowsNote({ rows, empty }: { rows: Rows<unknown>; empty: string }
 }
 
 /** 마트별 일반가와 지난 가격. 지난 가격은 순위·평균에 들어가지 않는다. */
-export function RegularPanel({ product, prices }: Props) {
+export function RegularPanel({ product, prices, regionCode }: Props) {
   const { regular, past, basis } = prices;
   // 지난 가격만 있으면 최근 가격이 없다는 말은 위 요약에 이미 있다
   const showRegular = regular.items.length > 0 || regular.incomplete || past.items.length === 0;
@@ -43,7 +45,7 @@ export function RegularPanel({ product, prices }: Props) {
           />
           <ul className="divide-y border-b empty:hidden">
             {regular.items.map((price) => (
-              <PriceRow key={price.price_id} product={product} price={price} basis={basis} lowest={regular.lowest !== null && price.value === regular.lowest} />
+              <PriceRow key={price.price_id} regionCode={regionCode} product={product} price={price} basis={basis} lowest={regular.lowest !== null && price.value === regular.lowest} />
             ))}
           </ul>
           <RowsNote rows={regular} empty="최근 7일 안에 확인한 일반가가 없어요." />
@@ -54,7 +56,7 @@ export function RegularPanel({ product, prices }: Props) {
           <SectionHead id="past-prices" title="지난 가격 · 재확인 필요" faded />
           <ul className="divide-y border-b">
             {past.items.map((price) => (
-              <PriceRow key={price.price_id} product={product} price={price} basis={basis} faded />
+              <PriceRow key={price.price_id} regionCode={regionCode} product={product} price={price} basis={basis} faded />
             ))}
           </ul>
           <p className="mt-2.5 text-[13px] text-muted-foreground">확인한 지 7일이 지나 비교에 넣지 않았어요.</p>
@@ -65,7 +67,7 @@ export function RegularPanel({ product, prices }: Props) {
 }
 
 /** 행사가와 조건부 가격. 일반가와 견주거나 가장 싸다고 강조하지 않는다. */
-export function DealsPanel({ product, prices }: Props) {
+export function DealsPanel({ product, prices, regionCode }: Props) {
   const { promotions, conditional, basis } = prices;
   const sections = [
     { id: "promotion-prices", title: "행사가", rows: promotions },
@@ -79,7 +81,7 @@ export function DealsPanel({ product, prices }: Props) {
           <SectionHead id={id} title={title} note={rows.items.length > 0 ? `${rows.items.length}건` : undefined} />
           <ul className="divide-y border-b empty:hidden">
             {rows.items.map((price) => (
-              <PriceRow key={price.price_id} product={product} price={price} basis={basis} deal={price} />
+              <PriceRow key={price.price_id} regionCode={regionCode} product={product} price={price} basis={basis} deal={price} />
             ))}
           </ul>
           <RowsNote rows={rows} empty="지금 진행 중인 행사나 조건부 가격이 없어요." />
@@ -96,7 +98,9 @@ function PriceRow({
   lowest,
   faded,
   deal,
+  regionCode,
 }: {
+  regionCode: string;
   product: Product;
   price: StorePrice;
   basis: Basis;
@@ -114,7 +118,14 @@ function PriceRow({
       <div className="flex flex-wrap items-start justify-between gap-x-3">
         <div className="min-w-0 flex-[1_1_7rem] [overflow-wrap:anywhere]">
           <p className="text-[17px] leading-snug font-bold">
-            {price.store_name}
+            {/* 줄 높이는 그대로 두고 누를 수 있는 높이만 44px로 넓힌다 */}
+            <DetailLink
+              href={storeHref(price.store_id, regionCode)}
+              className="relative inline-flex max-w-full items-center rounded-sm before:absolute before:-inset-x-1 before:-inset-y-2.5 hover:underline"
+            >
+              <span className="min-w-0">{price.store_name}</span>
+              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            </DetailLink>
             {lowest ? <span className="ml-1 text-[13px] text-primary">{lowestText(product, basis)}</span> : null}
           </p>
           {product.quantity !== null ? <p className="text-[13px] text-muted-foreground">{spec}</p> : null}

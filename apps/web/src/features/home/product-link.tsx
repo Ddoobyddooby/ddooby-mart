@@ -9,15 +9,15 @@ export function ProductLink({
   productId,
   regionCode,
   className,
-  searchBack = 0,
+  back,
   onOpen,
   children,
 }: {
   productId: string;
   regionCode: string;
   className?: string;
-  /** 열린 상품에서 검색 목록까지 뒤로 갈 횟수. 0이면 검색에서 온 것이 아니다 */
-  searchBack?: number | (() => number);
+  /** 열린 상품의 "뒤로"가 거슬러 갈 횟수. 생략하면 이 화면이고, 관련 상품은 처음 들어온 화면까지 센다 */
+  back?: number | (() => number);
   /** 이 화면을 떠나 상품으로 옮겨 갈 때만(새 탭으로 열 때는 부르지 않는다) */
   onOpen?: () => void;
   children: React.ReactNode;
@@ -27,7 +27,7 @@ export function ProductLink({
       href={withRegion(`/products/${productId}`, regionCode)}
       className={className}
       onNavigate={() => {
-        openProduct(productId, typeof searchBack === "function" ? searchBack() : searchBack);
+        openProduct(productId, typeof back === "function" ? back() : back);
         onOpen?.();
       }}
     >

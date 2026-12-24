@@ -145,3 +145,23 @@ class Offer(BaseModel):
 
 class OfferPage(CursorPage[Offer]):
     as_of: UtcTimestamp = Field(description="유효 여부를 판정한 서버 시각")
+
+
+# ──────────────────────── 공개 행사 상세(T26, contract 5.19절 (2)) ────────────────────────
+
+
+class PublicPromotion(BaseModel):
+    """행사 1건. 설명(관리자 자유 입력)·출처·전단지 이미지는 내지 않는다."""
+
+    id: uuid.UUID
+    title: str
+    valid_from: UtcTimestamp = Field(description="시작(포함)")
+    valid_until: UtcTimestamp = Field(
+        description="종료(제외). 화면은 이 시각부터 행사 전체를 숨기고 다시 조회한다"
+    )
+    store: OfferStore
+
+
+class PromotionDetail(CursorPage[Offer]):
+    as_of: UtcTimestamp = Field(description="유효 여부를 판정한 서버 시각")
+    promotion: PublicPromotion

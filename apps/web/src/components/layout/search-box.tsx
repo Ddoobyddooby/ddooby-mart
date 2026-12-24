@@ -4,6 +4,7 @@ import { ScanBarcode, Search } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { openDetail } from "@/lib/consumer/events";
 import { DEFAULT_REGION_CODE, REGION_PARAM, withRegion } from "@/lib/consumer/region";
 import { NO_CONDITIONS, QUERY_MAX, SEARCH_INPUT_ID, isTooLong, readConditions, searchHref } from "@/lib/consumer/search";
 import { openSearch, takeSearchFocus } from "@/lib/consumer/open-search";
@@ -74,6 +75,7 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
         />
         <Link
           href={withRegion("/price-check/scan", regionCode)}
+          onNavigate={() => openDetail("/price-check/scan")}
           aria-label="바코드 스캔"
           className="flex size-11 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-accent"
         >

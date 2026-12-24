@@ -31,6 +31,7 @@ function setup({ frames = [] as (Decoded | null)[], ...over }: { frames?: (Decod
     onState: (state) => states.push(state),
     onFound,
     intervalMs: 1,
+    readMs: 3,
     ...over,
   });
   return { scanner, cameras, states, decode, lookup, onFound, queue, last: () => states.at(-1), on: () => cameras.filter((c) => c.on).length };
@@ -44,7 +45,7 @@ describe("인식과 조회", () => {
     expect(t.lookup.mock.calls).toEqual([["8801043014809", expect.any(AbortSignal)]]);
     expect(t.onFound.mock.calls).toEqual([["p1"]]);
     expect(t.on()).toBe(0);
-    expect(t.states.map((s) => s.kind)).toEqual(["starting", "scanning", "looking", "found"]);
+    expect(t.states.map((s) => s.kind)).toEqual(["starting", "scanning", "read", "found"]);
     expect(t.decode).toHaveBeenCalledTimes(4);
   });
 
@@ -100,6 +101,89 @@ describe("인식과 조회", () => {
   });
 });
 
+describe("읽은 번호 보여 주기", () => {
+  const CODE = "8801043014809";
+  const scan = async (over: Parameters<typeof setup>[0] = {}) => {
+    const t = setup({ frames: [RAMEN, RAMEN], readMs: 800, ...over });
+    t.scanner.start();
+    await settle();
+    return t;
+  };
+
+  it("카메라를 끄고 0.8초 보여 준 뒤 넘어간다. 조회는 그동안 끝나 더 기다리지 않는다", async () => {
+    const t = await scan();
+    expect([t.on(), t.last()]).toEqual([0, { kind: "read", code: CODE }]);
+    expect(t.lookup).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(780);
+    expect(t.onFound).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(t.onFound.mock.calls).toEqual([["p1"]]);
+    expect(t.last()).toEqual({ kind: "found", code: CODE, scanned: true });
+  });
+
+  it("조회가 더 걸리면 찾는 중으로 이어지고, 오면 바로 넘어간다", async () => {
+    let answer!: (result: LookupResult) => void;
+    const t = await scan({ lookup: () => new Promise((resolve) => (answer = resolve)) });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(t.last()).toEqual({ kind: "looking", code: CODE, scanned: true });
+    answer({ kind: "found", productId: "p2" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.onFound.mock.calls).toEqual([["p2"]]);
+    expect(t.last()).toEqual({ kind: "found", code: CODE, scanned: true, waited: true });
+  });
+
+  it("찾지 못해도 읽은 번호를 다 보여 준 뒤에 안내한다", async () => {
+    const t = await scan({ lookup: async () => ({ kind: "missing" }) });
+    expect(t.last()?.kind).toBe("read");
+    await vi.advanceTimersByTimeAsync(800);
+    expect(t.last()).toEqual({ kind: "result", code: CODE, problem: "missing" });
+  });
+
+  it("보여 주는 동안 떠나면 이동하지 않고 타이머를 치운다", async () => {
+    const t = await scan();
+    t.scanner.dispose();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(t.onFound).not.toHaveBeenCalled();
+    expect(t.last()?.kind).toBe("read");
+  });
+
+  it("보여 주는 동안 숨으면 이동하지 않고, 돌아오면 다시 스캔한다", async () => {
+    const t = await scan();
+    t.scanner.hide();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect([t.last(), t.onFound.mock.calls.length, vi.getTimerCount()]).toEqual([{ kind: "paused" }, 0, 0]);
+    t.scanner.show();
+    await settle();
+    expect(t.last()).toEqual({ kind: "scanning" });
+    t.scanner.dispose();
+  });
+
+  it("조회가 끝나기 전에 숨어도 찾는 중으로 바뀌지 않는다(T26 재리뷰 M17)", async () => {
+    const t = await scan({ lookup: () => new Promise(() => {}) });
+    t.scanner.hide();
+    await settle();
+    expect(t.last()).toEqual({ kind: "paused" });
+  });
+
+  it("카메라를 끄기 전에 알려 읽은 프레임을 먼저 멈춰 보일 수 있다", async () => {
+    let onWhenRead: number | null = null;
+    const t = setup({ frames: [RAMEN, RAMEN], onState: (state) => void (state.kind === "read" && (onWhenRead = t.on())) });
+    t.scanner.start();
+    await settle();
+    expect([onWhenRead, t.on()]).toEqual([1, 0]);
+  });
+
+  it("직접 입력한 번호는 보여 주지 않고 바로 넘어간다", async () => {
+    const t = setup({ readMs: 800 });
+    t.scanner.look(CODE);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.states.map((s) => s.kind)).toEqual(["looking", "found"]);
+    expect(t.onFound).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("카메라 종료", () => {
   it("화면을 떠나면 끄고 더 알리지 않는다", async () => {
     const t = setup();
@@ -135,6 +219,33 @@ describe("카메라 종료", () => {
     await settle();
     expect(signals[0]!.aborted).toBe(true);
     expect(t.last()).toEqual({ kind: "paused" });
+  });
+
+  it("마지막 프레임을 해독하는 동안 숨기면 그 값으로 조회하지 않는다(T25 재리뷰 S01)", async () => {
+    const reads: ((decoded: Decoded) => void)[] = [];
+    const t = setup({ loadDecoder: async () => () => new Promise((resolve) => reads.push(resolve)) });
+    t.scanner.start();
+    await settle();
+    reads[0]!(RAMEN);
+    await settle();
+    t.scanner.hide();
+    reads[1]!(RAMEN);
+    await settle();
+    expect(t.lookup).not.toHaveBeenCalled();
+    expect(t.last()).toEqual({ kind: "paused" });
+  });
+
+  it("숨기거나 떠난 뒤에는 해독을 되풀이하지 않는다(T25 재리뷰 S06)", async () => {
+    for (const leave of ["hide", "dispose"] as const) {
+      const t = setup();
+      t.scanner.start();
+      await settle();
+      t.scanner[leave]();
+      const count = t.decode.mock.calls.length;
+      expect(count).toBeGreaterThan(1);
+      await settle();
+      expect(t.decode).toHaveBeenCalledTimes(count);
+    }
   });
 
   it("결과 안내 중에는 숨겼다 돌아와도 카메라를 켜지 않는다", async () => {

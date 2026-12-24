@@ -72,8 +72,8 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
 
   const counts = page && tabCounts(page);
   const panels: Record<TabId, React.ReactNode> = {
-    regular: page ? <RegularPanel product={product} prices={page} /> : null,
-    deals: page ? <DealsPanel product={product} prices={page} /> : null,
+    regular: page ? <RegularPanel product={product} prices={page} regionCode={regionCode} /> : null,
+    deals: page ? <DealsPanel product={product} prices={page} regionCode={regionCode} /> : null,
     others: page ? <RelatedPanel productId={id} prices={page} regionCode={regionCode} /> : null,
   };
   const waiting = (

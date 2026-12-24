@@ -135,6 +135,23 @@ def region_active(conn: Conn, region_code: str) -> bool:
     )
 
 
+def get_public(conn: Conn, promotion_id: uuid.UUID, region_code: str, now: datetime) -> Row | None:
+    """공개 행사 상세(T26). 활성·대체되지 않음·기간 양끝을 알고 now가 그 안(시작 포함·종료 제외)인
+    행사이고 마트·지역이 활성이며 그 지역 코드일 때만. 그 밖은 서로 구분하지 않고 None."""
+    return conn.execute(
+        "select pm.id, pm.title, pm.valid_from, pm.valid_until,"
+        " s.id as store_id, s.name as store_name"
+        " from app.promotions pm"
+        " join app.stores s on s.id = pm.store_id and s.active"
+        " join app.regions r on r.id = s.region_id and r.active and r.code = %(region)s"
+        " where pm.id = %(id)s and pm.active"
+        " and pm.valid_from is not null and pm.valid_until is not null"
+        " and pm.valid_from <= %(now)s and %(now)s < pm.valid_until"
+        " and not exists (select 1 from app.promotions n where n.replaces_id = pm.id)",
+        {"id": promotion_id, "region": region_code, "now": now},
+    ).fetchone()
+
+
 def current_offers(conn: Conn, region_code: str, now: datetime) -> list[Row]:
     """공개 행사 가격 후보(T21). 최종 판정은 `offers.select`가 T09 규칙으로 한다.
 

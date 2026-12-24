@@ -7046,6 +7046,45 @@
         "title": "PromotionCreate",
         "type": "object"
       },
+      "PromotionDetail": {
+        "properties": {
+          "as_of": {
+            "description": "유효 여부를 판정한 서버 시각",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Offer"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          },
+          "promotion": {
+            "$ref": "#/components/schemas/PublicPromotion"
+          }
+        },
+        "required": [
+          "items",
+          "as_of",
+          "promotion"
+        ],
+        "title": "PromotionDetail",
+        "type": "object"
+      },
       "PromotionUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -7084,6 +7123,44 @@
           }
         },
         "title": "PromotionUpdate",
+        "type": "object"
+      },
+      "PublicPromotion": {
+        "description": "행사 1건. 설명(관리자 자유 입력)·출처·전단지 이미지는 내지 않는다.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "store": {
+            "$ref": "#/components/schemas/OfferStore"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "valid_from": {
+            "description": "시작(포함)",
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_until": {
+            "description": "종료(제외). 화면은 이 시각부터 행사 전체를 숨기고 다시 조회한다",
+            "format": "date-time",
+            "title": "Valid Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "valid_from",
+          "valid_until",
+          "store"
+        ],
+        "title": "PublicPromotion",
         "type": "object"
       },
       "ReadyChecks": {
@@ -8398,6 +8475,41 @@
         "title": "StorePrice",
         "type": "object"
       },
+      "StorePricePage": {
+        "properties": {
+          "as_of": {
+            "description": "유효 여부를 판정한 서버 시각",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StoreRegularPrice"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "다음 페이지 커서. null이면 끝",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "as_of"
+        ],
+        "title": "StorePricePage",
+        "type": "object"
+      },
       "StoreProductAdmin": {
         "properties": {
           "active": {
@@ -8596,6 +8708,66 @@
           "address"
         ],
         "title": "StorePublic",
+        "type": "object"
+      },
+      "StoreRegularPrice": {
+        "description": "한 상품의 이 마트 대표 일반가(5.4 EXACT·REGULAR). 5.17 REGULAR 묶음의 이 마트 가격과 같다.",
+        "properties": {
+          "display_until": {
+            "description": "이 시각부터 보여 주지 않는다(제외). 관측 168시간 초과와 기록 종료 중 빠른 쪽",
+            "format": "date-time",
+            "title": "Display Until",
+            "type": "string"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "product": {
+            "$ref": "#/components/schemas/OfferProduct"
+          },
+          "sale_price": {
+            "description": "1개 값(규격은 product의 가격 기록 값)",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "MANUAL",
+              "BULK_IMPORT",
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "unit_price": {
+            "$ref": "#/components/schemas/OfferUnitPrice",
+            "description": "기준량당 금액. 비교 값을 낼 수 없는 기록은 싣지 않으므로 늘 있다"
+          }
+        },
+        "required": [
+          "price_id",
+          "sale_price",
+          "unit_price",
+          "observed_at",
+          "display_until",
+          "source_type",
+          "product"
+        ],
+        "title": "StoreRegularPrice",
         "type": "object"
       },
       "StoreUpdate": {
@@ -17608,6 +17780,25 @@
             }
           },
           {
+            "description": "마트 id. 그 마트 항목만(없거나 비활성·다른 지역 마트는 빈 목록)",
+            "in": "query",
+            "name": "store",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "마트 id. 그 마트 항목만(없거나 비활성·다른 지역 마트는 빈 목록)",
+              "title": "Store"
+            }
+          },
+          {
             "description": "한 번에 받을 개수 (1~100)",
             "in": "query",
             "name": "limit",
@@ -17659,7 +17850,7 @@
                 }
               }
             },
-            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST)"
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 store 조건의 커서 (BAD_REQUEST)"
           },
           "404": {
             "content": {
@@ -17693,6 +17884,123 @@
           }
         },
         "summary": "지금 유효한 행사 가격(종료 임박순)",
+        "tags": [
+          "promotions"
+        ]
+      }
+    },
+    "/api/v1/promotions/{promotion_id}": {
+      "get": {
+        "operationId": "get_promotion_api_v1_promotions__promotion_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "promotion_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Promotion Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "지역 코드",
+            "in": "query",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "description": "지역 코드",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Region",
+              "type": "string"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromotionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 행사의 커서 (BAD_REQUEST)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "지금 유효하지 않거나(종료·시작 전·기간 모름·비활성·대체) 비활성 마트·지역, 다른 지역, 없는 행사. 서로 구분하지 않는다 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "행사 1건과 그 상품의 행사 가격(종료 임박순)",
         "tags": [
           "promotions"
         ]
@@ -17881,6 +18189,111 @@
           }
         },
         "summary": "마트 상세",
+        "tags": [
+          "stores"
+        ]
+      }
+    },
+    "/api/v1/stores/{store_id}/prices": {
+      "get": {
+        "operationId": "store_prices_api_v1_stores__store_id__prices_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "store_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Store Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "한 번에 받을 개수 (1~100)",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "한 번에 받을 개수 (1~100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py)",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorePricePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 마트의 커서 (BAD_REQUEST)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 마트, 비활성 지역의 마트 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "한 마트의 현재 일반가(상품마다 대표 1건, 카테고리·상품 이름순)",
         "tags": [
           "stores"
         ]

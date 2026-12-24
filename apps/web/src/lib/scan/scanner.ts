@@ -13,8 +13,12 @@ export type ScanState =
   /** 화면이 가려져 카메라를 껐다. 돌아오면 다시 켠다 */
   | { kind: "paused" }
   | { kind: "camera-off"; problem: CameraProblem }
-  | { kind: "looking"; code: string }
-  | { kind: "found" }
+  /** 카메라로 번호를 읽었다. 제대로 찍혔는지 알아보게 잠깐 보여 준다. 조회는 이미 시작했다 */
+  | { kind: "read"; code: string }
+  /** scanned: 카메라로 읽은 번호. 직접 입력한 번호에는 없다 */
+  | { kind: "looking"; code: string; scanned?: true }
+  /** waited: 찾는 중이라고 이미 알렸다 */
+  | { kind: "found"; code: string; scanned?: true; waited?: true }
   | { kind: "result"; code: string; problem: LookupProblem };
 
 export type ScannerDeps = {
@@ -27,11 +31,13 @@ export type ScannerDeps = {
   onFound: (productId: string) => void;
   /** 한 프레임을 끝내고 다음 프레임까지 쉬는 시간 */
   intervalMs?: number;
+  /** 읽은 번호를 보여 주는 시간 */
+  readMs?: number;
 };
 
 export type Scanner = ReturnType<typeof createScanner>;
 
-export function createScanner({ openCamera, grab, loadDecoder, lookup, onState, onFound, intervalMs = 120 }: ScannerDeps) {
+export function createScanner({ openCamera, grab, loadDecoder, lookup, onState, onFound, intervalMs = 120, readMs = 800 }: ScannerDeps) {
   let run = new AbortController();
   let state: ScanState = { kind: "paused" };
 
@@ -62,7 +68,7 @@ export function createScanner({ openCamera, grab, loadDecoder, lookup, onState, 
       if (signal.aborted) return;
       set({ kind: "scanning" });
       const code = await read(decode, signal);
-      if (code !== null && !signal.aborted) void look(code);
+      if (code !== null && !signal.aborted) void look(code, true);
     } catch (error) {
       fail(cameraProblem(error));
     }
@@ -80,23 +86,37 @@ export function createScanner({ openCamera, grab, loadDecoder, lookup, onState, 
     return null;
   }
 
-  /** 카메라를 끄고 조회한다. 앞 조회가 남아 있으면 버린다. */
-  async function look(code: string) {
+  /** 카메라를 끄고 조회한다. 앞 조회가 남아 있으면 버린다. 카메라로 읽었으면 조회하는 동안 번호를 보여 준다. */
+  async function look(code: string, scanned?: true) {
+    // 카메라를 끄면 영상이 사라진다. 화면이 읽은 프레임을 먼저 멈춰 보이게 끄기 전에 알린다
+    if (scanned) set({ kind: "read", code });
     const { signal } = next();
-    set({ kind: "looking", code });
-    const result = await lookup(code, signal);
+    if (!scanned) set({ kind: "looking", code });
+    let waited: true | undefined;
+    const answer = lookup(code, signal);
+    if (scanned) {
+      let answered = false;
+      void answer.then(() => (answered = true));
+      await pause(readMs, signal);
+      if (signal.aborted) return;
+      if (!answered) {
+        waited = true;
+        set({ kind: "looking", code, scanned });
+      }
+    }
+    const result = await answer;
     if (signal.aborted) return;
     if (result.kind !== "found") return set({ kind: "result", code, problem: result.kind });
-    set({ kind: "found" });
+    set({ kind: "found", code, scanned, waited });
     onFound(result.productId);
   }
 
   return {
     start: () => void start(),
     look: (code: string) => void look(code),
-    /** 탭 전환·화면 잠금. 조회와 결과 안내는 카메라가 이미 꺼져 있어 그대로 둔다. */
+    /** 탭 전환·화면 잠금. 읽은 번호를 보여 주던 중이면 못 본 채 넘어가지 않게 다시 스캔한다. 조회와 결과 안내는 그대로 둔다. */
     hide() {
-      if (state.kind !== "starting" && state.kind !== "scanning") return;
+      if (state.kind !== "starting" && state.kind !== "scanning" && state.kind !== "read") return;
       next();
       set({ kind: "paused" });
     },
@@ -106,4 +126,17 @@ export function createScanner({ openCamera, grab, loadDecoder, lookup, onState, 
     /** 화면을 떠난다. 이후 상태를 알리지 않는다. */
     dispose: () => run.abort(),
   };
+}
+
+/** signal이 취소되면 타이머를 치우고 바로 끝난다. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
