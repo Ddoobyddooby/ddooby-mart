@@ -4,6 +4,7 @@ import type { Offer } from "./deals";
 import { createListPlace } from "./list-place";
 import {
   createPriceListFeed,
+  dealKey,
   eventList,
   loadPriceList,
   offerList,
@@ -26,7 +27,7 @@ const offer = (id = "p1", extra: Partial<Offer> = {}): Offer => ({
   price_id: id, price_type: "PROMOTION", sale_price: "990", unit_price, buy_count: null, free_count: null,
   conditions: { description: null, card_issuer: null, bundle_quantity: null, purchase_limit: null },
   valid_from: iso(T0 - HOUR), valid_until: iso(T0 + 24 * HOUR), display_until: iso(T0 + 24 * HOUR), observed_at: iso(T0 - HOUR),
-  source_type: "FLYER", promotion: { id: "m", title: "행사" }, store: { id: "s", name: "합성마트" }, product, ...extra,
+  source_type: "FLYER", promotion: { id: "m", title: "행사" }, store: { id: "s", name: "합성마트" }, product: { ...product, id: `x-${id}` }, ...extra,
 });
 const regular = (id = "r1", extra: Partial<StoreRegularPrice> = {}): StoreRegularPrice => ({
   price_id: id, sale_price: "2980", unit_price, observed_at: iso(T0 - HOUR), display_until: iso(T0 + 100 * HOUR), source_type: "RECEIPT", product, ...extra,
@@ -130,6 +131,51 @@ describe("읽기", () => {
     if (result.kind !== "ok") throw new Error(result.kind);
     expect(result.page.items.map((o) => [o.price_id, o.sale_price])).toEqual([["a", "990"], ["b", "880"], ["c", "990"]]);
     expect(result.ttl).toBeLessThan(1_100);
+  });
+
+  it("더 보기에 같은 거래가 다른 가격 기록으로 오면, 늘어난 만큼 처음부터 다시 읽는다(T26 리뷰 S3-1)", async () => {
+    const at = (id: string, extra: Partial<Offer> = {}) => offer(id, { product: { ...product, id: id[0]! }, ...extra });
+    const fixed = at("a2", { sale_price: "777" });
+    for (const [list, extra] of [[offerList("r"), {}], [eventList("m", "r"), { promotion: head }]] as const) {
+      const after = list.parse(page([at("a1"), at("b1")], "c1", extra))!.page as never;
+      const fetcher = replies(page([at("c1"), fixed], null, extra), page([at("b1"), at("c1"), fixed], null, extra));
+      const result = await loadPriceList<Offer, unknown>(list as never, { after, fetcher });
+      expect(urls(fetcher).map((u) => String(u).split("limit=")[1])).toEqual(["20&cursor=c1", "22"]);
+      expect(result.kind === "ok" && result.page.items.map((o) => [o.price_id, o.sale_price])).toEqual([["b1", "990"], ["c1", "990"], ["a2", "777"]]);
+    }
+  });
+
+  it("카드사가 다른 가격은 둘 다 보인다", async () => {
+    const card = (id: string, card_issuer: string) =>
+      offer(id, { product, price_type: "CARD", promotion: null, conditions: { description: "카드 결제", card_issuer, bundle_quantity: null, purchase_limit: null } });
+    const after = parseOffers(page([card("a", "가카드")], "c1"))!.page;
+    const fetcher = replies(page([card("b", "나카드")]));
+    const result = await loadPriceList(offerList("r"), { after, fetcher });
+    expect(result.kind === "ok" && result.page.items.map((o) => o.price_id)).toEqual(["a", "b"]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("같은 거래의 기준은 마트·상품·유형·규격, 조건이 뜻있는 유형은 조건과 수량까지다", () => {
+    const terms = { description: "조건", card_issuer: null, bundle_quantity: null, purchase_limit: null };
+    const same = (a: Partial<Offer>, b: Partial<Offer>) => dealKey(offer("1", { product, ...a })) === dealKey(offer("2", { product, ...b }));
+    expect(same({}, { sale_price: "1", observed_at: iso(T0), valid_until: iso(T0 + HOUR), source_type: "RECEIPT", store: { id: "s", name: "새 이름" } })).toBe(true);
+    expect(same({}, { conditions: { ...terms, purchase_limit: 2 } })).toBe(true); // 행사가의 조건은 설명일 뿐이다
+    for (const other of [
+      { store: { id: "s2", name: "합성마트" } }, { price_type: "CLEARANCE" }, { product: { ...product, id: "y" } },
+      { product: { ...product, quantity: "2" } }, { product: { ...product, quantity_unit: "g" } }, { product: { ...product, pack_count: 2 } },
+    ] satisfies Partial<Offer>[]) expect(same({}, other)).toBe(false);
+    const deals: Partial<Offer>[] = [
+      { price_type: "MEMBER", conditions: terms }, { price_type: "BULK", conditions: { ...terms, bundle_quantity: 2 } },
+      { price_type: "MULTIBUY", conditions: terms, buy_count: 1, free_count: 1 },
+    ];
+    for (const deal of deals) {
+      expect(same(deal, deal)).toBe(true);
+      for (const change of [{ description: "다름" }, { bundle_quantity: 3 }, { purchase_limit: 1 }]) {
+        expect(same(deal, { ...deal, conditions: { ...deal.conditions!, ...change } })).toBe(false);
+      }
+      expect(same(deal, { ...deal, buy_count: 5 })).toBe(false);
+      expect(same(deal, { ...deal, free_count: 5 })).toBe(false);
+    }
   });
 
   it("404: 할인·마트는 화면을 다시 읽고, 행사는 볼 수 없는 행사다", async () => {

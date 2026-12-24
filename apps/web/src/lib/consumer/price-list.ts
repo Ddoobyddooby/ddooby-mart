@@ -30,6 +30,8 @@ export type PriceList<T, H = null> = {
   on404: "region-gone" | "rejected";
   /** 처음 보일 개수. 생략하면 PAGE_SIZE. 더 보기는 항상 PAGE_SIZE씩 */
   first?: number;
+  /** 같은 거래면 같은 값. 목록에는 거래마다 1건이라, 다른 price_id로 또 오면 그사이 가격이 바뀐 것이다 */
+  dealKey?: (item: T) => string;
 };
 
 // ───────────────────────────── 응답 검사 ─────────────────────────────
@@ -74,17 +76,28 @@ export const parseStorePrices = (data: unknown) => parseList(data, validRegular,
 
 // ───────────────────────────── 목록 네 가지 ─────────────────────────────
 
+const TERMS_MATTER: ReadonlySet<string> = new Set<Offer["price_type"]>(["MEMBER", "CARD", "BULK", "MULTIBUY"]);
+
+/** 5.14의 "되풀이된 관측" 기준. 카드사처럼 조건이 다르면 다른 거래다. */
+export function dealKey({ store, product, price_type, conditions: c, buy_count, free_count }: Offer): string {
+  const terms = [c.description, c.card_issuer, c.bundle_quantity, c.purchase_limit, buy_count, free_count];
+  const spec = [product.quantity, product.quantity_unit, product.pack_count];
+  return JSON.stringify([store.id, product.id, price_type, ...spec, ...(TERMS_MATTER.has(price_type) ? terms : [])]);
+}
+
 /** store가 빈 문자열이면 지역 전체 */
 export const offerList = (region: string, store = ""): PriceList<Offer> => ({
   path: "/promotions",
   params: { region, ...(store ? { store } : null) },
   parse: parseOffers,
+  dealKey,
   on404: "region-gone",
 });
 export const eventList = (id: string, region: string): PriceList<Offer, EventHead> => ({
   path: `/promotions/${encodeURIComponent(id)}`,
   params: { region },
   parse: parseEvent,
+  dealKey,
   on404: "rejected",
 });
 export const storePriceList = (id: string): PriceList<StoreRegularPrice> => ({
@@ -108,9 +121,10 @@ function merge<T extends Row>(before: readonly T[], after: readonly T[]): T[] {
 
 /** `count`개가 찰 때까지 이어 읽는다. `after`가 있으면 그 뒤를 읽어 합친 목록 전체를 돌려준다. */
 export async function loadPriceList<T extends Row, H>(
-  { path, params, parse, on404 }: PriceList<T, H>,
+  list: PriceList<T, H>,
   { after = null, count = PAGE_SIZE, signal, fetcher = fetch }: { after?: PricePage<T, H> | null; count?: number; signal?: AbortSignal; fetcher?: typeof fetch } = {},
 ): Promise<FeedResult<PricePage<T, H>>> {
+  const { path, params, parse, on404, dealKey: keyOf } = list;
   const elapsed = stopwatch();
   let page = after;
   let ttl = Infinity;
@@ -133,6 +147,12 @@ export async function loadPriceList<T extends Row, H>(
 
     ttl = Math.min(ttl, startedAt + parsed.ttl);
     const next = parsed.page;
+    if (after && keyOf) {
+      const shown = new Map(after.items.map((item) => [keyOf(item), item.price_id]));
+      const changed = next.items.some((item) => (shown.get(keyOf(item)) ?? item.price_id) !== item.price_id);
+      // 옛 가격과 새 가격을 함께 보이지 않게 처음부터 다시 읽는다. 누른 만큼 더 보이도록 다음 쪽까지 읽는다
+      if (changed) return loadPriceList(list, { signal, fetcher, count: after.items.length + count });
+    }
     page = page ? { ...next, items: merge(page.items, next.items) } : next;
     got += next.items.length;
     if (!next.next_cursor || got >= count || next.items.length === 0) return { kind: "ok", page, ttl };
