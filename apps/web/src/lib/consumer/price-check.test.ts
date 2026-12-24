@@ -131,6 +131,18 @@ describe("판단 문구(contract 5.18)", () => {
     expect(texts(body(flat), { amount: "2999" })).toEqual(["최저가보다 싸요", "1원 싸요", "0.1% 미만 싸요"]);
   });
 
+  it("반올림해서 같아 보일 뿐인 값은 평균과 같다고 하지 않는다(리뷰 S2-1)", () => {
+    const rounded = (value: string, extra: object) =>
+      texts(unit({
+        input: value, lowest: value, highest: value, average: value, difference: "0.00", ratio_percent: "0.0",
+        prices: ["a", "b", "c"].map((id) => price(id, "2000", { ...KILO, value })), ...extra,
+      }), WEIGHED);
+    expect(rounded("333.33", { judgement: "ABOVE_AVERAGE" })).toEqual(["평균보다 비싸요", "0.01원 미만 비싸요", "0.1% 미만 비싸요"]);
+    expect(rounded("333.33", { judgement: "HIGHEST" })).toEqual(["최고가보다 비싸요", "0.01원 미만 비싸요", "0.1% 미만 비싸요"]);
+    expect(rounded("0.00", { judgement: "LOWEST", ratio_percent: "-50.0" })).toEqual(["최저가와 같아요", "같아요", "50% 싸요"]);
+    expect(rounded("333.33", { judgement: "LOWEST" })).toEqual(["최저가와 같아요", "같아요", "같아요"]);
+  });
+
   it("무게로 비교하면 기준량당 값을 쓴다. 반올림해 0이어도 판단이 다르면 같다고 하지 않는다", () => {
     expect(texts(unit(), WEIGHED)).toEqual(["평균보다 싸요", "20원 비싸요", "4.8% 싸요"]);
     expect(texts(unit({ input: "180.00", difference: "0.00", ratio_percent: "-14.3" }), WEIGHED)[1]).toBe("0.01원 미만 비싸요");

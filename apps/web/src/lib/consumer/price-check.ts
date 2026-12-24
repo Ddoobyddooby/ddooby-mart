@@ -219,8 +219,10 @@ export function differenceText({ difference, stats }: PriceCheck): string {
 /** "3.1% 싸요" · "0.1% 미만 비싸요" · "같아요" */
 export function ratioText({ stats, input }: PriceCheck): string {
   const { ratio, judgement, lowest, highest } = stats!;
-  // 모든 마트의 가격이 같고 입력도 같으면 판단은 LOWEST지만 평균과도 같다
-  if (judgement === "AVERAGE" || (lowest === highest && input === lowest)) return "같아요";
+  // 모든 마트의 가격이 같고 입력도 같으면 판단은 LOWEST지만 평균과도 같다.
+  // 반올림해서 같아 보이는 값도 있어 판단과 비율까지 맞을 때만 쓴다(contract 5.18)
+  const allSame = judgement === "LOWEST" && signOf(ratio) === 0 && lowest === highest && input === lowest;
+  if (judgement === "AVERAGE" || allSame) return "같아요";
   const size = signOf(ratio) === 0 ? "0.1% 미만" : `${formatDecimal(ratio.replace("-", "").replace(/\.0$/, ""))}%`;
   return `${size} ${SIGNS[judgement].ratio < 0 ? "싸요" : "비싸요"}`;
 }
