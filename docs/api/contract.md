@@ -1525,7 +1525,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 **같은 시각의 같은 자료**: 한 응답의 판단과 `prices`, 같은 기준 시각의 5.17 `REGULAR` 통계는 서로 같아야 한다.
 
-**오류**: 형식 422. 아래 세 가지도 422 `VALIDATION_ERROR`이며 `details[].type`으로 구분한다: `quantity_required`(`["body","quantity"]`), `invalid_quantity`(`["body","quantity"]`), `unit_incompatible`(`["body","quantity_unit"]`). 금액 범위는 `["body","amount"]`. 없거나 비활성인 상품·지역 404, 503. 양에 관한 세 오류는 상품을 읽은 뒤 판단하므로 없는 상품이면 404가 먼저다.
+**오류**: 형식 422. 아래 세 가지도 422 `VALIDATION_ERROR`이며 `details[].type`으로 구분한다: `quantity_required`(`["body","quantity"]`), `invalid_quantity`(`["body","quantity"]`), `unit_incompatible`(`["body","quantity_unit"]`). 금액 범위는 `invalid_amount`(`["body","amount"]`). 없거나 비활성인 상품·지역 404, 503. 양에 관한 세 오류는 상품을 읽은 뒤 판단하므로 없는 상품이면 404가 먼저다.
 
 **화면 문구**(사실만 말하고 구매를 권하지 않는다. 사용자 결정)
 
