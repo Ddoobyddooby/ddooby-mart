@@ -1,13 +1,13 @@
 "use client";
 
-import { CameraOff, SearchX, ShieldCheck } from "lucide-react";
+import { CameraOff, CircleCheck, SearchX, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { NameSearchLink } from "@/features/search/name-search-link";
 import { checkHref } from "@/lib/consumer/price-check-place";
-import { cameFromApp, keepOpened } from "@/lib/consumer/events";
-import { openProduct } from "@/lib/consumer/product-place";
+import { keepOpened } from "@/lib/consumer/events";
+import { openScannedProduct } from "@/lib/consumer/product-place";
 import { withRegion } from "@/lib/consumer/region";
 import { codeFromInput } from "@/lib/scan/barcode";
 import { createGrabber, openCamera, type CameraProblem } from "@/lib/scan/camera";
@@ -52,12 +52,14 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
       grab: createGrabber(video),
       loadDecoder,
       lookup: lookupBarcode,
-      onState: setState,
+      onState: (next) => {
+        if (next.kind === "read") navigator.vibrate?.(60); // iOS에는 없다
+        setState(next);
+      },
       onFound: (productId) => {
         // 뒤로 가면 카메라가 아니라 스캔 전 화면이 나온다
         if (forCheck) return router.replace(checkHref(productId, regionCode));
-        // 이 스캔 화면은 상품으로 바뀌므로 한 칸 뒤가 스캔을 연 화면이다. 주소로 직접 연 스캔이면 돌아갈 곳이 없다
-        openProduct(productId, cameFromApp() ? 1 : 0);
+        openScannedProduct(productId);
         router.replace(withRegion(`/products/${productId}`, regionCode));
       },
     });
@@ -75,7 +77,8 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
     if (state.kind === "result") resultRef.current?.focus();
   }, [state]);
 
-  const looking = state.kind === "looking" || state.kind === "found";
+  const looking = state.kind === "read" || state.kind === "looking" || state.kind === "found";
+  const scanned = state.kind === "read" || (looking && state.scanned) ? state.code : null;
   const result = state.kind === "result" ? { ...state, ...lookupText(state.problem) } : null;
   const cameraOff = state.kind === "camera-off" ? { ...state, ...CAMERA_TEXT[state.problem] } : null;
 
@@ -91,13 +94,14 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
     <div className="mx-auto w-full max-w-[560px] px-5 pt-4">
       <h1 className="text-[22px] font-extrabold">바코드 스캔</h1>
       <p role="status" className="sr-only">
-        {cameraOff ? `${cameraOff.title}. ${cameraOff.body}` : result ? "" : STATUS[state.kind as keyof typeof STATUS]}
+        {cameraOff ? `${cameraOff.title}. ${cameraOff.body}` : result ? "" : state.kind === "read" ? `${READ}. ${state.code}` : STATUS[state.kind as keyof typeof STATUS]}
       </p>
 
       <div ref={stageRef} tabIndex={-1} role="group" aria-label="카메라" className="mt-3 rounded-lg focus:outline-none">
         {/* 비디오는 늘 두어야 다시 스캔할 때 같은 요소에 카메라를 잇는다 */}
         <div className={cn("relative aspect-[4/3] overflow-hidden rounded-lg bg-[#142f27]", (result || cameraOff) && "hidden")}>
-          <video ref={videoRef} muted playsInline aria-hidden="true" className="size-full object-cover" />
+          {/* 켜는 동안에는 가린다. 초점이 맞는 카메라로 바꿔 켜면 영상이 끊겼다 나와 깜박인다 */}
+          <video ref={videoRef} muted playsInline aria-hidden="true" className={cn("size-full object-cover", state.kind !== "scanning" && "opacity-0")} />
           {state.kind === "scanning" ? (
             <>
               <div aria-hidden="true" className="absolute inset-x-[8%] inset-y-[22%] rounded-lg border-3 border-white shadow-[0_0_0_999px_rgb(0_0_0/0.5)]" />
@@ -105,6 +109,14 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
                 {STATUS.scanning}
               </p>
             </>
+          ) : scanned !== null ? (
+            <div aria-hidden="true" className="absolute inset-0 flex flex-col items-center justify-center px-5 text-center text-white">
+              <CircleCheck className="size-14 text-[#8fe3bd]" />
+              <p className="mt-2 text-xl font-extrabold">{READ}</p>
+              <p className="mt-0.5 text-[17px] font-semibold tabular-nums">{scanned}</p>
+              {/* 안내가 바뀌어도 체크 표시와 번호는 움직이지 않는다 */}
+              <p className="mt-2 h-5 text-sm">{state.kind === "read" ? "" : STATUS[state.kind as keyof typeof STATUS]}</p>
+            </div>
           ) : (
             <p aria-hidden="true" className="absolute inset-0 grid place-items-center px-5 text-center text-[15px] font-semibold text-white">
               {result || cameraOff ? "" : STATUS[state.kind as keyof typeof STATUS]}
@@ -173,6 +185,7 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
   );
 }
 
+const READ = "찍었어요";
 const STATUS = {
   starting: "카메라를 준비하고 있어요. 권한을 물으면 허용해 주세요.",
   scanning: "바코드를 네모 안에 맞춰 주세요.",
