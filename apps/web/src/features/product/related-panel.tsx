@@ -8,7 +8,7 @@ import { ProductLink } from "@/features/home/product-link";
 import { RowsNote, SectionHead } from "@/features/product/price-panels";
 import { kstDateOf } from "@/lib/admin/kst";
 import { SOURCE_LABELS, productText, specText } from "@/lib/consumer/offer-text";
-import { readProductPlace } from "@/lib/consumer/product-place";
+import { backThrough } from "@/lib/consumer/product-place";
 import { differsText, lowestText, valueText, type Basis, type ProductPrices, type Related, type RelatedItem } from "@/lib/consumer/product-prices";
 import { formatDateLabel } from "@/lib/date";
 
@@ -70,10 +70,7 @@ function RelatedRow({ item, productId, basis, regionCode }: RowProps & { item: R
     <ProductLink
       productId={item.id}
       regionCode={regionCode}
-      searchBack={() => {
-        const { back } = readProductPlace(productId);
-        return back === 0 ? 0 : back + 1;
-      }}
+      back={() => backThrough(productId)}
       className="block py-3.5 hover:bg-muted focus-visible:-outline-offset-3"
     >
       <span className="flex flex-wrap items-start justify-between gap-x-3">

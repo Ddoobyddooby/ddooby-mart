@@ -200,7 +200,6 @@ function ProductRow({
     <ProductLink
       productId={product.id}
       regionCode={regionCode}
-      searchBack={1}
       onOpen={onOpen}
       className="block py-3 hover:bg-muted focus-visible:-outline-offset-3 min-[800px]:py-4"
     >
