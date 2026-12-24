@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useKeyboardRoom } from "@/features/price-check/use-keyboard-room";
 import { ProductHead } from "@/features/product/product-head";
 import { UNIT_LABELS } from "@/lib/consumer/offer-text";
 import { MEASURES, amountText, caretAfter, cleanAmount, readDraft, type CheckDraft, type CheckErrors, type CheckUnit } from "@/lib/consumer/price-check";
@@ -13,7 +14,7 @@ type Measure = (typeof MEASURES)[keyof typeof MEASURES];
 
 const FIELD = "mt-1.5 flex items-baseline gap-2 border-b-2 border-primary has-[input:focus]:outline-3 has-[input:focus]:outline-offset-1 has-[input:focus]:outline-ring";
 const INPUT =
-  "h-12 w-full min-w-0 bg-transparent text-right text-[34px] font-extrabold tracking-tight tabular-nums outline-none placeholder:text-xl placeholder:font-medium placeholder:tracking-normal placeholder:text-muted-foreground focus-visible:outline-none";
+  "h-12 w-full min-w-0 scroll-mt-10 bg-transparent text-right text-[34px] font-extrabold tracking-tight tabular-nums outline-none placeholder:text-xl placeholder:font-medium placeholder:tracking-normal placeholder:text-muted-foreground focus-visible:outline-none";
 
 /** 가격표 금액 입력. 규격 없는 상품은 양도 함께 받는다. */
 export function CheckForm({
@@ -35,7 +36,11 @@ export function CheckForm({
   const [errors, setErrors] = useState<CheckErrors>({});
   const amountRef = useRef<HTMLInputElement>(null);
   const quantityRef = useRef<HTMLInputElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const shown = amountText(amount);
+
+  const reveal = useKeyboardRoom(buttonRef);
+  useEffect(() => reveal(), [errors, reveal]);
 
   useEffect(() => {
     if (focusOnOpen()) amountRef.current?.focus();
@@ -143,7 +148,7 @@ export function CheckForm({
           </>
         ) : null}
 
-        <Button type="submit" className="mt-4 h-13 w-full text-[17px]">
+        <Button ref={buttonRef} type="submit" className="mt-4 h-13 w-full text-[17px]">
           가격 비교하기
         </Button>
         {/* 자판이 올라와도 입력칸과 버튼이 함께 보이게 안내는 버튼 아래에 둔다 */}
