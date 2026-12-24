@@ -42,6 +42,12 @@ describe("buildConsumerCsp", () => {
     expect(consumer["connect-src"]).toEqual(["'self'"]);
     expect(consumer["img-src"]).toEqual(["'self'", "data:"]);
     const admin = directives(buildAdminCsp({ nonce: "n1", supabaseUrl: null, dev: false }));
-    expect({ ...consumer, "img-src": [] }).toEqual({ ...admin, "img-src": [] });
+    expect({ ...consumer, "img-src": [], "script-src": [] }).toEqual({ ...admin, "img-src": [], "script-src": [] });
+  });
+
+  it("wasm만 더 허용하고 unsafe-eval은 운영에 없다. 관리자에는 wasm도 없다", () => {
+    const script = (csp: string) => directives(csp)["script-src"];
+    expect(script(buildConsumerCsp({ nonce: "n1", dev: false }))).toEqual(["'self'", "'nonce-n1'", "'strict-dynamic'", "'wasm-unsafe-eval'"]);
+    expect(script(buildAdminCsp({ nonce: "n1", supabaseUrl: null, dev: true }))).not.toContain("'wasm-unsafe-eval'");
   });
 });
