@@ -11,15 +11,15 @@ import { kstDateOf } from "@/lib/admin/kst";
 import { STORE_PARAM, eventsHref, eventsPlace } from "@/lib/consumer/events";
 import { NO_GUARANTEE, cautionText } from "@/lib/consumer/offer-text";
 import { offerList } from "@/lib/consumer/price-list";
-import type { Store } from "@/lib/consumer/stores";
+import { isUnknownStore, type Store } from "@/lib/consumer/stores";
 import { formatDateLabel } from "@/lib/date";
 import { cn } from "@/lib/utils";
 
 /** 할인 목록. 고른 마트는 주소(?store=)가 기준이다. stores가 null이면 마트 목록을 읽지 못한 것 */
 export function EventsScreen({ stores, regionCode }: { stores: Pick<Store, "id" | "name">[] | null; regionCode: string }) {
   const wanted = useSearchParams().get(STORE_PARAM) ?? "";
-  // 이 지역에 없는 마트면 전체를 보여 준다. 목록을 읽지 못했으면 없다고 단정하지 않는다
-  const unknown = wanted !== "" && stores !== null && !stores.some((s) => s.id === wanted);
+  // 이 지역에 없는 마트면 전체를 보여 준다
+  const unknown = isUnknownStore(wanted, stores);
   const store = unknown ? "" : wanted;
   const list = useMemo(() => offerList(regionCode, store), [regionCode, store]);
   const view = usePriceList(list, eventsPlace, eventsHref(wanted, regionCode));

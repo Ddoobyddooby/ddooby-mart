@@ -61,6 +61,14 @@ export async function fetchStore(id: string, options: Options = {}): Promise<Sto
   }
 }
 
+/** 다른 지역의 마트는 그 지역 화면에 보이지 않는다. */
+export const storeInRegion = (result: StoreResult, regionCode: string): StoreResult =>
+  result.kind === "ok" && result.store.region_code !== regionCode ? { kind: "missing" } : result;
+
+/** 주소로 고른 마트가 이 지역에 없는지. stores가 null이면 목록을 읽지 못한 것이라 없다고 단정하지 않는다. */
+export const isUnknownStore = (wanted: string, stores: readonly Pick<Store, "id">[] | null): boolean =>
+  wanted !== "" && stores !== null && !stores.some((s) => s.id === wanted);
+
 /**
  * 네이버 지도 웹 검색. 주소가 없으면 지역 이름을 붙여 같은 이름의 다른 동네 마트를 줄인다.
  * 형식은 2026-12-25에 서울역 1건으로 확인했다(공식 문서로 정해진 주소는 아니다).

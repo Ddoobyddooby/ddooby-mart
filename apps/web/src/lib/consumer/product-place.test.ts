@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { backThrough, openProduct, readProductPlace, saveProductPlace } from "./product-place";
+import { keepOpened, openDetail } from "./events";
+import { backThrough, openProduct, openScannedProduct, readProductPlace, saveProductPlace } from "./product-place";
 
 const at = (productId: string, state: object = { __NA: true }) => {
   const win = {
@@ -18,6 +19,21 @@ describe("들어온 화면으로 돌아갈 자리", () => {
     expect(win.history.state).toMatchObject({ __NA: true });
     openProduct("z", 0); // 앞 이동의 값이 없어져도
     expect(readProductPlace("a", win)).toEqual({ back: 1, tab: null });
+  });
+  it("링크가 따로 정하지 않으면 누른 화면으로 돌아간다", () => {
+    openProduct("k");
+    expect(readProductPlace("k", at("k")).back).toBe(1);
+  });
+  it("앱 안에서 연 스캔은 스캔을 연 화면으로, 주소로 연 스캔은 돌아갈 곳이 없다", () => {
+    const scan = () => ({ ...at(""), location: { pathname: "/price-check/scan" } });
+    openScannedProduct("l", scan());
+    expect(readProductPlace("l", at("l")).back).toBe(0);
+    const history = { state: null as unknown, replaceState: (next: unknown) => void (history.state = next) };
+    const opened = { ...scan(), history };
+    openDetail("/price-check/scan?region=other");
+    keepOpened(opened);
+    openScannedProduct("l", opened);
+    expect(readProductPlace("l", at("l")).back).toBe(1);
   });
   it("주소로 직접 열면 돌아갈 곳이 없다", () => expect(readProductPlace("b", at("b")).back).toBe(0));
   it("취소한 이동은 다음에 다른 곳에서 연 상품에 섞이지 않는다", () => {

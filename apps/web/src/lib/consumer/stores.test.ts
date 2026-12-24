@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { fetchStore, fetchStores, naverMapHref } from "./stores";
+import { fetchStore, fetchStores, naverMapHref, isUnknownStore, storeInRegion } from "./stores";
 
 const baseUrl = new URL("http://api.test");
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -41,6 +41,23 @@ describe("마트 하나", () => {
     const fetcher = status(200);
     expect(await fetchStore("../regions", { baseUrl, fetcher })).toEqual({ kind: "missing" });
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("지역의 마트", () => {
+  it("다른 지역의 마트는 없는 마트로 본다", () => {
+    const ok = { kind: "ok", store: store() } as const;
+    expect(storeInRegion(ok, "r")).toBe(ok);
+    expect(storeInRegion(ok, "other")).toEqual({ kind: "missing" });
+    expect(storeInRegion({ kind: "error" }, "other")).toEqual({ kind: "error" });
+  });
+  it("이 지역에 없는 마트를 고른 주소를 가려낸다. 목록을 못 읽었거나 고르지 않았으면 아니다", () => {
+    const stores = [{ id: "a" }, { id: "b" }];
+    expect(isUnknownStore("c", stores)).toBe(true);
+    expect(isUnknownStore("c", [])).toBe(true);
+    expect(isUnknownStore("b", stores)).toBe(false);
+    expect(isUnknownStore("c", null)).toBe(false);
+    expect(isUnknownStore("", stores)).toBe(false);
   });
 });
 
