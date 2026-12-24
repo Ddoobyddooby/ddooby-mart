@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 from psycopg import sql
 
@@ -104,3 +105,37 @@ def update(conn: Conn, store_id: uuid.UUID, changes: dict[str, object]) -> bool:
         {**changes, "id": store_id},
     )
     return cur.rowcount == 1
+
+
+def regular_records(conn: Conn, store_id: uuid.UUID, since: datetime, until: datetime) -> list[Row]:
+    """마트 일반가(T26) 후보: 이 마트의 활성 매핑·실효 활성 상품의 현재 `REGULAR` 기록 중 관측이
+    [now - 168시간, now + 5분]인 것. 상품·카테고리 정보를 함께 읽는다(상품마다 추가 쿼리 없음).
+
+    그 밖의 기록은 엔진도 제외하므로(stale·future_observed) 걸러도 결과가 같다. 기간·금액·규격
+    판정과 대표 선정은 엔진이 한다. 마트·지역 활성은 호출 전에 확인한다.
+    """
+    return conn.execute(
+        "select pr.id, pr.store_id, sp.product_id, pr.price_type, pr.sale_price,"
+        " pr.regular_price, pr.quantity, pr.quantity_unit, pr.pack_count, pr.buy_count,"
+        " pr.free_count, pr.conditions, pr.observed_at, pr.valid_from, pr.valid_until,"
+        " ps.source_type,"
+        " p.group_id, p.product_type, p.name as product_name, p.brand, p.origin,"
+        " p.quantity as product_quantity, p.quantity_unit as product_quantity_unit,"
+        " p.pack_count as product_pack_count,"
+        " c.code as category_code, c.name as category_name, c.sort_order as category_sort_order,"
+        " coalesce(p.base_quantity, c.base_quantity) as base_quantity,"
+        " coalesce(p.base_unit, c.base_unit) as base_unit"
+        " from app.store_products sp"
+        " join app.products p on p.id = sp.product_id and p.active"
+        " join app.product_groups g on g.id = p.group_id and g.active"
+        " join app.categories c on c.id = g.category_id and c.active"
+        # 매핑별로 찾는다(5.16 regular_records와 같은 방식)
+        " join lateral (select * from app.price_records"
+        " where store_product_id = sp.id and price_type = 'REGULAR'"
+        " and superseded_at is null and revoked_at is null"
+        " and observed_at >= %(since)s and observed_at <= %(until)s offset 0"
+        " ) pr on pr.store_id = sp.store_id"
+        " join app.price_sources ps on ps.id = pr.source_id"
+        " where sp.store_id = %(store)s and sp.active",
+        {"store": store_id, "since": since, "until": until},
+    ).fetchall()

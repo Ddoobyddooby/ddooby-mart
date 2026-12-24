@@ -1,4 +1,8 @@
-"""행사 API. 공개: GET /api/v1/promotions(T21). 관리자: /api/v1/admin/promotions(T08)."""
+"""행사 API.
+
+공개: GET /api/v1/promotions(T21, store 필터 T26), /promotions/{id}(T26).
+관리자: /api/v1/admin/promotions(T08).
+"""
 
 import uuid
 from datetime import UTC, datetime
@@ -21,7 +25,9 @@ from app.modules.promotion.schemas import (
     PeriodConfirmed,
     PromotionAdmin,
     PromotionCreate,
+    PromotionDetail,
     PromotionUpdate,
+    PublicPromotion,
 )
 
 public_router = APIRouter(tags=["promotions"])
@@ -46,16 +52,58 @@ def _offer(r: Row) -> Offer:
     "/promotions",
     response_model=OfferPage,
     summary="지금 유효한 행사 가격(종료 임박순)",
-    responses=error_responses({400: BAD_CURSOR, 404: "없거나 비활성인 지역 (NOT_FOUND)"}),
+    responses=error_responses(
+        {
+            400: "잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 store 조건의 커서"
+            " (BAD_REQUEST)",
+            404: "없거나 비활성인 지역 (NOT_FOUND)",
+        }
+    ),
 )
 def list_promotions(
     db: DB,
     paging: Annotated[PageParams, Depends(page_params)],
     region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
+    store: Annotated[
+        uuid.UUID | None,
+        Query(description="마트 id. 그 마트 항목만(없거나 비활성·다른 지역 마트는 빈 목록)"),
+    ] = None,
 ) -> OfferPage:
     now = datetime.now(UTC)
-    rows, next_cursor = service.list_public(db, region, now, paging.cursor, paging.limit)
+    rows, next_cursor = service.list_public(db, region, now, paging.cursor, paging.limit, store)
     return OfferPage(items=[_offer(r) for r in rows], next_cursor=next_cursor, as_of=now)
+
+
+@public_router.get(
+    "/promotions/{promotion_id}",
+    response_model=PromotionDetail,
+    summary="행사 1건과 그 상품의 행사 가격(종료 임박순)",
+    responses=error_responses(
+        {
+            400: "잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 행사의 커서 (BAD_REQUEST)",
+            404: "지금 유효하지 않거나(종료·시작 전·기간 모름·비활성·대체) 비활성 마트·지역,"
+            " 다른 지역, 없는 행사. 서로 구분하지 않는다 (NOT_FOUND)",
+        }
+    ),
+)
+def get_promotion(
+    db: DB,
+    promotion_id: uuid.UUID,
+    paging: Annotated[PageParams, Depends(page_params)],
+    region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
+) -> PromotionDetail:
+    now = datetime.now(UTC)
+    promotion, rows, next_cursor = service.get_public(
+        db, promotion_id, region, now, paging.cursor, paging.limit
+    )
+    return PromotionDetail(
+        as_of=now,
+        promotion=PublicPromotion.model_validate(
+            {**promotion, "store": {"id": promotion["store_id"], "name": promotion["store_name"]}}
+        ),
+        items=[_offer(r) for r in rows],
+        next_cursor=next_cursor,
+    )
 
 
 @admin_router.get(

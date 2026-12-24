@@ -1092,6 +1092,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/promotions/{promotion_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 행사 1건과 그 상품의 행사 가격(종료 임박순) */
+        get: operations["get_promotion_api_v1_promotions__promotion_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/regions": {
         parameters: {
             query?: never;
@@ -1135,6 +1152,23 @@ export interface paths {
         };
         /** 마트 상세 */
         get: operations["get_store_api_v1_stores__store_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stores/{store_id}/prices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 한 마트의 현재 일반가(상품마다 대표 1건, 카테고리·상품 이름순) */
+        get: operations["store_prices_api_v1_stores__store_id__prices_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3822,6 +3856,23 @@ export interface components {
              */
             valid_until?: string | null;
         };
+        /** PromotionDetail */
+        PromotionDetail: {
+            /**
+             * As Of
+             * Format: date-time
+             * @description 유효 여부를 판정한 서버 시각
+             */
+            as_of: string;
+            /** Items */
+            items: components["schemas"]["Offer"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+            promotion: components["schemas"]["PublicPromotion"];
+        };
         /** PromotionUpdate */
         PromotionUpdate: {
             /** Active */
@@ -3830,6 +3881,32 @@ export interface components {
             description?: string | null;
             /** Title */
             title?: string | null;
+        };
+        /**
+         * PublicPromotion
+         * @description 행사 1건. 설명(관리자 자유 입력)·출처·전단지 이미지는 내지 않는다.
+         */
+        PublicPromotion: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            store: components["schemas"]["OfferStore"];
+            /** Title */
+            title: string;
+            /**
+             * Valid From
+             * Format: date-time
+             * @description 시작(포함)
+             */
+            valid_from: string;
+            /**
+             * Valid Until
+             * Format: date-time
+             * @description 종료(제외). 화면은 이 시각부터 행사 전체를 숨기고 다시 조회한다
+             */
+            valid_until: string;
         };
         /** ReadyChecks */
         ReadyChecks: {
@@ -4413,6 +4490,22 @@ export interface components {
             /** Value */
             value: string | null;
         };
+        /** StorePricePage */
+        StorePricePage: {
+            /**
+             * As Of
+             * Format: date-time
+             * @description 유효 여부를 판정한 서버 시각
+             */
+            as_of: string;
+            /** Items */
+            items: components["schemas"]["StoreRegularPrice"][];
+            /**
+             * Next Cursor
+             * @description 다음 페이지 커서. null이면 끝
+             */
+            next_cursor?: string | null;
+        };
         /** StoreProductAdmin */
         StoreProductAdmin: {
             /** Active */
@@ -4512,6 +4605,42 @@ export interface components {
             name: string;
             /** Region Code */
             region_code: string;
+        };
+        /**
+         * StoreRegularPrice
+         * @description 한 상품의 이 마트 대표 일반가(5.4 EXACT·REGULAR). 5.17 REGULAR 묶음의 이 마트 가격과 같다.
+         */
+        StoreRegularPrice: {
+            /**
+             * Display Until
+             * Format: date-time
+             * @description 이 시각부터 보여 주지 않는다(제외). 관측 168시간 초과와 기록 종료 중 빠른 쪽
+             */
+            display_until: string;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            product: components["schemas"]["OfferProduct"];
+            /**
+             * Sale Price
+             * @description 1개 값(규격은 product의 가격 기록 값)
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "MANUAL" | "BULK_IMPORT" | "FLYER" | "RECEIPT" | "PRICE_TAG";
+            /** @description 기준량당 금액. 비교 값을 낼 수 없는 기록은 싣지 않으므로 늘 있다 */
+            unit_price: components["schemas"]["OfferUnitPrice"];
         };
         /** StoreUpdate */
         StoreUpdate: {
@@ -10786,6 +10915,8 @@ export interface operations {
             query: {
                 /** @description 지역 코드 */
                 region: string;
+                /** @description 마트 id. 그 마트 항목만(없거나 비활성·다른 지역 마트는 빈 목록) */
+                store?: string | null;
                 /** @description 한 번에 받을 개수 (1~100) */
                 limit?: number;
                 /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
@@ -10806,7 +10937,7 @@ export interface operations {
                     "application/json": components["schemas"]["OfferPage"];
                 };
             };
-            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록의 커서 (BAD_REQUEST) */
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 store 조건의 커서 (BAD_REQUEST) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -10816,6 +10947,71 @@ export interface operations {
                 };
             };
             /** @description 없거나 비활성인 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_promotion_api_v1_promotions__promotion_id__get: {
+        parameters: {
+            query: {
+                /** @description 지역 코드 */
+                region: string;
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                promotion_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromotionDetail"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 행사의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 지금 유효하지 않거나(종료·시작 전·기간 모름·비활성·대체) 비활성 마트·지역, 다른 지역, 없는 행사. 서로 구분하지 않는다 (NOT_FOUND) */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -10945,6 +11141,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorePublic"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    store_prices_api_v1_stores__store_id__prices_get: {
+        parameters: {
+            query?: {
+                /** @description 한 번에 받을 개수 (1~100) */
+                limit?: number;
+                /** @description 이전 응답의 next_cursor. 2048자 초과·해석 실패는 400(app/core/cursor.py) */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorePricePage"];
+                };
+            };
+            /** @description 잘못된 커서: 길이 초과·해석 실패·다른 목록이나 다른 마트의 커서 (BAD_REQUEST) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 없거나 비활성인 마트, 비활성 지역의 마트 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
