@@ -38,5 +38,6 @@
 | T22 | ["9,502원부터"인데 왜 6,000원짜리가 있을까?](T22-product-search.md) | [ADR-0014](../adr/0014-product-search.md) |
 | T23 | [홈에서 본 행사가 왜 상세에는 없을까?](T23-product-prices.md) | [ADR-0015](../adr/0015-product-price-comparison.md) |
 | T24 | [카메라를 켜는 것보다 끄는 것이 왜 어려울까?](T24-barcode-scan.md) | [ADR-0016](../adr/0016-barcode-scan.md) |
+| T25 | ["평균보다 비싸요"와 "같아요"가 왜 한 화면에 나왔을까?](T25-price-check.md) | 없음(ADR-0015 계산 재사용) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.
