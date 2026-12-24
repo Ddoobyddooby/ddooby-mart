@@ -131,6 +131,11 @@ describe("판단 문구(contract 5.18)", () => {
     expect(texts(body(flat), { amount: "2999" })).toEqual(["최저가보다 싸요", "1원 싸요", "0.1% 미만 싸요"]);
   });
 
+  it("마트마다 가격이 다르면 비율이 0.0이어도 평균과 같다고 하지 않는다(T25 재리뷰 R3)", () => {
+    const near = { lowest: "3000", highest: "3001", average: "3000.33", ratio_percent: "0.0", judgement: "LOWEST", difference: "0", prices: ["3000", "3000", "3001"].map((won, i) => price(`s${i}`, won)) };
+    expect(texts(body({ ...near, input: "3000" }), { amount: "3000" })).toEqual(["최저가와 같아요", "같아요", "0.1% 미만 싸요"]);
+  });
+
   it("반올림해서 같아 보일 뿐인 값은 평균과 같다고 하지 않는다(리뷰 S2-1)", () => {
     const rounded = (value: string, extra: object) =>
       texts(unit({

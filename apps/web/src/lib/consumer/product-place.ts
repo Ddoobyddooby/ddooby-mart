@@ -1,10 +1,11 @@
 /**
- * 상품 상세에 어떻게 왔는지. 방문 기록 항목(history.state)에 검색 목록까지 몇 번 뒤로 가면 되는지와 보던 탭만 남긴다.
+ * 상품 상세에 어떻게 왔는지. 방문 기록 항목(history.state)에 상품을 보러 들어온 화면(검색·홈·할인·마트 등)까지
+ * 몇 번 뒤로 가면 되는지와 보던 탭만 남긴다.
  * 새로고침해도 남고, 주소로 직접 연 상품에는 없다. 가격은 남기지 않는다.
  */
 import type { TabId } from "@/lib/consumer/product-prices";
 
-/** back이 0이면 검색에서 온 것이 아니다 */
+/** back이 0이면 주소로 직접 열었거나 돌아갈 화면을 모른다 */
 export type ProductPlace = { back: number; tab: TabId | null };
 const FIELD = "productPlace";
 const NOWHERE: ProductPlace = { back: 0, tab: null };
@@ -24,6 +25,12 @@ export function readProductPlace(productId: string, win: Win = window): ProductP
   if (win.location.pathname !== `/products/${productId}`) return NOWHERE;
   if (saved?.productId === productId && Number.isInteger(saved.back) && saved.back >= 0) return { back: saved.back, tab: saved.tab };
   return opening?.productId === productId ? { back: opening.back, tab: null } : NOWHERE;
+}
+
+/** 이 상품에서 관련 상품을 열 때의 back. 여러 상품을 거쳐도 처음 들어온 화면까지 한 번에 돌아간다. */
+export function backThrough(productId: string, win: Win = window): number {
+  const { back } = readProductPlace(productId, win);
+  return back === 0 ? 0 : back + 1;
 }
 
 export function saveProductPlace(productId: string, change: Partial<ProductPlace> = {}, win: Win = window): void {

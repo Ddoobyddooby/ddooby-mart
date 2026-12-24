@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { NameSearchLink } from "@/features/search/name-search-link";
 import { checkHref } from "@/lib/consumer/price-check-place";
+import { cameFromApp, keepOpened } from "@/lib/consumer/events";
 import { openProduct } from "@/lib/consumer/product-place";
 import { withRegion } from "@/lib/consumer/region";
 import { codeFromInput } from "@/lib/scan/barcode";
@@ -41,6 +42,8 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
   const scannerRef = useRef<Scanner | null>(null);
   const [state, setState] = useState<ScanState>({ kind: "starting" });
 
+  useEffect(() => keepOpened(), []);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -53,7 +56,8 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
       onFound: (productId) => {
         // 뒤로 가면 카메라가 아니라 스캔 전 화면이 나온다
         if (forCheck) return router.replace(checkHref(productId, regionCode));
-        openProduct(productId, 0);
+        // 이 스캔 화면은 상품으로 바뀌므로 한 칸 뒤가 스캔을 연 화면이다. 주소로 직접 연 스캔이면 돌아갈 곳이 없다
+        openProduct(productId, cameFromApp() ? 1 : 0);
         router.replace(withRegion(`/products/${productId}`, regionCode));
       },
     });
