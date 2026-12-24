@@ -150,11 +150,14 @@ export function visibleArea(video: { width: number; height: number }, box: { wid
   };
 }
 
-/** 지금 프레임. 아직 그림이 없으면 null. */
-export function createGrabber(video: HTMLVideoElement): () => ImageData | null {
-  const canvas = document.createElement("canvas");
+/**
+ * 지금 프레임을 canvas에 그려 읽는다. canvas에는 마지막으로 읽은 프레임이 화면에 보이던 구도 그대로 남아,
+ * 해독한 뒤 그대로 보여 줄 수 있다. 다 쓰면 clear로 지운다.
+ */
+export function createGrabber(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
   const context = canvas.getContext("2d", { willReadFrequently: true });
-  return () => {
+  /** 아직 그림이 없으면 null */
+  const grab = (): ImageData | null => {
     if (!context || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.clientWidth || !video.clientHeight) return null;
     const area = visibleArea(
       { width: video.videoWidth, height: video.videoHeight },
@@ -166,4 +169,7 @@ export function createGrabber(video: HTMLVideoElement): () => ImageData | null {
     context.drawImage(video, area.x, area.y, area.width, area.height, 0, 0, area.outWidth, area.outHeight);
     return context.getImageData(0, 0, area.outWidth, area.outHeight);
   };
+  const clear = () => void (canvas.width = canvas.height = 0);
+  clear();
+  return { grab, clear, hasFrame: () => canvas.width > 0 && canvas.height > 0 };
 }

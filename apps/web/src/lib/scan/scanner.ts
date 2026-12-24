@@ -17,7 +17,8 @@ export type ScanState =
   | { kind: "read"; code: string }
   /** scanned: 카메라로 읽은 번호. 직접 입력한 번호에는 없다 */
   | { kind: "looking"; code: string; scanned?: true }
-  | { kind: "found"; code: string; scanned?: true }
+  /** waited: 찾는 중이라고 이미 알렸다 */
+  | { kind: "found"; code: string; scanned?: true; waited?: true }
   | { kind: "result"; code: string; problem: LookupProblem };
 
 export type ScannerDeps = {
@@ -87,20 +88,26 @@ export function createScanner({ openCamera, grab, loadDecoder, lookup, onState, 
 
   /** 카메라를 끄고 조회한다. 앞 조회가 남아 있으면 버린다. 카메라로 읽었으면 조회하는 동안 번호를 보여 준다. */
   async function look(code: string, scanned?: true) {
+    // 카메라를 끄면 영상이 사라진다. 화면이 읽은 프레임을 먼저 멈춰 보이게 끄기 전에 알린다
+    if (scanned) set({ kind: "read", code });
     const { signal } = next();
-    set(scanned ? { kind: "read", code } : { kind: "looking", code });
+    if (!scanned) set({ kind: "looking", code });
+    let waited: true | undefined;
     const answer = lookup(code, signal);
     if (scanned) {
       let answered = false;
       void answer.then(() => (answered = true));
       await pause(readMs, signal);
       if (signal.aborted) return;
-      if (!answered) set({ kind: "looking", code, scanned });
+      if (!answered) {
+        waited = true;
+        set({ kind: "looking", code, scanned });
+      }
     }
     const result = await answer;
     if (signal.aborted) return;
     if (result.kind !== "found") return set({ kind: "result", code, problem: result.kind });
-    set({ kind: "found", code, scanned });
+    set({ kind: "found", code, scanned, waited });
     onFound(result.productId);
   }
 

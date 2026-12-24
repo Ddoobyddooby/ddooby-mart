@@ -3,6 +3,7 @@
 import { CameraOff, CircleCheck, SearchX, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@/components/ui/button";
 import { NameSearchLink } from "@/features/search/name-search-link";
 import { checkHref } from "@/lib/consumer/price-check-place";
@@ -37,23 +38,41 @@ const RESULT_ID = "scan-result";
 export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCheck: boolean }) {
   const router = useRouter();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const frameRef = useRef<HTMLCanvasElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const resultRef = useRef<HTMLHeadingElement>(null);
   const scannerRef = useRef<Scanner | null>(null);
   const [state, setState] = useState<ScanState>({ kind: "starting" });
+  /** 읽은 순간의 화면을 멈춰 보이고 있다. 프레임을 얻지 못했으면 체크 표시로 대신한다 */
+  const [frozen, setFrozen] = useState(false);
 
   useEffect(() => keepOpened(), []);
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    const canvas = frameRef.current;
+    if (!video || !canvas) return;
+    const { grab, clear, hasFrame } = createGrabber(video, canvas);
+    const thaw = () => {
+      clear();
+      setFrozen(false);
+    };
     const scanner = createScanner({
       openCamera: (signal, onLost) => openCamera(video, signal, onLost),
-      grab: createGrabber(video),
+      grab,
       loadDecoder,
       lookup: lookupBarcode,
       onState: (next) => {
-        if (next.kind === "read") navigator.vibrate?.(60); // iOS에는 없다
+        if (next.kind === "read") {
+          // 이 함수가 끝나면 카메라가 꺼진다. 그 전에 그려 두어야 사이에 검은 화면이 없다
+          flushSync(() => {
+            setFrozen(hasFrame());
+            setState(next);
+          });
+          navigator.vibrate?.(60); // iOS에는 없다
+          return;
+        }
+        if (!("scanned" in next && next.scanned)) thaw();
         setState(next);
       },
       onFound: (productId) => {
@@ -64,12 +83,17 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
       },
     });
     scannerRef.current = scanner;
-    const onVisibility = () => (document.hidden ? scanner.hide() : scanner.show());
+    const onVisibility = () => {
+      if (!document.hidden) return scanner.show();
+      scanner.hide();
+      thaw(); // 조회 중이라 화면이 그대로여도 찍은 영상은 남기지 않는다
+    };
     document.addEventListener("visibilitychange", onVisibility);
     if (!document.hidden) scanner.start();
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       scanner.dispose();
+      clear();
     };
   }, [router, regionCode, forCheck]);
 
@@ -79,6 +103,7 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
 
   const looking = state.kind === "read" || state.kind === "looking" || state.kind === "found";
   const scanned = state.kind === "read" || (looking && state.scanned) ? state.code : null;
+  const still = scanned !== null && frozen;
   const result = state.kind === "result" ? { ...state, ...lookupText(state.problem) } : null;
   const cameraOff = state.kind === "camera-off" ? { ...state, ...CAMERA_TEXT[state.problem] } : null;
 
@@ -102,11 +127,15 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
         <div className={cn("relative aspect-[4/3] overflow-hidden rounded-lg bg-[#142f27]", (result || cameraOff) && "hidden")}>
           {/* 켜는 동안에는 가린다. 초점이 맞는 카메라로 바꿔 켜면 영상이 끊겼다 나와 깜박인다 */}
           <video ref={videoRef} muted playsInline aria-hidden="true" className={cn("size-full object-cover", state.kind !== "scanning" && "opacity-0")} />
-          {state.kind === "scanning" ? (
+          <canvas ref={frameRef} aria-hidden="true" className={cn("absolute inset-0 size-full object-cover", !still && "opacity-0")} />
+          {state.kind === "scanning" || still ? (
             <>
-              <div aria-hidden="true" className="absolute inset-x-[8%] inset-y-[22%] rounded-lg border-3 border-white shadow-[0_0_0_999px_rgb(0_0_0/0.5)]" />
+              <div
+                aria-hidden="true"
+                className={cn("absolute inset-x-[8%] inset-y-[22%] rounded-lg border-3 shadow-[0_0_0_999px_rgb(0_0_0/0.5)]", still ? "border-[#3ddc97]" : "border-white")}
+              />
               <p aria-hidden="true" className="absolute inset-x-0 bottom-[5%] px-2 text-center text-sm font-semibold text-white">
-                {STATUS.scanning}
+                {state.kind === "scanning" ? STATUS.scanning : state.kind === "looking" || (state.kind === "found" && state.waited) ? STATUS.looking : ""}
               </p>
             </>
           ) : scanned !== null ? (

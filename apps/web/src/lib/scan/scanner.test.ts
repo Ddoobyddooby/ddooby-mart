@@ -129,6 +129,7 @@ describe("읽은 번호 보여 주기", () => {
     answer({ kind: "found", productId: "p2" });
     await vi.advanceTimersByTimeAsync(0);
     expect(t.onFound.mock.calls).toEqual([["p2"]]);
+    expect(t.last()).toEqual({ kind: "found", code: CODE, scanned: true, waited: true });
   });
 
   it("찾지 못해도 읽은 번호를 다 보여 준 뒤에 안내한다", async () => {
@@ -157,6 +158,21 @@ describe("읽은 번호 보여 주기", () => {
     await settle();
     expect(t.last()).toEqual({ kind: "scanning" });
     t.scanner.dispose();
+  });
+
+  it("조회가 끝나기 전에 숨어도 찾는 중으로 바뀌지 않는다(T26 재리뷰 M17)", async () => {
+    const t = await scan({ lookup: () => new Promise(() => {}) });
+    t.scanner.hide();
+    await settle();
+    expect(t.last()).toEqual({ kind: "paused" });
+  });
+
+  it("카메라를 끄기 전에 알려 읽은 프레임을 먼저 멈춰 보일 수 있다", async () => {
+    let onWhenRead: number | null = null;
+    const t = setup({ frames: [RAMEN, RAMEN], onState: (state) => void (state.kind === "read" && (onWhenRead = t.on())) });
+    t.scanner.start();
+    await settle();
+    expect([onWhenRead, t.on()]).toEqual([1, 0]);
   });
 
   it("직접 입력한 번호는 보여 주지 않고 바로 넘어간다", async () => {
