@@ -1,9 +1,10 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { ScanBarcode, Search } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { DEFAULT_REGION_CODE, REGION_PARAM } from "@/lib/consumer/region";
+import { DEFAULT_REGION_CODE, REGION_PARAM, withRegion } from "@/lib/consumer/region";
 import { NO_CONDITIONS, QUERY_MAX, SEARCH_INPUT_ID, isTooLong, readConditions, searchHref } from "@/lib/consumer/search";
 import { openSearch } from "@/lib/consumer/open-search";
 import { cn } from "@/lib/utils";
@@ -43,7 +44,7 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
       </label>
       <div
         className={cn(
-          "flex h-12 items-center gap-2.5 rounded-lg border bg-surface px-3.5 focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-ring",
+          "flex h-12 items-center gap-2.5 rounded-lg border bg-surface pr-0.5 pl-3.5 has-[input:focus]:outline-3 has-[input:focus]:outline-offset-2 has-[input:focus]:outline-ring",
           tooLong && "border-red-700",
         )}
       >
@@ -65,6 +66,13 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
           aria-describedby={`${SEARCH_INPUT_ID}-note`}
           className="h-full w-full min-w-0 bg-transparent text-[15px] font-medium outline-none placeholder:text-muted-foreground focus-visible:outline-none"
         />
+        <Link
+          href={withRegion("/price-check/scan", regionCode)}
+          aria-label="바코드 스캔"
+          className="flex size-11 shrink-0 items-center justify-center rounded-lg text-primary hover:bg-accent"
+        >
+          <ScanBarcode aria-hidden="true" className="size-6" />
+        </Link>
       </div>
       <p id={`${SEARCH_INPUT_ID}-note`} aria-live="polite" className={tooLong ? "mt-1.5 text-[13px] font-semibold text-red-700" : "sr-only"}>
         {tooLong ? `검색어는 ${QUERY_MAX}자까지 쓸 수 있어요.` : ""}
