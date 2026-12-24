@@ -10,10 +10,8 @@ import { SOURCE_LABELS } from "@/lib/consumer/offer-text";
 import { createPriceFeed, stopwatch, type FeedOptions, type FeedResult, type FeedState } from "@/lib/consumer/price-feed";
 import { isKeyOf, isObj, isText, isTime, isUnitPrice, isWon } from "@/lib/consumer/response-check";
 
-export type StoreRegularPrice = Pick<Offer, "price_id" | "sale_price" | "observed_at" | "display_until" | "source_type" | "product"> & {
-  unit_price: NonNullable<Offer["unit_price"]>;
-};
-export type EventHead = Schema<"OfferPromotion"> & Pick<Offer, "valid_from" | "valid_until" | "store">;
+export type StoreRegularPrice = Schema<"StoreRegularPrice">;
+export type EventHead = Schema<"PublicPromotion">;
 
 type Row = { price_id: string; display_until: string; product: Offer["product"] };
 /** head: 목록 전체에 딸린 정보(행사 제목·기간). 없으면 null */
