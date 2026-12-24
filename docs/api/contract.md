@@ -1503,7 +1503,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 **요청** `{region, product_id, amount, quantity?, quantity_unit?}`
 
-- `amount`: 1~99999999 정수 문자열(1.1절). `quantity`: 0보다 큰 수의 문자열, `quantity_unit`: `g`·`kg`·`mL`·`L`·`ea`. 양과 단위는 함께 보내거나 함께 뺀다. 모르는 필드는 거부한다.
+- `amount`: 1~99999999 정수 문자열(1.1절). `quantity`: 0보다 큰 수의 문자열, `quantity_unit`: `g`·`kg`·`mL`·`L`·`ea`. 양과 단위는 함께 보내거나 함께 뺀다. 양은 정수 9자리·소수 3자리까지다(상품 규격과 같음). 모르는 필드는 거부한다.
 - 규격이 없는 상품은 양이 필요하다. 규격이 있는 상품은 금액만 보낸다(양을 보내면 5.4대로 단위가격으로 비교한다).
 
 **응답 200**
@@ -1525,7 +1525,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 **같은 시각의 같은 자료**: 한 응답의 판단과 `prices`, 같은 기준 시각의 5.17 `REGULAR` 통계는 서로 같아야 한다.
 
-**오류**: 형식 422. 아래 세 가지도 422 `VALIDATION_ERROR`이며 `details[].type`으로 구분한다: `quantity_required`(`["body","quantity"]`), `invalid_quantity`(`["body","quantity"]`), `unit_incompatible`(`["body","quantity_unit"]`). 금액 범위는 `["body","amount"]`. 없거나 비활성인 상품·지역 404, 503.
+**오류**: 형식 422. 아래 세 가지도 422 `VALIDATION_ERROR`이며 `details[].type`으로 구분한다: `quantity_required`(`["body","quantity"]`), `invalid_quantity`(`["body","quantity"]`), `unit_incompatible`(`["body","quantity_unit"]`). 금액 범위는 `["body","amount"]`. 없거나 비활성인 상품·지역 404, 503. 양에 관한 세 오류는 상품을 읽은 뒤 판단하므로 없는 상품이면 404가 먼저다.
 
 **화면 문구**(사실만 말하고 구매를 권하지 않는다. 사용자 결정)
 
@@ -1537,7 +1537,7 @@ PROCESSING ──10분 초과──▶ FAILED expired
 | 1곳 | 한 곳만 확인됐어요(판단·평균·비율 없음) |
 | 0곳 | 비교할 일반가가 없어요 |
 
-늘 "확인된 마트 N곳 기준"을 함께 쓰고, 2곳이면 표본이 적다고 알린다. 판단은 반올림 전 값으로 하므로 비율이 `0.0`인데 `AVERAGE`가 아니면 "0.1% 미만 싸요/비싸요"로 쓴다.
+늘 "확인된 마트 N곳 기준"을 함께 쓰고, 2곳이면 표본이 적다고 알린다. 판단은 반올림 전 값으로 하므로 비율이 `0.0`인데 `AVERAGE`가 아니면 "0.1% 미만 싸요/비싸요"로 쓴다. 단, 2곳부터 `lowest`·`highest`·`input`이 모두 같으면 판단이 `LOWEST`여도 평균과의 차이는 "같아요"로 쓴다. `UNIT_PRICE`에서 `LOWEST`가 아닌데 차액이 `0.00`이면 "0.01원 미만 비싸요"로 쓴다. `LOWEST`이면서 `0.00`이면 0.01원 미만으로 더 싼 경우와 구분할 수 없어 "최저가와 같아요"로 쓴다.
 
 ## 6. 상태 확인
 
