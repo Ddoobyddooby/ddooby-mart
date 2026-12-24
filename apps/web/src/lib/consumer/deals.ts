@@ -4,9 +4,9 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
-import { SOURCE_LABELS, UNIT_LABELS } from "@/lib/consumer/offer-text";
+import { SOURCE_LABELS } from "@/lib/consumer/offer-text";
 import { createPriceFeed, type FeedOptions, type FeedState } from "@/lib/consumer/price-feed";
-import { isCount, isKeyOf, isObj, isPositive, isText, isTextOrNull, isTime, isUnitPrice, isWon, type Obj } from "@/lib/consumer/response-check";
+import { hasSpec, isCount, isKeyOf, isObj, isText, isTextOrNull, isTime, isUnitPrice, isWon, type Obj } from "@/lib/consumer/response-check";
 
 export type Offer = Schema<"Offer">;
 export type OfferPage = Schema<"OfferPage">;
@@ -33,9 +33,13 @@ export function validTerms(o: Obj): boolean {
   );
 }
 
-function validOffer(o: unknown, asOf: number): o is Offer {
+/** 가격 기록에 딸린 상품. 규격은 그 기록의 값이라 항상 있다. */
+export const isPricedProduct = (p: unknown): p is Offer["product"] =>
+  isObj(p) && isText(p.id) && isText(p.name) && isTextOrNull(p.brand) && isTextOrNull(p.origin) && isText(p.category_code) && hasSpec(p);
+
+export function validOffer(o: unknown, asOf: number): o is Offer {
   if (!isObj(o)) return false;
-  const { unit_price: unit, store, product: p } = o;
+  const { unit_price: unit, store } = o;
   return (
     isText(o.price_id) && isKeyOf(TYPES, o.price_type) && isWon(o.sale_price) && validTerms(o) &&
     (unit === null || isUnitPrice(unit)) &&
@@ -45,8 +49,7 @@ function validOffer(o: unknown, asOf: number): o is Offer {
     Date.parse(o.display_until) >= asOf && Date.parse(o.display_until) <= Date.parse(o.valid_until) &&
     isKeyOf(SOURCE_LABELS, o.source_type) &&
     isObj(store) && isText(store.name) &&
-    isObj(p) && isText(p.id) && isText(p.name) && isTextOrNull(p.brand) && isTextOrNull(p.origin) && isText(p.category_code) &&
-    isPositive(p.quantity) && isKeyOf(UNIT_LABELS, p.quantity_unit) && isCount(p.pack_count, 1)
+    isPricedProduct(o.product)
   );
 }
 

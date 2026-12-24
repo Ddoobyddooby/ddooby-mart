@@ -1,20 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronRight, ReceiptText, Tag } from "lucide-react";
+import { ChevronRight, Tag } from "lucide-react";
 import { useCallback } from "react";
-import { CategoryArt, tileColor } from "@/components/icons";
-import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
-import { ProductLink } from "@/features/home/product-link";
+import { OfferRow } from "@/features/deals/price-rows";
 import { kstDateOf } from "@/lib/admin/kst";
-import { createDealsFeed, fetchHomeDeals, type Offer, type OfferPage } from "@/lib/consumer/deals";
-import { cautionText, conditionText, periodText, productText, sourceText, unitPriceText } from "@/lib/consumer/offer-text";
+import { createDealsFeed, fetchHomeDeals, type OfferPage } from "@/lib/consumer/deals";
+import { cautionText } from "@/lib/consumer/offer-text";
 import type { FeedOptions } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
-import { cn } from "@/lib/utils";
 
 /**
  * 가격은 서버 렌더 결과에 넣지 않고 화면이 열릴 때마다 브라우저가 읽는다. 서버 렌더에 넣으면 Next가
@@ -66,7 +63,7 @@ export function TodaysDeals({ regionCode }: { regionCode: string }) {
               <ul className="divide-y border-b">
                 {page.items.map((offer) => (
                   <li key={offer.price_id}>
-                    <DealRow offer={offer} regionCode={regionCode} />
+                    <OfferRow offer={offer} regionCode={regionCode} />
                   </li>
                 ))}
               </ul>
@@ -76,58 +73,5 @@ export function TodaysDeals({ regionCode }: { regionCode: string }) {
         </>
       )}
     </section>
-  );
-}
-
-function DealRow({ offer, regionCode }: { offer: Offer; regionCode: string }) {
-  const { product } = offer;
-  const spec = productText(product);
-  const condition = conditionText(offer);
-  const unitPrice = unitPriceText(offer.unit_price);
-  return (
-    <ProductLink
-      productId={product.id}
-      regionCode={regionCode}
-      className="block py-3 hover:bg-muted min-[800px]:py-5"
-    >
-      <span className="flex items-center gap-2.5">
-        <span className={cn("grid size-11 shrink-0 place-items-center rounded-[14px]", tileColor(product.category_code))}>
-          <CategoryArt code={product.category_code} className="size-9" />
-        </span>
-        {/* 이름·금액이 길면 금액이 다음 줄로 내려가 가로로 넘치지 않는다 */}
-        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
-          <span className="min-w-0 flex-[1_1_7rem] [overflow-wrap:anywhere]">
-            <strong className="block text-[17px] leading-snug font-bold">{product.name}</strong>
-            <span className="block text-[13px] text-muted-foreground">{spec}</span>
-          </span>
-          <span className="ml-auto text-right">
-            <WonAmount
-              value={offer.sale_price}
-              className="block text-[22px] leading-tight font-extrabold tracking-tight min-[800px]:text-[28px]"
-              unitClassName="text-sm font-bold"
-            />
-            {unitPrice ? <span className="block text-[13px] text-muted-foreground tabular-nums">{unitPrice}</span> : null}
-          </span>
-        </span>
-      </span>
-      <span className="mt-2 flex flex-wrap items-center gap-x-[7px] gap-y-1 text-sm text-muted-foreground min-[800px]:text-[15px]">
-        <span
-          className={cn(
-            "max-w-full min-w-0 rounded-[5px] px-1.5 py-0.5 text-[13px] font-bold [overflow-wrap:anywhere]",
-            condition.special ? "bg-[#fff0d8] text-[#904106]" : "bg-accent text-primary",
-          )}
-        >
-          {condition.label}
-        </span>
-        <span>행사 기간 {periodText(offer.valid_from, offer.valid_until) ?? "확인 불가"}</span>
-      </span>
-      {condition.details.length > 0 ? (
-        <span className="mt-1.5 block text-sm [overflow-wrap:anywhere]">조건 · {condition.details.join(" · ")}</span>
-      ) : null}
-      <span className="mt-1.5 flex items-start gap-[5px] text-[13px] text-muted-foreground">
-        <ReceiptText aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
-        <span className="min-w-0 [overflow-wrap:anywhere]">출처 · {sourceText(offer)}</span>
-      </span>
-    </ProductLink>
   );
 }

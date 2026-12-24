@@ -118,9 +118,17 @@ export function openPeriodText(from: string | null, until: string | null): strin
 export function sourceText(offer: Pick<Offer, "store" | "source_type" | "observed_at">): string {
   const source = `${offer.store.name} ${SOURCE_LABELS[offer.source_type]}`;
   if (offer.source_type === "FLYER") return source;
-  const day = kstDateOf(offer.observed_at);
-  return `${source} · ${day ? `${formatDateLabel(day)} 확인` : "확인일 알 수 없음"}`;
+  return `${source} · ${checkedText(offer.observed_at)}`;
 }
+
+/** 그 가격을 본 날(KST). 예: "2026.12.20 확인" */
+export function checkedText(observedAt: string): string {
+  const day = kstDateOf(observedAt);
+  return day ? `${formatDateLabel(day)} 확인` : "확인일 알 수 없음";
+}
+
+/** 할인·마트 화면의 안내(BR-016) */
+export const NO_GUARANTEE = "재고와 현재 판매 여부는 보장하지 않아요.";
 
 /** 목록 아래 안내. 전단지가 아닌 출처가 하나라도 있으면 모든 행에 맞는 문구를 쓴다. */
 export function cautionText(offers: readonly Pick<Offer, "source_type">[]): string {
