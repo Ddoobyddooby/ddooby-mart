@@ -14,10 +14,11 @@ export function ListedOffer({ offer, regionCode, onLeave }: { offer: Offer; regi
         <DetailLink
           href={eventHref(promotion.id, regionCode)}
           onOpen={onLeave}
-          className="-mt-2 mb-1 flex min-h-11 w-fit max-w-full items-center gap-0.5 rounded-lg text-sm font-semibold text-primary"
+          className="-mt-2 mb-1 flex min-h-11 w-fit max-w-full items-center rounded-lg text-sm font-semibold text-primary"
         >
-          <span className="sr-only">행사 보기: </span>
-          <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{promotion.title}</span>
+          {/* 무엇이 열리는지가 먼저다. 자리가 모자라면 제목만 줄인다 */}
+          <span className="min-w-0 truncate">‘{promotion.title}</span>
+          <span className="shrink-0">’ 행사 상품 모두 보기</span>
           <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
         </DetailLink>
       ) : null}

@@ -8,9 +8,8 @@ import { DetailLink } from "@/features/deals/detail-link";
 import { PriceListBody } from "@/features/deals/price-list-body";
 import { OfferRow } from "@/features/deals/price-rows";
 import { usePriceList } from "@/features/deals/use-price-list";
-import { formatPeriod } from "@/lib/admin/kst";
 import { eventHref, eventPlace, eventsHref, storeHref } from "@/lib/consumer/events";
-import { NO_GUARANTEE, cautionText } from "@/lib/consumer/offer-text";
+import { NO_GUARANTEE, cautionText, periodText } from "@/lib/consumer/offer-text";
 import { eventList } from "@/lib/consumer/price-list";
 
 /** 행사 하나와 그 상품. 제목과 기간도 가격처럼 브라우저가 읽고, 다시 확인하는 동안 숨긴다. */
@@ -36,7 +35,7 @@ export function EventScreen({ id, regionCode }: { id: string; regionCode: string
       <h1 className="text-2xl leading-snug font-extrabold [overflow-wrap:anywhere]">{head ? head.title : "행사"}</h1>
       {head ? (
         <>
-          <p className="mt-1 text-[15px] text-muted-foreground">{formatPeriod(head.valid_from, head.valid_until).replace(" ~ ", " ")}</p>
+          <p className="mt-1 text-[15px] text-muted-foreground">행사 기간 {periodText(head.valid_from, head.valid_until) ?? "확인 불가"}</p>
           <DetailLink
             href={storeHref(head.store.id, regionCode)}
             className="mt-1 flex min-h-11 w-fit max-w-full items-center gap-1.5 rounded-lg font-semibold text-primary"
