@@ -1,14 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ScanBarcode } from "lucide-react";
+import Link from "next/link";
 import { Tabs } from "radix-ui";
-import { CategoryArt, tileColor } from "@/components/icons";
 import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
+import { Button } from "@/components/ui/button";
 import { DealsPanel, RegularPanel } from "@/features/product/price-panels";
+import { ProductHead } from "@/features/product/product-head";
 import { RelatedPanel } from "@/features/product/related-panel";
 import { kstDateOf } from "@/lib/admin/kst";
-import { productText, specText } from "@/lib/consumer/offer-text";
+import { specText } from "@/lib/consumer/offer-text";
+import { checkHref } from "@/lib/consumer/price-check-place";
 import { createPriceFeed, type FeedOptions } from "@/lib/consumer/price-feed";
 import { toRecent, type Product } from "@/lib/consumer/product";
 import { readProductPlace, saveProductPlace } from "@/lib/consumer/product-place";
@@ -80,6 +84,12 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
     <div className="px-5 pt-6 lg:grid lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:gap-x-10">
       <div>
         <ProductHead product={product} />
+        <Button asChild variant="outline" size="lg" className="mt-4 w-full border-[#a5beb3] text-primary">
+          <Link href={checkHref(id, regionCode)}>
+            <ScanBarcode aria-hidden="true" className="size-5" />
+            가격 체크
+          </Link>
+        </Button>
         {page ? <Summary product={product} prices={page} /> : null}
       </div>
       <p className="sr-only" role="status">
@@ -129,21 +139,6 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
           ))}
         </Tabs.Root>
       )}
-    </div>
-  );
-}
-
-function ProductHead({ product }: { product: Product }) {
-  const sold = product.quantity === null ? "규격 없이 판매" : null;
-  return (
-    <div className="flex items-center gap-3.5">
-      <span className={cn("grid size-15 shrink-0 place-items-center rounded-[14px]", tileColor(product.category_code))}>
-        <CategoryArt code={product.category_code} className="size-12" />
-      </span>
-      <div className="min-w-0 [overflow-wrap:anywhere]">
-        <h1 className="text-[22px] leading-snug font-extrabold">{product.name}</h1>
-        <p className="text-sm text-muted-foreground">{[productText(product), sold].filter(Boolean).join(" · ")}</p>
-      </div>
     </div>
   );
 }

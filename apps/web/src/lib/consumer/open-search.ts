@@ -14,3 +14,13 @@ export function openSearch(conditions: SearchConditions, regionCode: string, { f
   window.scrollTo(0, 0);
   document.getElementById(RESULTS_HEADING_ID)?.focus({ preventScroll: true });
 }
+
+let focusNext = false;
+/** 다음에 열리는 가격비교 화면에서 검색창에 초점을 둔다("상품 이름으로 찾기"). */
+export const focusSearchNext = () => void (focusNext = true);
+/** 한 번만 true. 뒤로 가기로 돌아온 화면은 초점을 옮기지 않는다. */
+export function takeSearchFocus(): boolean {
+  const wanted = focusNext;
+  focusNext = false;
+  return wanted;
+}

@@ -23,6 +23,12 @@ describe("상품 읽기", () => {
     expect(await read(Response.json({ ...milk, quantity: null, quantity_unit: null })).result).toMatchObject({ kind: "ok", product: { quantity: null } });
     expect(await read(Response.json({ ...milk, quantity: "0" })).result).toEqual({ kind: "error" });
   });
+  it("기준 단위를 읽을 수 없으면 상품은 보여 주되 기준은 없다고 한다", async () => {
+    expect(await read(Response.json({ ...milk, base_quantity: "100", base_unit: "mL" })).result).toMatchObject({ product: { basis: { base_quantity: "100", base_unit: "mL" } } });
+    for (const broken of [{}, { base_quantity: "0", base_unit: "mL" }, { base_quantity: "100", base_unit: "net" }]) {
+      expect(await read(Response.json({ ...milk, ...broken })).result).toMatchObject({ kind: "ok", product: { basis: null } });
+    }
+  });
   it("없는 상품과 장애를 구분한다", async () => {
     expect(await read(new Response(null, { status: 404 })).result).toEqual({ kind: "missing" });
     expect(await read(new Response(null, { status: 503 })).result).toEqual({ kind: "error" });
