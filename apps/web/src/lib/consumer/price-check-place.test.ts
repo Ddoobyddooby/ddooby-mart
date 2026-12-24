@@ -48,6 +48,12 @@ describe("가격 체크의 방문 기록", () => {
     expect(JSON.stringify(b.entries)).not.toMatch(/7654321|8\.765/);
   });
 
+  it("Next가 방문 기록에 둔 값을 지우지 않는다", () => {
+    const b = browser(checkHref("a", REGION));
+    openResult("a", REGION, DRAFT, b.win);
+    expect(b.entries[0]!.state).toMatchObject({ __NA: true, priceCheck: { productId: "a" } });
+  });
+
   it("다시 비교해도 기록이 늘지 않고 새 값으로 바뀐다", () => {
     const b = browser(checkHref("a", REGION));
     openResult("a", REGION, DRAFT, b.win);
@@ -65,6 +71,9 @@ describe("가격 체크의 방문 기록", () => {
     expect(recallDraft("a", browser(checkHref("a", REGION)).win)).toBeNull();
     // 화면이 바뀌는 중이라 주소가 아직 앞 화면이다
     b.win.history.replaceState(b.win.history.state, "", "/products/a");
+    expect(recallDraft("a", b.win)).toBeNull();
+    // 상품 값이 같아도 가격 체크 화면이 아니면 읽지 않는다
+    b.win.history.replaceState(b.win.history.state, "", "/price-check/scan?product=a");
     expect(recallDraft("a", b.win)).toBeNull();
   });
 
