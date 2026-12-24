@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Decoded } from "./decoder";
 import type { LookupResult } from "./lookup";
@@ -6,7 +6,11 @@ import { createScanner, type ScanState } from "./scanner";
 
 const RAMEN: Decoded = { format: "EAN13", text: "8801043014809" };
 const EGGS: Decoded = { format: "EAN8", text: "96385074" };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
+/** 가짜 시간으로 프레임 10개 넘게 돌린다. 실제 시간에 기대지 않아 부하가 걸려도 도는 양이 같다(T25 리뷰 S3-1) */
+const settle = () => vi.advanceTimersByTimeAsync(15);
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
 
 function setup({ frames = [] as (Decoded | null)[], ...over }: { frames?: (Decoded | null)[] } & Partial<Parameters<typeof createScanner>[0]> = {}) {
   const cameras: { on: boolean; lost: () => void }[] = [];
@@ -26,7 +30,7 @@ function setup({ frames = [] as (Decoded | null)[], ...over }: { frames?: (Decod
     lookup,
     onState: (state) => states.push(state),
     onFound,
-    intervalMs: 0,
+    intervalMs: 1,
     ...over,
   });
   return { scanner, cameras, states, decode, lookup, onFound, queue, last: () => states.at(-1), on: () => cameras.filter((c) => c.on).length };
@@ -50,6 +54,8 @@ describe("인식과 조회", () => {
     t.scanner.start();
     await settle();
     expect(t.lookup).not.toHaveBeenCalled();
+    // 틀린 값을 모두 읽고도 계속 찾고 있다
+    expect(t.decode.mock.calls.length).toBeGreaterThan(10);
     t.scanner.dispose();
   });
 
