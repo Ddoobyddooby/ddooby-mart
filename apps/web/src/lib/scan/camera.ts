@@ -28,33 +28,108 @@ export function cameraProblem(error: unknown): CameraProblem {
   }
 }
 
-const CONSTRAINTS: MediaStreamConstraints = {
-  audio: false,
-  video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
-};
+const SIZE = { width: { ideal: 1280 }, height: { ideal: 720 } };
+const BACK: MediaTrackConstraints = { facingMode: { ideal: "environment" } };
+const exactly = (deviceId: string): MediaTrackConstraints => ({ deviceId: { exact: deviceId } });
+
+/** settings는 초점이 고정된 카메라도 continuous라고 하므로 capabilities로만 판단한다(실기기 확인). 모르면 undefined. */
+function focusModes(track: MediaStreamTrack): string[] | undefined {
+  return (track.getCapabilities?.() as { focusMode?: string[] } | undefined)?.focusMode;
+}
+const hasAutoFocus = (track: MediaStreamTrack) => focusModes(track)?.includes("continuous") ?? false;
+const isFixedFocus = (track: MediaStreamTrack) => Boolean(focusModes(track)?.length) && !hasAutoFocus(track);
+
+/** 방향을 알려 주면 그 값을 믿고, 없을 때만 이름을 본다. */
+function facesBack(device: MediaDeviceInfo): boolean {
+  const facing = (device as Partial<InputDeviceInfo>).getCapabilities?.().facingMode;
+  return facing?.length ? facing.includes("environment") : /\b(back|rear)\b/i.test(device.label);
+}
 
 type Video = Pick<HTMLVideoElement, "srcObject" | "play">;
-type Env = { mediaDevices?: Pick<MediaDevices, "getUserMedia">; secure: boolean };
+/** 고른 카메라. 문서가 살아 있는 동안만 기억한다 */
+type Memory = { deviceId: string | null };
+type Env = { mediaDevices?: Pick<MediaDevices, "getUserMedia" | "enumerateDevices">; secure: boolean; memory: Memory };
+const memory: Memory = { deviceId: null };
 
+/**
+ * 뒤쪽 카메라를 켠다. 브라우저가 초점이 고정된 카메라(초광각 등)를 주면 바코드가 흐려 읽지 못하므로
+ * 자동 초점이 되는 다른 뒤쪽 카메라로 바꾼다. 휴대폰은 두 카메라를 함께 열지 못해 먼저 끄고 다음을 연다.
+ */
 export async function openCamera(
   video: Video,
   signal: AbortSignal,
   onLost: () => void,
-  env: Env = { mediaDevices: navigator.mediaDevices, secure: window.isSecureContext },
+  env: Env = { mediaDevices: navigator.mediaDevices, secure: window.isSecureContext, memory },
 ): Promise<void> {
-  if (!env.secure || !env.mediaDevices?.getUserMedia) throw new ScanError("unsupported");
-  const stream = await env.mediaDevices.getUserMedia(CONSTRAINTS);
-  const stop = () => {
-    for (const track of stream.getTracks()) track.stop();
-    if (video.srcObject === stream) video.srcObject = null;
+  const devices = env.mediaDevices;
+  if (!env.secure || !devices?.getUserMedia) throw new ScanError("unsupported");
+
+  /** 켜서 영상에 잇는다. 그사이 취소됐으면 끄고 null. */
+  const open = async (choice: MediaTrackConstraints) => {
+    const stream = await devices.getUserMedia({ audio: false, video: { ...choice, ...SIZE } });
+    let stopped = false;
+    const stop = () => {
+      stopped = true;
+      signal.removeEventListener("abort", stop);
+      for (const track of stream.getTracks()) track.stop();
+      if (video.srcObject === stream) video.srcObject = null;
+    };
+    // 권한 창이 떠 있는 동안 화면을 떠났다
+    if (signal.aborted) {
+      stop();
+      return null;
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    // 다른 앱이 가져가거나 권한을 거두면 온다. 우리가 끈 카메라는 빼앗긴 것이 아니다
+    for (const track of stream.getTracks()) track.addEventListener("ended", () => stopped || onLost(), { once: true });
+    video.srcObject = stream;
+    try {
+      await video.play();
+    } catch (error) {
+      stop();
+      throw error;
+    }
+    return signal.aborted ? null : { track: stream.getTracks()[0]!, stop };
   };
-  // 권한 창이 떠 있는 동안 화면을 떠났다
-  if (signal.aborted) return stop();
-  signal.addEventListener("abort", stop, { once: true });
-  // 다른 앱이 가져가거나 권한을 거두면 온다. 우리가 부른 stop()에는 오지 않는다
-  for (const track of stream.getTracks()) track.addEventListener("ended", onLost, { once: true });
-  video.srcObject = stream;
-  await video.play();
+
+  if (env.memory.deviceId) {
+    try {
+      await open(exactly(env.memory.deviceId));
+      return;
+    } catch (error) {
+      // 권한 거부는 다른 카메라도 같다. 두 번 묻지 않는다
+      if (signal.aborted || cameraProblem(error) === "denied") throw error;
+      env.memory.deviceId = null;
+    }
+  }
+
+  const first = await open(BACK);
+  const firstId = first?.track.getSettings?.().deviceId;
+  if (!first || !firstId || !isFixedFocus(first.track)) return;
+  // 이름은 카메라가 켜져 있을 때만 주는 브라우저가 있어 끄기 전에 읽는다
+  const others = (await devices.enumerateDevices().catch(() => [])).filter(
+    (device) => device.kind === "videoinput" && device.deviceId && device.deviceId !== firstId && facesBack(device),
+  );
+  if (signal.aborted || others.length === 0) return;
+
+  first.stop();
+  let failed = false;
+  for (const { deviceId } of others) {
+    try {
+      const next = await open(exactly(deviceId));
+      if (!next) return;
+      if (hasAutoFocus(next.track) && next.track.getSettings().facingMode !== "user") {
+        env.memory.deviceId = deviceId;
+        return;
+      }
+      next.stop();
+    } catch {
+      if (signal.aborted) return;
+      failed = true;
+    }
+  }
+  // 잠시 못 연 것일 수 있으면 기억하지 않아 다음 스캔에서 다시 고른다
+  if ((await open(exactly(firstId))) && !failed) env.memory.deviceId = firstId;
 }
 
 const MAX_WIDTH = 960;
