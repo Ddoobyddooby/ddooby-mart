@@ -9,7 +9,7 @@ import json
 import logging
 from collections.abc import Iterable, Iterator
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import pytest
@@ -44,6 +44,28 @@ def row(**over: Any) -> dict[str, Any]:
     }
     base.update(over)
     return base
+
+
+class KstTomorrow:
+    """테스트 실행 시점의 KST 내일 날짜.
+
+    parametrize 인자는 수집 시점에 계산되므로 날짜를 넣지 않는다.
+
+    수집과 실행 사이에 자정이 지나면 수집 때의 "내일"이 오늘이 되어 미래 날짜 검사를 통과해 버린다
+    (T25 CI에서 실제로 실패, tests/test_security.py의 FromNow와 같은 이유).
+    """
+
+
+def resolve_rows(rows: list[Any]) -> list[Any]:
+    tomorrow = (kst_today() + timedelta(days=1)).isoformat()
+
+    def resolve(r: Any) -> Any:
+        if not isinstance(r, dict):
+            return r
+        fields = cast(dict[str, Any], r)
+        return {k: tomorrow if isinstance(v, KstTomorrow) else v for k, v in fields.items()}
+
+    return [resolve(r) for r in rows]
 
 
 def body(rows: list[dict[str, Any]]) -> bytes:
@@ -89,7 +111,7 @@ def test_kamis_all_dash_is_empty_response() -> None:
         ([row(unit=None)], "invalid_response"),
         ([row(lastest_date="12/18")], "invalid_response"),
         ([row(lastest_date="2026-02-30")], "invalid_response"),
-        ([row(lastest_date=(kst_today() + timedelta(days=1)).isoformat())], "invalid_response"),
+        ([row(lastest_date=KstTomorrow())], "invalid_response"),
         ([row(dpr1="0")], "invalid_response"),
         ([row(dpr1="12.5")], "invalid_response"),
         ([row(dpr1="-100")], "invalid_response"),
@@ -102,6 +124,7 @@ def test_kamis_all_dash_is_empty_response() -> None:
 )
 def test_kamis_rejects_the_whole_response_on_any_bad_row(rows: list[Any], code: str) -> None:
     # 한 행이라도 불명확하면 전체를 거부한다(앞의 정상 행도 저장하지 않는다)
+    rows = resolve_rows(rows)
     assert failed(lambda: kamis.parse(body([row(productno="999"), *rows]))) == code
 
 
