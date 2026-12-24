@@ -137,6 +137,33 @@ describe("카메라 종료", () => {
     expect(t.last()).toEqual({ kind: "paused" });
   });
 
+  it("마지막 프레임을 해독하는 동안 숨기면 그 값으로 조회하지 않는다(T25 재리뷰 S01)", async () => {
+    const reads: ((decoded: Decoded) => void)[] = [];
+    const t = setup({ loadDecoder: async () => () => new Promise((resolve) => reads.push(resolve)) });
+    t.scanner.start();
+    await settle();
+    reads[0]!(RAMEN);
+    await settle();
+    t.scanner.hide();
+    reads[1]!(RAMEN);
+    await settle();
+    expect(t.lookup).not.toHaveBeenCalled();
+    expect(t.last()).toEqual({ kind: "paused" });
+  });
+
+  it("숨기거나 떠난 뒤에는 해독을 되풀이하지 않는다(T25 재리뷰 S06)", async () => {
+    for (const leave of ["hide", "dispose"] as const) {
+      const t = setup();
+      t.scanner.start();
+      await settle();
+      t.scanner[leave]();
+      const count = t.decode.mock.calls.length;
+      expect(count).toBeGreaterThan(1);
+      await settle();
+      expect(t.decode).toHaveBeenCalledTimes(count);
+    }
+  });
+
   it("결과 안내 중에는 숨겼다 돌아와도 카메라를 켜지 않는다", async () => {
     const t = setup({ lookup: async () => ({ kind: "missing" }) });
     t.scanner.look("1");
