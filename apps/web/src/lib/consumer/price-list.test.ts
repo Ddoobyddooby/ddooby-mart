@@ -176,6 +176,39 @@ describe("갱신", () => {
   });
 });
 
+describe("처음 보일 개수", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("5건만 먼저 읽고, 더 보기는 20건씩, 뒤로 오면 펼친 만큼 읽는다", async () => {
+    const all = Array.from({ length: 40 }, (_, i) => offer(`p${i}`, { display_until: iso(T0 + HOUR) }));
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      const query = new URL(url, "http://x").searchParams;
+      const [from, limit] = [Number(query.get("cursor") ?? 0), Number(query.get("limit"))];
+      return Response.json(page(all.slice(from, from + limit), from + limit < all.length ? String(from + limit) : null));
+    });
+    const counts: number[] = [];
+    const open = (saved: number | null) => {
+      const place = { read: () => (saved ? { count: saved, opened: null } : null), save: () => {} };
+      return createPriceListFeed({ ...offerList("r", "s"), first: 5 }, place, "k", {
+        onState: (s) => void (s.kind === "ok" && s.more === "idle" && counts.push(s.page.items.length)),
+      });
+    };
+    const feed = open(null);
+    feed.start();
+    await vi.waitFor(() => expect(counts).toEqual([5]));
+    feed.more();
+    await vi.waitFor(() => expect(counts).toEqual([5, 25]));
+    feed.stop();
+    const back = open(25);
+    back.start();
+    await vi.waitFor(() => expect(counts).toEqual([5, 25, 25]));
+    back.stop();
+    expect(urls.map((u) => u.split("limit=")[1])).toEqual(["5", "20&cursor=5", "25"]);
+  });
+});
+
 describe("한 화면의 두 목록", () => {
   it("보던 자리를 서로 덮지 않는다", () => {
     const win = { location: { pathname: "/stores/a", search: "" }, history: { state: { __NA: true } as unknown, replaceState(next: unknown) { win.history.state = next; } } };

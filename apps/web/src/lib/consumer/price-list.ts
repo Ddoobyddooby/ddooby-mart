@@ -28,6 +28,8 @@ export type PriceList<T, H = null> = {
   parse: (data: unknown) => Parsed<T, H> | null;
   /** 404의 뜻. 지역·마트가 없어짐(화면을 다시 읽는다) 또는 이 목록 자체가 없음 */
   on404: "region-gone" | "rejected";
+  /** 처음 보일 개수. 생략하면 PAGE_SIZE. 더 보기는 항상 PAGE_SIZE씩 */
+  first?: number;
 };
 
 // ───────────────────────────── 응답 검사 ─────────────────────────────
@@ -147,7 +149,7 @@ export function createPriceListFeed<T extends Row, H>(
   return createPriceFeed<PricePage<T, H>, PendingRow[]>({
     ...on,
     outlineOf: (page) => page.items.map(({ price_id, product }) => ({ price_id, product })),
-    load: (signal, outline) => loadPriceList(list, { signal, count: Math.max(PAGE_SIZE, outline?.length ?? place.read(key)?.count ?? 0) }),
+    load: (signal, outline) => loadPriceList(list, { signal, count: Math.max(list.first ?? PAGE_SIZE, outline?.length ?? place.read(key)?.count ?? 0) }),
     loadMore: (signal, after) => loadPriceList(list, { signal, after }),
   });
 }

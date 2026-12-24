@@ -14,6 +14,9 @@ import { offerList, storePriceList } from "@/lib/consumer/price-list";
 import type { Region } from "@/lib/consumer/region";
 import { naverMapHref, type Store } from "@/lib/consumer/stores";
 
+/** 휴대폰에서 일반가가 너무 아래로 밀리지 않게 할인은 조금만 먼저 보인다(claude-main 2026-12-25) */
+const DEALS_FIRST = 5;
+
 /** 마트 하나. 할인과 일반가는 따로 읽어 한쪽이 실패해도 다른 쪽은 보인다. */
 export function StoreScreen({ store, region }: { store: Store; region: Region }) {
   // 할인이 위에 있어, 다 차기 전에 일반가의 보던 자리로 옮기면 다시 밀린다
@@ -38,7 +41,7 @@ export function StoreScreen({ store, region }: { store: Store; region: Region })
 }
 
 function Deals({ storeId, regionCode, onSettled }: { storeId: string; regionCode: string; onSettled: (settled: true) => void }) {
-  const list = useMemo(() => offerList(regionCode, storeId), [regionCode, storeId]);
+  const list = useMemo(() => ({ ...offerList(regionCode, storeId), first: DEALS_FIRST }), [regionCode, storeId]);
   const view = usePriceList(list, storeDealsPlace, storeHref(storeId, regionCode));
   const settled = view.state.kind !== "loading";
   useEffect(() => {
