@@ -973,6 +973,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/price-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 매장에서 본 가격을 같은 상품의 현재 일반가와 비교(저장하지 않음) */
+        post: operations["price_check_api_v1_price_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/product-groups": {
         parameters: {
             query?: never;
@@ -1562,6 +1579,11 @@ export interface components {
             /** Sort Order */
             sort_order?: number | null;
         };
+        /**
+         * CheckMode
+         * @enum {string}
+         */
+        CheckMode: "AMOUNT" | "UNIT_PRICE";
         /**
          * CleanupResult
          * @description 저장소 정리 한 번의 결과(T14b, contract 5.9). 개수만 — 경로·id는 싣지 않는다.
@@ -2447,6 +2469,11 @@ export interface components {
              */
             starts_on?: string | null;
         };
+        /**
+         * Judgement
+         * @enum {string}
+         */
+        Judgement: "LOWEST" | "BELOW_AVERAGE" | "AVERAGE" | "ABOVE_AVERAGE" | "HIGHEST";
         /** LiveResponse */
         LiveResponse: {
             /**
@@ -2851,6 +2878,108 @@ export interface components {
             valid_from: string | null;
             /** Valid Until */
             valid_until: string | null;
+        };
+        /** PriceCheck */
+        PriceCheck: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Average
+             * @description 반올림 전 평균을 소수 2자리로
+             */
+            average: string | null;
+            /**
+             * Base Quantity
+             * @example 100
+             */
+            base_quantity: string;
+            /**
+             * Base Unit
+             * @enum {string}
+             */
+            base_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /**
+             * Deals
+             * @description 참고용 행사·조건부 가격. 판단에 넣지 않는다
+             */
+            deals: components["schemas"]["StorePrice"][];
+            /**
+             * Difference
+             * @description 입력 - 최저(1곳이면 입력 - 그 가격)
+             */
+            difference: string | null;
+            /** Highest */
+            highest: string | null;
+            /**
+             * Input
+             * @description 비교에 쓴 입력값(AMOUNT 원 정수, UNIT_PRICE 소수 2자리)
+             * @example 12.90
+             */
+            input: string;
+            judgement: components["schemas"]["Judgement"] | null;
+            /** Lowest */
+            lowest: string | null;
+            /** @description AMOUNT: 원끼리, UNIT_PRICE: 기준량당 가격끼리 */
+            mode: components["schemas"]["CheckMode"];
+            /**
+             * Prices
+             * @description 비교에 쓴 마트별 대표 일반가
+             */
+            prices: components["schemas"]["StorePrice"][];
+            /**
+             * Ratio Percent
+             * @description (입력 - 평균) ÷ 평균 x 100, 소수 1자리
+             */
+            ratio_percent: string | null;
+            /**
+             * Refresh At
+             * @description prices·deals 중 가장 먼저 표시할 수 없게 되는 시각
+             */
+            refresh_at: string | null;
+            sample: components["schemas"]["SampleStatus"];
+            /**
+             * Store Count
+             * @description 비교한 마트 수. prices 개수와 같다
+             */
+            store_count: number;
+            /**
+             * Value
+             * @description 1곳일 때 그 마트의 값
+             */
+            value: string | null;
+            value_kind: components["schemas"]["ValueKind"];
+        };
+        /** PriceCheckRequest */
+        PriceCheckRequest: {
+            /**
+             * Amount
+             * @description 매장에서 본 가격(원). 1~99999999
+             * @example 1290
+             */
+            amount: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * Quantity
+             * @description 본 가격의 양. 규격 없는 상품에 필요. 단위와 함께 보낸다
+             */
+            quantity?: string | null;
+            /**
+             * Quantity Unit
+             * @description 양의 단위
+             */
+            quantity_unit?: ("g" | "kg" | "mL" | "L" | "ea") | null;
+            /**
+             * Region
+             * @description 지역 코드
+             */
+            region: string;
         };
         /**
          * PriceCorrect
@@ -10336,6 +10465,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CursorPage_CategoryPublic_"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    price_check_api_v1_price_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceCheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceCheck"];
+                };
+            };
+            /** @description 없거나 비활성인 상품 또는 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
