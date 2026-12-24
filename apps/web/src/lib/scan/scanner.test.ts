@@ -1,0 +1,172 @@
+import { describe, expect, it, vi } from "vitest";
+
+import type { Decoded } from "./decoder";
+import type { LookupResult } from "./lookup";
+import { createScanner, type ScanState } from "./scanner";
+
+const RAMEN: Decoded = { format: "EAN13", text: "8801043014809" };
+const EGGS: Decoded = { format: "EAN8", text: "96385074" };
+const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
+
+function setup({ frames = [] as (Decoded | null)[], ...over }: { frames?: (Decoded | null)[] } & Partial<Parameters<typeof createScanner>[0]> = {}) {
+  const cameras: { on: boolean; lost: () => void }[] = [];
+  const states: ScanState[] = [];
+  const queue = [...frames];
+  const decode = vi.fn(async () => queue.shift() ?? null);
+  const lookup = vi.fn(async (): Promise<LookupResult> => ({ kind: "found", productId: "p1" }));
+  const onFound = vi.fn();
+  const scanner = createScanner({
+    openCamera: async (signal, onLost) => {
+      const camera = { on: !signal.aborted, lost: onLost };
+      cameras.push(camera);
+      signal.addEventListener("abort", () => (camera.on = false));
+    },
+    grab: () => ({}) as ImageData,
+    loadDecoder: async () => decode,
+    lookup,
+    onState: (state) => states.push(state),
+    onFound,
+    intervalMs: 0,
+    ...over,
+  });
+  return { scanner, cameras, states, decode, lookup, onFound, queue, last: () => states.at(-1), on: () => cameras.filter((c) => c.on).length };
+}
+
+describe("인식과 조회", () => {
+  it("같은 값 2번이면 카메라를 끄고 한 번만 조회해 상품을 연다", async () => {
+    const t = setup({ frames: [RAMEN, EGGS, RAMEN, RAMEN, RAMEN] });
+    t.scanner.start();
+    await settle();
+    expect(t.lookup.mock.calls).toEqual([["8801043014809", expect.any(AbortSignal)]]);
+    expect(t.onFound.mock.calls).toEqual([["p1"]]);
+    expect(t.on()).toBe(0);
+    expect(t.states.map((s) => s.kind)).toEqual(["starting", "scanning", "looking", "found"]);
+    expect(t.decode).toHaveBeenCalledTimes(4);
+  });
+
+  it("체크 숫자가 틀린 값은 조회하지 않는다", async () => {
+    const wrong = { format: "EAN13", text: "8801043014808" };
+    const t = setup({ frames: [wrong, wrong, wrong] });
+    t.scanner.start();
+    await settle();
+    expect(t.lookup).not.toHaveBeenCalled();
+    t.scanner.dispose();
+  });
+
+  it("미등록이면 카메라를 끈 채 안내하고, 다시 스캔하면 새로 켠다", async () => {
+    const t = setup({ frames: [RAMEN, RAMEN], lookup: async () => ({ kind: "missing" }) });
+    t.scanner.start();
+    await settle();
+    expect(t.last()).toEqual({ kind: "result", code: "8801043014809", problem: "missing" });
+    expect(t.on()).toBe(0);
+    t.scanner.start();
+    await settle();
+    expect(t.last()).toEqual({ kind: "scanning" });
+    expect(t.on()).toBe(1);
+    t.scanner.dispose();
+  });
+
+  it("다시 스캔·새 조회·떠난 뒤 늦게 온 응답은 무시한다", async () => {
+    const answers: ((result: LookupResult) => void)[] = [];
+    const t = setup({ lookup: () => new Promise((resolve) => answers.push(resolve)) });
+    t.scanner.look("1");
+    t.scanner.start();
+    t.scanner.look("2");
+    t.scanner.look("3");
+    answers[0]!({ kind: "found", productId: "old" });
+    answers[1]!({ kind: "missing" });
+    await settle();
+    expect(t.last()).toEqual({ kind: "looking", code: "3" });
+    t.scanner.dispose();
+    answers[2]!({ kind: "found", productId: "late" });
+    await settle();
+    expect(t.onFound).not.toHaveBeenCalled();
+    expect(t.last()).toEqual({ kind: "looking", code: "3" });
+  });
+
+  it("앞 프레임이 끝나기 전에는 다음을 해독하지 않는다", async () => {
+    const slow = vi.fn(() => new Promise<null>(() => {}));
+    const t = setup({ loadDecoder: async () => slow });
+    t.scanner.start();
+    await settle();
+    expect(slow).toHaveBeenCalledTimes(1);
+    t.scanner.dispose();
+  });
+});
+
+describe("카메라 종료", () => {
+  it("화면을 떠나면 끄고 더 알리지 않는다", async () => {
+    const t = setup();
+    t.scanner.start();
+    await settle();
+    expect(t.on()).toBe(1);
+    const count = t.states.length;
+    t.scanner.dispose();
+    await settle();
+    expect(t.on()).toBe(0);
+    expect(t.states).toHaveLength(count);
+  });
+
+  it("숨기면 끄고 돌아오면 다시 켠다", async () => {
+    const t = setup();
+    t.scanner.start();
+    await settle();
+    t.scanner.hide();
+    expect([t.on(), t.last()]).toEqual([0, { kind: "paused" }]);
+    t.scanner.show();
+    await settle();
+    expect([t.on(), t.last()]).toEqual([1, { kind: "scanning" }]);
+    t.scanner.dispose();
+  });
+
+  it("권한을 묻는 동안 숨기면 그 실행은 버린다", async () => {
+    const signals: AbortSignal[] = [];
+    const allow: (() => void)[] = [];
+    const t = setup({ openCamera: (signal) => (signals.push(signal), new Promise((resolve) => allow.push(resolve))) });
+    t.scanner.start();
+    t.scanner.hide();
+    allow[0]!();
+    await settle();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(t.last()).toEqual({ kind: "paused" });
+  });
+
+  it("결과 안내 중에는 숨겼다 돌아와도 카메라를 켜지 않는다", async () => {
+    const t = setup({ lookup: async () => ({ kind: "missing" }) });
+    t.scanner.look("1");
+    await settle();
+    t.scanner.hide();
+    t.scanner.show();
+    await settle();
+    expect(t.last()?.kind).toBe("result");
+    expect(t.cameras).toHaveLength(0);
+  });
+
+  it("해독기를 못 불러오거나 해독 중 오류가 나면 끄고 알린다", async () => {
+    const broken = [{ loadDecoder: () => Promise.reject(new Error("404")) }, { loadDecoder: async () => () => Promise.reject(new Error("wasm")) }];
+    for (const over of broken) {
+      const t = setup(over);
+      t.scanner.start();
+      await settle();
+      expect([t.on(), t.last()]).toEqual([0, { kind: "camera-off", problem: "decoder" }]);
+    }
+  });
+
+  it("권한 거부를 알리고, 직접 입력 조회는 그대로 된다", async () => {
+    const t = setup({ openCamera: () => Promise.reject(new DOMException("", "NotAllowedError")) });
+    t.scanner.start();
+    await settle();
+    expect(t.last()).toEqual({ kind: "camera-off", problem: "denied" });
+    t.scanner.look("96385074");
+    await settle();
+    expect(t.onFound).toHaveBeenCalledWith("p1");
+  });
+
+  it("쓰는 중에 카메라를 빼앗기면 남은 track도 끈다", async () => {
+    const t = setup();
+    t.scanner.start();
+    await settle();
+    t.cameras[0]!.lost();
+    expect([t.on(), t.last()]).toEqual([0, { kind: "camera-off", problem: "busy" }]);
+  });
+});
