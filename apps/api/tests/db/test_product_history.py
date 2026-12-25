@@ -146,15 +146,42 @@ def test_on_chart_picks_one_per_store_and_day(adb: Conn, aworld: World) -> None:
     assert (body.mode, body.base_quantity, body.base_unit) == ("AMOUNT", None, None)
 
 
-def test_on_chart_ties_go_to_latest_then_id(adb: Conn, aworld: World) -> None:
+def test_on_chart_ties_go_to_id_not_latest(adb: Conn, aworld: World) -> None:
+    """같은 값이면 관측 시각이 아니라 가격 id 순(5.4 D1). id 순서와 시각 순서를 양쪽 다 본다."""
     w = aworld
-    # 같은 날 같은 내용은 DB가 막으므로 기간만 다르게 둔다
-    until = [N + DAY * i for i in range(1, 4)]
-    regular(adb, w, w.store_a, w.sp_a, 1000, N - TICK, valid_until=until[0])
-    same = [regular(adb, w, w.store_a, w.sp_a, 1000, N, valid_until=u) for u in until[1:]]
+    low, high = sorted((uuid4() for _ in range(2)), key=str)
+    for store_id, sp, order in ((w.store_a, w.sp_a, (low, high)), (w.store_b, w.sp_b, None)):
+        first, second = order or sorted((uuid4() for _ in range(2)), key=str, reverse=True)
+        # 같은 날 같은 내용은 DB가 막으므로 기간만 다르게 둔다
+        regular(adb, w, store_id, sp, 1000, N - TICK, id=first, valid_until=N + DAY)
+        regular(adb, w, store_id, sp, 1000, N, id=second, valid_until=N + DAY * 2)
+        mine = [r for r in history(adb, w).records if r.store_id == store_id]
+        assert [r.price_id for r in mine] == [second, first]
+        assert [r.price_id for r in mine if r.on_chart] == [min(first, second, key=str)]
+
+
+def test_tied_point_is_the_current_representative(adb: Conn, aworld: World) -> None:
+    """규격 없는 상품에서 규격이 달라도 값이 같으면 5.17 대표가와 같은 기록이 점이 된다."""
+    w = aworld
+    pid = loose_product(adb, w)
+    sp = mapping(adb, w.store_a, pid)
+    low, high = sorted((uuid4() for _ in range(2)), key=str)
+    regular(adb, w, w.store_a, sp, 1000, N - timedelta(hours=2), id=low, quantity=500)
+    regular(adb, w, w.store_a, sp, 2000, N - timedelta(hours=1), id=high, quantity=1000)
+    (rep,) = prices(adb, w, pid).groups[0].prices
+    assert rep.price_id == low and charted(history(adb, w, pid)) == {low}
+
+
+def test_expired_regular_price_can_be_the_point(adb: Conn, aworld: World) -> None:
+    """기간이 끝난 일반가도 그날 확인한 사실이라 후보다. 오늘 점은 5.17 대표가와 다를 수 있다."""
+    w = aworld
+    hour = timedelta(hours=1)
+    ended = regular(adb, w, w.store_a, w.sp_a, 900, N - 3 * hour, valid_until=N - hour)
+    current = regular(adb, w, w.store_a, w.sp_a, 1000, N - 2 * hour)
+    (rep,) = prices(adb, w).groups[0].prices
     body = history(adb, w)
-    assert ids(body)[:2] == sorted(same, key=str)
-    assert charted(body) == {min(same, key=str)}
+    assert rep.price_id == current and ids(body) == [current, ended]
+    assert charted(body) == {ended}
 
 
 def test_unit_price_product(adb: Conn, aworld: World) -> None:
@@ -276,11 +303,13 @@ def test_corrections_and_revocations(adb: Conn, aworld: World) -> None:
     revoke(adb, w, regular(adb, w, w.store_a, w.sp_a, 300, N - DAY * 2, supersedes_id=chain))
     # 기간 밖으로 정정된 기록은 latest_before에서만 보인다
     far = regular(adb, w, w.store_a, w.sp_a, 400, N - DAY * 5)
-    regular(adb, w, w.store_a, w.sp_a, 410, N - DAY * 150, supersedes_id=far)
+    # KST 새벽 3시(UTC로는 전날): latest_before도 KST 날짜여야 한다
+    before = TODAY - DAY * 150
+    regular(adb, w, w.store_a, w.sp_a, 410, kst(before, 3), supersedes_id=far)
     revoke(adb, w, regular(adb, w, w.store_a, w.sp_a, 420, N - DAY * 140))
     body = history(adb, w)
     assert ids(body) == [member, moved] and charted(body) == {moved}
-    assert body.latest_before == (N - DAY * 150).astimezone(KST).date()
+    assert body.latest_before == before
 
 
 def test_scope_is_this_product_in_this_region(adb: Conn, aworld: World) -> None:
@@ -333,7 +362,11 @@ def test_inactive_product_or_region_is_404(adb: Conn, aworld: World, part: str) 
 
 
 def test_current_representatives_are_in_history(adb: Conn, mixed: dict[str, Any]) -> None:
-    """같은 자료의 5.17 REGULAR 대표가는 이력에 있고 그날의 그래프 값과 같다."""
+    """5.17 REGULAR 대표가는 이력에 같은 값으로 있다.
+
+    그날의 점이기도 한 것은 기간이 끝난 더 싼 일반가가 없을 때만이다(이 자료에는 없다.
+    있는 경우는 test_expired_regular_price_can_be_the_point).
+    """
     w: World = mixed["w"]
     for pid in (w.product, mixed["net"], mixed["pack"], mixed["loose"], mixed["loose_net"]):
         reps = [p for g in prices(adb, w, pid).groups if g.bucket == "REGULAR" for p in g.prices]
@@ -374,7 +407,7 @@ def test_truncation_boundary(adb: Conn, aworld: World) -> None:
         ],
     )  # fmt: skip
     yesterday = kst(TODAY - DAY)
-    last = regular(adb, w, w.store_a, w.sp_a, 1500, yesterday + timedelta(hours=23))
+    last = regular(adb, w, w.store_a, w.sp_a, 1500, kst(TODAY) - TICK)
     exact = history(adb, w)
     assert len(exact.records) == 500 and not exact.truncated
     assert ids(exact)[-1] == last and last in charted(exact)

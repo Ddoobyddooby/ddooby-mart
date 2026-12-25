@@ -106,6 +106,13 @@ def clean_stats(migration_connect: Connect) -> None:
             " app.products, app.store_products, app.price_sources, app.promotions,"
             " app.price_records"
         )
+        left = conn.execute(
+            "select relname from pg_class where relnamespace = 'app'::regnamespace"
+            " and relkind = 'r' and reltuples = 0 and relpages > 0 and relname = any(%s)",
+            (["products", "store_products", "price_records", "stores"],),
+        ).fetchall()
+    # 다른 세션이 테이블을 잡고 있으면 VACUUM이 빈 쪽을 못 자른다. 속도 실패로 보이기 전에 알린다
+    assert not left, f"다른 DB 세션 때문에 죽은 쪽이 남았다(혼자 다시 실행): {left}"
 
 
 @pytest.fixture

@@ -32,15 +32,19 @@ def _kst_midnight(day: date) -> datetime:
 
 
 def _on_chart(records: list[PriceRecord], values: dict[UUID, Fraction]) -> set[UUID]:
-    """마트·KST 날짜마다 1건. records가 관측이 최근인 순 → id라 같은 값이면 먼저 나온 것이다."""
-    best: dict[tuple[UUID, date], UUID] = {}
+    """마트·KST 날짜마다 값이 가장 낮은 1건. 같으면 5.4의 D1처럼 가격 id 순(관측 시각은 안 본다).
+
+    기간이 끝난 일반가도 후보라서 오늘 점은 5.17의 현재 대표가와 다를 수 있다.
+    """
+    best: dict[tuple[UUID, date], tuple[Fraction, str, UUID]] = {}
     for r in records:
         if r.id not in values:
             continue
         key = (r.store_id, engine.kst_day(r.observed_at))
-        if key not in best or values[r.id] < values[best[key]]:
-            best[key] = r.id
-    return set(best.values())
+        rank = (values[r.id], str(r.id), r.id)
+        if key not in best or rank < best[key]:
+            best[key] = rank
+    return {price_id for _, _, price_id in best.values()}
 
 
 def get_history(
