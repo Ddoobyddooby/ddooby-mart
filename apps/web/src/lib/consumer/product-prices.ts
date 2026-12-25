@@ -155,6 +155,8 @@ export async function loadProductPrices(
 
 export const TAB_IDS = ["regular", "deals", "others"] as const;
 export type TabId = (typeof TAB_IDS)[number];
+/** 가격 비교의 탭들과 가격 이력. 이력은 따로 조회한다(price-history.ts) */
+export type ViewId = TabId | "history";
 
 const some = (rows: Rows<unknown>) => rows.items.length > 0 || rows.incomplete;
 const hasRegular = (p: ProductPrices) => some(p.regular) || some(p.past);
