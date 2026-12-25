@@ -368,6 +368,10 @@
   - 시안 결정(2026-12-25 사용자): **A안**(상품 상세의 네 번째 탭, 한 그래프에 모든 마트), **점을 선으로 잇지 않는다**. [시안 기록](../.codex-out/T27-image.md). 탭 건수(T23 결정)는 유지한다.
   - 2026-12-25 PM claude-main · 시안 codex-design · API claude-2 · 화면 claude-1 · 리뷰 claude-review. 가격 이력 [계약 5.20](api/contract.md). DB 변경 없음
   - 함께: 행사 속도 테스트가 드물게 8초로 실패한다(PR #56 CI 1회). 앞 테스트가 남긴 죽은 쪽만 있는 테이블이 ANALYZE되면 행 수를 0으로 추정해 느린 계획이 된다(claude-2 재현). 테스트가 적재 전에 `VACUUM (ANALYZE)`를 한다. 기준 시간은 늘리지 않는다
+  - **가격 이력 완료(2026-12-26)** · [개발 회고](learning/T27-price-history.md) · 새 ADR 없음 · [PR #57](https://github.com/Ddoobyddooby/ddooby-mart/pull/57)
+  - QA · [claude-review](../.claude-out/T27-review.md) API·화면 1차 **통과** → d88f927·76751ec·000fff0 → 재리뷰 2 **통과**. 반영 보류 없음. 웹 1,064·API 3,084건 통과. 실기기 사용자 확인 완료(2026-12-26). 미확인: iPhone·Safari, 스크린리더 낭독, bfcache.
+  - **남음** · 공공 참고 시세(T18-F 뒤). 그래서 T27은 완료로 표시하지 않는다.
+  - 후속 · 겹친 점 후보가 철회로 1개만 남았을 때의 문구(nit-R2-1), 이력 화면의 컴포넌트 테스트.
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 통계 검증.
 
