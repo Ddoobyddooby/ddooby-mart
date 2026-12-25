@@ -17,6 +17,7 @@ import {
   narrow,
   recordSpec,
   recordText,
+  shownHistory,
   unitValue,
   type HistoryRecord,
   type Period,
@@ -41,13 +42,13 @@ export function HistoryPanel({ productId, regionCode }: { productId: string; reg
     saveProductPlace(productId, { history });
   };
   const create = useCallback(
-    (on: Pick<FeedOptions<PriceHistory, true>, "onState" | "onRegionGone">) =>
-      createPriceFeed<PriceHistory, true>({ ...on, outlineOf: () => true, load: (signal) => loadPriceHistory(productId, regionCode, period, { signal }) }),
+    (on: Pick<FeedOptions<PriceHistory, PriceHistory>, "onState" | "onRegionGone">) =>
+      createPriceFeed<PriceHistory, PriceHistory>({ ...on, outlineOf: (p) => p, load: (signal) => loadPriceHistory(productId, regionCode, period, { signal }) }),
     [productId, regionCode, period],
   );
   const { state, start } = usePriceFeed(create);
-  const page = state.kind === "ok" ? state.page : null;
-  const loading = state.kind === "loading" ? (state.outline ? "가격 이력을 다시 확인하고 있어요." : "가격 이력을 불러오고 있어요.") : "";
+  const page = shownHistory(state);
+  const loading = state.kind === "loading" ? (page ? "가격 이력을 다시 확인하고 있어요." : "가격 이력을 불러오고 있어요.") : "";
 
   return (
     <div>
@@ -72,7 +73,7 @@ export function HistoryPanel({ productId, regionCode }: { productId: string; reg
           </div>
         </div>
         <p className="mt-2 text-[13px] text-muted-foreground">
-          {page ? <span className="block tabular-nums">{`${formatDateLabel(page.from)} ~ ${formatDateLabel(page.to)}`}</span> : null}
+          {page ? <span className="block tabular-nums">{`${formatDateLabel(page.from)} ~ ${formatDateLabel(page.to)}${loading ? " · 다시 확인하는 중" : ""}`}</span> : null}
           확인한 날의 가격이고 현재 판매가와 다를 수 있어요.
         </p>
       </div>
@@ -99,8 +100,11 @@ function HistoryBody({ page, storeId, onStore, onWiden }: BodyProps) {
   const cardRef = useRef<HTMLDivElement>(null);
   const markFor = (id: string) => markOf(stores.findIndex((s) => s.id === id));
 
-  const candidates = picks.map((id) => records.find((r) => r.price_id === id)).filter((r) => r !== undefined);
-  const picked = candidates.length === 1 ? candidates[0]! : null;
+  // 다시 읽은 뒤에도 고른 점이 그래프에 있으면 그대로 둔다
+  const candidates = picks.map((id) => records.find((r) => r.price_id === id && r.on_chart)).filter((r) => r !== undefined);
+  const picked = (picks.length === 1 && candidates[0]) || null;
+  // 새 기록이 앞에 끼어들어 고른 행이 밀려도 접히지 않게 한다
+  const visible = picked ? Math.max(shown, records.indexOf(picked) + 1) : shown;
   const notice = historyNotice(page);
   const charted = page.records.filter((r) => r.on_chart);
   const dotCount = charted.filter((r) => !store || r.store_id === store.id).length;
@@ -202,7 +206,7 @@ function HistoryBody({ page, storeId, onStore, onWiden }: BodyProps) {
                     </Button>
                   </div>
                 </div>
-              ) : candidates.length > 1 ? (
+              ) : candidates.length > 0 ? (
                 <div className="mt-2 rounded-xl bg-muted px-3 py-3">
                   <p className="text-sm font-bold">가까이 있는 점 {candidates.length}개 가운데 골라 주세요.</p>
                   <ul className="mt-1 divide-y">
@@ -236,7 +240,7 @@ function HistoryBody({ page, storeId, onStore, onWiden }: BodyProps) {
             <p className="mt-2.5 text-[13px] text-muted-foreground">기록이 많아 최근 {page.received}건만 보여요. 그보다 오래된 기록은 그래프에도 없어요.</p>
           ) : null}
           <ul ref={listRef} className="divide-y border-b">
-            {records.slice(0, shown).map((r) => {
+            {records.slice(0, visible).map((r) => {
               const on = r.price_id === picked?.price_id;
               return (
                 <li key={r.price_id} tabIndex={-1} aria-current={on || undefined} className={cn("py-3.5", on && "-mx-3 rounded-xl bg-accent px-3")}>
@@ -245,7 +249,7 @@ function HistoryBody({ page, storeId, onStore, onWiden }: BodyProps) {
               );
             })}
           </ul>
-          <MoreRows shown={shown} total={records.length} listRef={listRef} onMore={() => setShown((n) => n + MORE)} />
+          <MoreRows shown={visible} total={records.length} listRef={listRef} onMore={() => setShown(visible + MORE)} />
           {page.incomplete ? <p className="mt-2.5 text-[13px] text-muted-foreground">확인할 수 없는 정보는 뺐어요.</p> : null}
         </section>
       ) : null}
@@ -322,9 +326,9 @@ function RecordBody({ record, page, mark, full }: { record: HistoryRecord; page:
           ) : null}
         </span>
       </span>
-      {full && text.period ? (
+      {text.period && (full || record.price_type === "REGULAR") ? (
         <span className="mt-1 block text-[13px] text-muted-foreground [overflow-wrap:anywhere]">
-          {text.ended ? <strong className="mr-1.5 inline-block rounded-[5px] bg-muted px-1.5 py-0.5 text-foreground">끝난 행사</strong> : null}
+          {text.ended ? <strong className="mr-1.5 inline-block rounded-[5px] bg-muted px-1.5 py-0.5 text-foreground">{text.ended}</strong> : null}
           {text.period}
           {text.details.length > 0 ? <span className="block">{text.details.join(" · ")}</span> : null}
         </span>
