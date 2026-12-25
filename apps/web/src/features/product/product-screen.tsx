@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ScanBarcode } from "lucide-react";
 import Link from "next/link";
 import { Tabs } from "radix-ui";
 import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
+import { HistoryPanel } from "@/features/product/history-panel";
 import { DealsPanel, RegularPanel } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
 import { RelatedPanel } from "@/features/product/related-panel";
@@ -25,6 +26,7 @@ import {
   valueText,
   type ProductPrices,
   type TabId,
+  type ViewId,
 } from "@/lib/consumer/product-prices";
 import { recordRecent } from "@/lib/consumer/recent";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
@@ -42,7 +44,15 @@ function onWideChange(onChange: () => void) {
 }
 const useWide = () => useSyncExternalStore(onWideChange, () => window.matchMedia(WIDE).matches, () => false);
 
-/** 상품 하나의 가격 비교(시안 B). 휴대폰은 탭 3개, 넓은 화면은 3열이다. */
+const noChange = () => () => {};
+const TRIGGER =
+  "-mb-px min-h-12 border-b-[3px] border-transparent px-1.5 text-[15px] font-semibold text-muted-foreground focus-visible:-outline-offset-3 data-[state=active]:border-primary data-[state=active]:font-bold data-[state=active]:text-primary";
+const NARROW = "max-[359px]:px-0.5 max-[359px]:text-[13px] max-[359px]:tracking-tight";
+
+/**
+ * 상품 하나의 가격 비교(T23 시안 B)와 가격 이력(T27 시안 A). 휴대폰은 탭 4개, 넓은 화면은 비교(3열)와 이력을 바꿔 본다.
+ * 이력은 따로 조회하므로 지금 가격을 못 읽었거나 비교할 가격이 없어도 볼 수 있다.
+ */
 export function ProductScreen({ product, regionCode }: { product: Product; regionCode: string }) {
   const { id } = product;
   const recorded = useRef<string | null>(null);
@@ -58,16 +68,27 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
     [id, regionCode],
   );
   const { state, start } = usePriceFeed(create);
-  const [picked, setPicked] = useState<TabId | null>(null);
+  const [picked, setPicked] = useState<ViewId | null>(null);
+  const saved = useSyncExternalStore(noChange, () => readProductPlace(id).tab, () => null);
   const wide = useWide();
 
   const page = state.kind === "ok" ? state.page : null;
-  // 가격을 다시 읽는 동안에도 탭을 그대로 두어 보던 자리를 잃지 않게 한다
-  const first = page ? firstTab(page) : state.kind === "loading" ? state.outline : null;
-  const tab = first && (picked ?? readProductPlace(id).tab ?? first);
+  const loading = state.kind === "loading";
+  // 가격을 다시 읽는 동안에도 탭을 그대로 두어 보던 자리를 잃지 않게 한다. 처음 읽는 동안에는 고른 탭이 없다
+  const first = page ? (firstTab(page) ?? "regular") : loading ? state.outline : "regular";
+  const tab = picked ?? saved ?? first;
+  const history = tab === "history";
+  // 넓은 화면에서 이력을 보고 비교로 돌아오면 앞서 보던 비교 탭을 되살린다
+  const [compared, setCompared] = useState<TabId | null>(null);
+  if (tab && tab !== "history" && tab !== compared) setCompared(tab);
+  // 이력은 처음 열 때 만들고(그때 조회한다) 그 뒤로는 창 크기나 탭을 바꿔도 그대로 둔다
+  const [opened, setOpened] = useState(false);
+  if (history && !opened) setOpened(true);
+
   const pick = (next: string) => {
-    setPicked(next as TabId);
-    saveProductPlace(id, { tab: next as TabId });
+    const view = next === "compare" ? (compared ?? first ?? "regular") : (next as ViewId);
+    setPicked(view);
+    saveProductPlace(id, { tab: view });
   };
 
   const counts = page && tabCounts(page);
@@ -76,50 +97,44 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
     deals: page ? <DealsPanel product={product} prices={page} regionCode={regionCode} /> : null,
     others: page ? <RelatedPanel productId={id} prices={page} regionCode={regionCode} /> : null,
   };
-  const waiting = (
-    <p className="py-10 text-center text-sm text-muted-foreground">{first ? "가격을 다시 확인하고 있어요." : "가격을 불러오는 중이에요."}</p>
-  );
+  const pending =
+    state.kind === "error" ? (
+      <SectionError message="가격을 불러오지 못했어요." onRetry={start} />
+    ) : (
+      <p className="py-10 text-center text-sm text-muted-foreground">{first ? "가격을 다시 확인하고 있어요." : "가격을 불러오는 중이에요."}</p>
+    );
+  const summary = page ? <Summary product={product} prices={page} /> : null;
 
   return (
-    <div className="px-5 pt-6 lg:grid lg:grid-cols-3 lg:grid-rows-[auto_1fr] lg:gap-x-10">
-      <div>
+    <div className="px-5 pt-6">
+      <div className="lg:flex lg:items-center lg:justify-between lg:gap-x-10">
         <ProductHead product={product} />
-        <Button asChild variant="outline" size="lg" className="mt-4 w-full border-[#a5beb3] text-primary">
+        <Button asChild variant="outline" size="lg" className="mt-4 w-full border-[#a5beb3] text-primary lg:mt-0 lg:w-40">
           <Link href={checkHref(id, regionCode)}>
             <ScanBarcode aria-hidden="true" className="size-5" />
             가격 체크
           </Link>
         </Button>
-        {page ? <Summary product={product} prices={page} /> : null}
       </div>
+      {wide ? null : summary}
       <p className="sr-only" role="status">
-        {state.kind === "loading" ? "가격을 불러오는 중이에요." : page ? (missingText(page)?.title ?? `일반가를 마트 ${page.regular.items.length}곳에서 확인했어요.`) : ""}
+        {loading ? "가격을 불러오는 중이에요." : page ? (missingText(page)?.title ?? `일반가를 마트 ${page.regular.items.length}곳에서 확인했어요.`) : ""}
       </p>
-      {state.kind === "error" ? (
-        <div className="mt-6 lg:col-span-2 lg:mt-0">
-          <SectionError message="가격을 불러오지 못했어요." onRetry={start} />
-        </div>
-      ) : !tab ? (
-        page ? null : <div className="lg:col-span-2">{waiting}</div>
-      ) : wide ? (
-        page ? (
-          <>
-            <div>{panels.regular}</div>
-            <div className="row-span-2">{panels.deals}</div>
-            <div className="col-span-2 mt-10">{panels.others}</div>
-          </>
+      <Tabs.Root value={wide ? (history ? "history" : "compare") : (tab ?? "")} onValueChange={pick} className="mt-3 lg:mt-6">
+        {wide ? (
+          <Tabs.List key="wide" aria-label="가격 보기" className="flex gap-x-6 border-b">
+            <Tabs.Trigger value="compare" className={TRIGGER}>
+              가격 비교
+            </Tabs.Trigger>
+            <Tabs.Trigger value="history" className={TRIGGER}>
+              가격 이력
+            </Tabs.Trigger>
+          </Tabs.List>
         ) : (
-          <div className="col-span-2">{waiting}</div>
-        )
-      ) : (
-        <Tabs.Root value={tab} onValueChange={pick} className="mt-3">
-          <Tabs.List aria-label="가격 종류" className="grid grid-cols-3 border-b">
+          // 칸 너비를 글자 수에 맞춰 좁은 화면에서도 건수가 옆 탭과 겹치지 않게 한다. 건수가 더 길면 다음 줄로 내려간다
+          <Tabs.List key="narrow" aria-label="가격 종류" className="flex justify-between border-b">
             {TAB_IDS.map((value) => (
-              <Tabs.Trigger
-                key={value}
-                value={value}
-                className="-mb-px min-h-12 border-b-[3px] border-transparent px-0.5 text-[15px] font-semibold text-muted-foreground focus-visible:-outline-offset-3 data-[state=active]:border-primary data-[state=active]:font-bold data-[state=active]:text-primary"
-              >
+              <Tabs.Trigger key={value} value={value} className={cn(TRIGGER, NARROW)}>
                 {TAB_LABELS[value]}
                 {counts?.[value] ? (
                   <>
@@ -130,15 +145,41 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
                 ) : null}
               </Tabs.Trigger>
             ))}
+            <Tabs.Trigger value="history" className={cn(TRIGGER, NARROW)}>
+              가격 이력
+            </Tabs.Trigger>
           </Tabs.List>
-          {/* 펼친 목록이 접히지 않게 고르지 않은 탭도 지우지 않고 감춘다 */}
-          {TAB_IDS.map((value) => (
-            <Tabs.Content key={value} value={value} forceMount className="pt-5 data-[state=inactive]:hidden">
-              {page ? panels[value] : waiting}
-            </Tabs.Content>
-          ))}
-        </Tabs.Root>
-      )}
+        )}
+        {wide ? (
+          <Tabs.Content key="compare" value="compare" forceMount className="pt-6 data-[state=inactive]:hidden">
+            {page ? (
+              <div className="grid grid-cols-3 grid-rows-[auto_1fr] gap-x-10">
+                <div className="-mt-6">{summary}</div>
+                <div>{panels.regular}</div>
+                <div className="row-span-2">{panels.deals}</div>
+                <div className="col-span-2 mt-10">{panels.others}</div>
+              </div>
+            ) : history ? null : (
+              pending
+            )}
+          </Tabs.Content>
+        ) : (
+          <Fragment key="tabs">
+            {/* 펼친 목록이 접히지 않게 고르지 않은 탭도 지우지 않고 감춘다 */}
+            {TAB_IDS.map((value) => (
+              <Tabs.Content key={value} value={value} forceMount className="pt-5 data-[state=inactive]:hidden">
+                {page ? panels[value] : value === tab ? pending : null}
+              </Tabs.Content>
+            ))}
+            {tab ? null : pending}
+          </Fragment>
+        )}
+        {opened ? (
+          <Tabs.Content key="history" value="history" forceMount className="pt-5 data-[state=inactive]:hidden">
+            <HistoryPanel productId={id} regionCode={regionCode} />
+          </Tabs.Content>
+        ) : null}
+      </Tabs.Root>
     </div>
   );
 }

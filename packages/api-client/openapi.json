@@ -2938,6 +2938,180 @@
         "title": "Freshness",
         "type": "string"
       },
+      "HistoryRecord": {
+        "properties": {
+          "buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Count"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/OfferConditions"
+          },
+          "free_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Count"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "observed_on": {
+            "description": "관측한 KST 날짜",
+            "format": "date",
+            "title": "Observed On",
+            "type": "string"
+          },
+          "on_chart": {
+            "description": "마트·KST 날짜마다 value가 가장 낮은 REGULAR 1건만 true",
+            "title": "On Chart",
+            "type": "boolean"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "price_type": {
+            "$ref": "#/components/schemas/PriceType"
+          },
+          "quantity": {
+            "description": "가격 기록의 규격",
+            "examples": [
+              "100"
+            ],
+            "pattern": "^[0-9]+(\\.[0-9]+)?$",
+            "title": "Quantity",
+            "type": "string"
+          },
+          "quantity_unit": {
+            "enum": [
+              "g",
+              "kg",
+              "mL",
+              "L",
+              "ea",
+              "bunch",
+              "net",
+              "pack"
+            ],
+            "title": "Quantity Unit",
+            "type": "string"
+          },
+          "sale_price": {
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "MANUAL",
+              "BULK_IMPORT",
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "valid_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "시작(포함). 행사 기간과 기록 기간의 교집합, 모르면 null",
+            "title": "Valid From"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "종료(제외). 끝난 행사도 싣는다",
+            "title": "Valid Until"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "examples": [
+                  "12.90"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "그래프 값. REGULAR만 있고, 환산할 수 없거나 다른 유형이면 null",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "price_id",
+          "store_id",
+          "store_name",
+          "price_type",
+          "sale_price",
+          "value",
+          "on_chart",
+          "observed_at",
+          "observed_on",
+          "source_type",
+          "quantity",
+          "quantity_unit",
+          "pack_count",
+          "buy_count",
+          "free_count",
+          "conditions",
+          "valid_from",
+          "valid_until"
+        ],
+        "title": "HistoryRecord",
+        "type": "object"
+      },
       "ItemMatch": {
         "properties": {
           "barcode_excluded": {
@@ -6338,6 +6512,111 @@
           }
         },
         "title": "ProductGroupUpdate",
+        "type": "object"
+      },
+      "ProductHistory": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "base_quantity": {
+            "anyOf": [
+              {
+                "examples": [
+                  "100"
+                ],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UNIT_PRICE의 기준량. AMOUNT면 null",
+            "title": "Base Quantity"
+          },
+          "base_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "g",
+                  "mL",
+                  "ea"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Unit"
+          },
+          "from": {
+            "description": "첫 KST 날짜(포함)",
+            "format": "date",
+            "title": "From",
+            "type": "string"
+          },
+          "latest_before": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "같은 조건에서 from보다 앞선 가장 최근 기록의 KST 날짜",
+            "title": "Latest Before"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/CheckMode",
+            "description": "value의 뜻. AMOUNT는 원, UNIT_PRICE는 기준량당 금액"
+          },
+          "period": {
+            "enum": [
+              "3m",
+              "1y"
+            ],
+            "title": "Period",
+            "type": "string"
+          },
+          "records": {
+            "description": "관측이 최근인 순 → 가격 id. 최대 500건",
+            "items": {
+              "$ref": "#/components/schemas/HistoryRecord"
+            },
+            "title": "Records",
+            "type": "array"
+          },
+          "to": {
+            "description": "마지막 KST 날짜(포함) = 기준 시각의 KST 날짜",
+            "format": "date",
+            "title": "To",
+            "type": "string"
+          },
+          "truncated": {
+            "description": "500건을 넘어 오래된 기록을 뺐다",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "as_of",
+          "period",
+          "from",
+          "to",
+          "mode",
+          "base_quantity",
+          "base_unit",
+          "records",
+          "truncated",
+          "latest_before"
+        ],
+        "title": "ProductHistory",
         "type": "object"
       },
       "ProductPrices": {
@@ -17630,6 +17909,97 @@
           }
         },
         "summary": "바코드 조회",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/products/{id}/history": {
+      "get": {
+        "operationId": "product_history_api_v1_products__id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "지역 코드",
+            "in": "query",
+            "name": "region",
+            "required": true,
+            "schema": {
+              "description": "지역 코드",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Region",
+              "type": "string"
+            }
+          },
+          {
+            "description": "3m 최근 3개월, 1y 최근 1년",
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "default": "3m",
+              "description": "3m 최근 3개월, 1y 최근 1년",
+              "enum": [
+                "3m",
+                "1y"
+              ],
+              "title": "Period",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 상품 또는 지역 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "지역별 상품 가격 이력(확인한 날의 가격만)",
         "tags": [
           "products"
         ]

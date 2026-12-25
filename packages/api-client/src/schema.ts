@@ -1041,6 +1041,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 지역별 상품 가격 이력(확인한 날의 가격만) */
+        get: operations["product_history_api_v1_products__id__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/{id}/prices": {
         parameters: {
             query?: never;
@@ -2356,6 +2373,81 @@ export interface components {
          * @enum {string}
          */
         Freshness: "FRESH" | "RECENT" | "AGING" | "STALE";
+        /** HistoryRecord */
+        HistoryRecord: {
+            /** Buy Count */
+            buy_count: number | null;
+            conditions: components["schemas"]["OfferConditions"];
+            /** Free Count */
+            free_count: number | null;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Observed On
+             * Format: date
+             * @description 관측한 KST 날짜
+             */
+            observed_on: string;
+            /**
+             * On Chart
+             * @description 마트·KST 날짜마다 value가 가장 낮은 REGULAR 1건만 true
+             */
+            on_chart: boolean;
+            /** Pack Count */
+            pack_count: number;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            price_type: components["schemas"]["PriceType"];
+            /**
+             * Quantity
+             * @description 가격 기록의 규격
+             * @example 100
+             */
+            quantity: string;
+            /**
+             * Quantity Unit
+             * @enum {string}
+             */
+            quantity_unit: "g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack";
+            /**
+             * Sale Price
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "MANUAL" | "BULK_IMPORT" | "FLYER" | "RECEIPT" | "PRICE_TAG";
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Store Name */
+            store_name: string;
+            /**
+             * Valid From
+             * @description 시작(포함). 행사 기간과 기록 기간의 교집합, 모르면 null
+             */
+            valid_from: string | null;
+            /**
+             * Valid Until
+             * @description 종료(제외). 끝난 행사도 싣는다
+             */
+            valid_until: string | null;
+            /**
+             * Value
+             * @description 그래프 값. REGULAR만 있고, 환산할 수 없거나 다른 유형이면 null
+             */
+            value: string | null;
+        };
         /** ItemMatch */
         ItemMatch: {
             /**
@@ -3596,6 +3688,55 @@ export interface components {
             active?: boolean | null;
             /** Name */
             name?: string | null;
+        };
+        /** ProductHistory */
+        ProductHistory: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /**
+             * Base Quantity
+             * @description UNIT_PRICE의 기준량. AMOUNT면 null
+             */
+            base_quantity: string | null;
+            /** Base Unit */
+            base_unit: ("g" | "mL" | "ea") | null;
+            /**
+             * From
+             * Format: date
+             * @description 첫 KST 날짜(포함)
+             */
+            from: string;
+            /**
+             * Latest Before
+             * @description 같은 조건에서 from보다 앞선 가장 최근 기록의 KST 날짜
+             */
+            latest_before: string | null;
+            /** @description value의 뜻. AMOUNT는 원, UNIT_PRICE는 기준량당 금액 */
+            mode: components["schemas"]["CheckMode"];
+            /**
+             * Period
+             * @enum {string}
+             */
+            period: "3m" | "1y";
+            /**
+             * Records
+             * @description 관측이 최근인 순 → 가격 id. 최대 500건
+             */
+            records: components["schemas"]["HistoryRecord"][];
+            /**
+             * To
+             * Format: date
+             * @description 마지막 KST 날짜(포함) = 기준 시각의 KST 날짜
+             */
+            to: string;
+            /**
+             * Truncated
+             * @description 500건을 넘어 오래된 기록을 뺐다
+             */
+            truncated: boolean;
         };
         /** ProductPrices */
         ProductPrices: {
@@ -10796,6 +10937,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductPublic"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    product_history_api_v1_products__id__history_get: {
+        parameters: {
+            query: {
+                /** @description 지역 코드 */
+                region: string;
+                /** @description 3m 최근 3개월, 1y 최근 1년 */
+                period?: "3m" | "1y";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductHistory"];
+                };
+            };
+            /** @description 없거나 비활성인 상품 또는 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */

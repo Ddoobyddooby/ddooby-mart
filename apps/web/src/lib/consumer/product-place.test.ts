@@ -63,6 +63,13 @@ describe("들어온 화면으로 돌아갈 자리", () => {
     saveProductPlace("e", { tab: "others" }, win);
     expect(readProductPlace("e", win)).toEqual({ back: 2, tab: "others" });
   });
+  it("가격 이력에서 고른 기간과 마트를 탭과 함께 되살린다", () => {
+    openProduct("m", 1);
+    const win = at("m");
+    saveProductPlace("m", { tab: "history" }, win);
+    saveProductPlace("m", { history: { period: "1y", store: "s1" } }, win);
+    expect(readProductPlace("m", win)).toEqual({ back: 1, tab: "history", history: { period: "1y", store: "s1" } });
+  });
   it("다른 주소에서는 읽지 않고, 남의 상품 값은 쓰지 않는다", () => {
     const saved = { productPlace: { productId: "h", back: 3, tab: "deals" } };
     expect(readProductPlace("h", at("h", saved)).back).toBe(3);
