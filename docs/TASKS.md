@@ -300,7 +300,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 계약 검증.
 
-- [ ] **T22-F** claude-1 — 최근 검색어
+- [x] **T22-F** claude-1 — 최근 검색어
   - 선행: T26; 담당 경로 후보: `web search`
   - 사용자 요청(2026-12-25, T26 실기기 확인 중): 검색창에서 최근에 입력한 검색어 몇 개를 보여 주고, 누르면 검색창에 입력되며, 목록에서 지울 수 있다.
   - 2026-12-25 PM claude-main · 구현 claude-1 · 리뷰 claude-review.
@@ -308,6 +308,8 @@
   - claude-main 확정: 검색창에서 직접 검색했거나 최근 검색어를 눌렀을 때만 기록한다. 링크·주소로 연 검색은 기록하지 않는다. 검색창이 비었거나 지금 검색어 그대로일 때 보이고, 다른 글자를 입력하는 동안은 숨긴다. API·DB 변경 없음.
   - 함께: T26 재리뷰 2 nit(멈춘 카메라 화면을 지우는 판단을 순수 함수로 빼서 테스트)
   - 완료 기준: 위 동작의 성공·실패 검증 기록, 미확인 항목 명시.
+  - [개발 회고](learning/T22-F-recent-searches.md) · 새 ADR 없음 · [PR #56](https://github.com/Ddoobyddooby/ddooby-mart/pull/56)
+  - QA · [claude-review](../.claude-out/T22-F-review.md) 1차 **통과**(S3 5건) → a298bbe → 재리뷰 1 **통과**. 반영 보류 없음. 웹 992건 통과. 실기기 사용자 확인 완료(2026-12-26). 미확인: iPhone·Safari, 스크린리더 낭독, bfcache.
 
 - [x] **T23** codex-main·claude-1 — 동일/단위/유사 분리, 가격·조건·출처 표시
   - 선행: T22,T09,Q01-F; 담당 경로 후보: `product detail/prices API`
@@ -405,6 +407,7 @@
   - 공개 전 확인(Q01 넘김): 운영 API 로그인 연결의 기본 트랜잭션 격리(READ COMMITTED 전제, 다르면 요청 트랜잭션 고정 + 동시 입력 회귀), 운영 MFA(TOTP·`aal2`)·로그인 시도 제한·가입 비활성·키/발급자·배포 프록시 forwarded-host 신뢰 설정, 이관 전 확인은 운영 대상 데이터에서 실행([Q01](../.codex-out/Q01-review.md) 4절).
   - 공개 전 확인(T11 넘김): 배포 메모리(50MP 디코드 약 0.4~0.6GB)·verify 동시성·대기 시간을 호스팅 시간 제한(웹 프록시 헤더 대기 15초)과 함께 재조정, 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정·오류 응답 형식 재확인, `SUPABASE_STORAGE_PUBLIC_URL`과 웹 `NEXT_PUBLIC_SUPABASE_URL` 출처 일치, httpx2 로거 WARNING, 보안 강화 후보: HEIC 디코드를 자원 제한·환경 변수 비운 별도 프로세스로 격리, pillow-heif GPLv2는 배포 형태(앱·컨테이너 외부 배포)가 바뀌면 재검토.
   - 보안 강화 후보(T12 넘김): display 해시(`display_sha256` 열 + verify 기록)로 전단지·가격표 관문 경로도 해시 대조(지금은 구조 검사만 — 비밀 키로 display를 바꾸거나 스캔 끝 꼬리 바이트를 붙이면 통과, [계약](api/contract.md) 5.6.5 남은 위험). 운영 Storage에서 `redacted/` 경로 권한·upsert 금지 재확인.
+  - 배포 뒤 확인(T27 넘김): 첫 운영 자료를 적재한 뒤 `ANALYZE`를 한 번 실행한다. 통계가 비어 있으면 행사·검색 조회가 느린 실행 계획을 고를 수 있다.
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
 ## v0.4 — 스마트 장보기
