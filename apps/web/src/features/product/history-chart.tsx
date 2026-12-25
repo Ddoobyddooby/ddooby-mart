@@ -96,7 +96,8 @@ export function HistoryChart({ page, records, markFor, selected, onPick, onOpenR
         onPick(dotsAt(dots, event.clientX - area.left, event.clientY - area.top));
       }}
     >
-      <svg width={width} height={height} className="block max-w-full">
+      {/* role이 없으면 svg가 listbox와 option 사이를 끊어 점이 접근성 트리에서 option이 되지 못한다 */}
+      <svg role="none" width={width} height={height} className="block max-w-full">
         <g aria-hidden="true" className="fill-muted-foreground text-xs tabular-nums">
           {ticks.map(({ value, label }) => {
             const y = box.bottom - ((value - lo) / (hi - lo)) * (box.bottom - box.top);

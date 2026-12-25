@@ -7,7 +7,7 @@ import type { Schema } from "@ddooby-mart/api-client";
 import { isValidDate, kstDateOf, kstEndAfterLastDay } from "@/lib/admin/kst";
 import { validTerms } from "@/lib/consumer/deals";
 import { SOURCE_LABELS, UNIT_LABELS, conditionText, openPeriodText, specText, unitPriceText } from "@/lib/consumer/offer-text";
-import type { FeedResult } from "@/lib/consumer/price-feed";
+import type { FeedResult, FeedState } from "@/lib/consumer/price-feed";
 import { CONDITIONAL, isTimeOrNull, rowsOf } from "@/lib/consumer/product-prices";
 import { hasSpec, isKeyOf, isObj, isPositive, isText, isTime, isUnitValue, isWon } from "@/lib/consumer/response-check";
 import { formatDateLabel } from "@/lib/date";
@@ -64,10 +64,10 @@ function withReasons(records: ApiRecord[]): HistoryRecord[] {
   return records.map((r) => ({ ...r, off_chart: reason(r) }));
 }
 
-/** 자정이 지나면 기간이, 행사가 끝나면 "끝난 행사" 표시가 달라진다. 그 가운데 이른 때까지만 보여 준다. */
+/** 자정이 지나면 기간이, 가격의 적용이 끝나면 끝났다는 표시가 달라진다. 그 가운데 이른 때까지만 보여 준다. */
 function ttlOf(asOf: string, to: string, records: ApiRecord[]): number {
   const now = Date.parse(asOf);
-  const ends = records.flatMap((r) => (r.price_type !== "REGULAR" && r.valid_until ? [Date.parse(r.valid_until)] : [])).filter((t) => t > now);
+  const ends = records.flatMap((r) => (r.valid_until ? [Date.parse(r.valid_until)] : [])).filter((t) => t > now);
   return Math.min(Date.parse(kstEndAfterLastDay(to)!), ...ends) - now;
 }
 
@@ -112,6 +112,13 @@ export async function loadPriceHistory(
 }
 
 // ───────────────────────────── 화면에 보일 것 ─────────────────────────────
+
+/**
+ * 지금 보일 이력. 지난 사실이라 다시 읽는 동안에는 앞 응답을 그대로 두어 보던 자리를 지킨다(현재 가격은 숨긴다, price-feed.ts).
+ * 다시 읽지 못하면 옛 자료를 최신처럼 두지 않는다. feed의 outline에 앞 응답을 통째로 넣어 쓴다.
+ */
+export const shownHistory = (state: FeedState<PriceHistory, PriceHistory>): PriceHistory | null =>
+  state.kind === "ok" ? state.page : state.kind === "loading" ? state.outline : null;
 
 /** 고른 마트의 기록. 이 기간에 없는 마트면(1년에서 고르고 3개월로 바꾼 때) 전체를 보여 준다. */
 export function narrow(page: PriceHistory, storeId: string | null): { store: HistoryStore | null; records: HistoryRecord[] } {
@@ -174,22 +181,27 @@ export type RecordText = {
   label: string;
   /** 일반가가 아닌 가격의 조건 */
   details: string[];
-  /** 일반가가 아닌 가격의 기간. 확인한 날과 다르다 */
+  /** 가격의 기간. 확인한 날과 다르다. 일반가는 끝난 때만 적는다: 오늘 점이 현재 일반가와 다를 수 있는 까닭이다 */
   period: string | null;
-  ended: boolean;
+  /** 이미 끝난 행사·조건부 가격의 표시 */
+  ended: string | null;
   /** 그래프에 없는 일반가의 이유 */
   reason: string | null;
 };
 
 export function recordText(record: HistoryRecord, asOf: string): RecordText {
   const { price_type: type, valid_from: from, valid_until: until, off_chart } = record;
-  if (type === "REGULAR") return { label: TYPE_LABELS.REGULAR, details: [], period: null, ended: false, reason: off_chart && OFF_CHART_TEXT[off_chart] };
+  const over = until !== null && Date.parse(until) <= Date.parse(asOf);
+  if (type === "REGULAR") {
+    const period = over ? `${openPeriodText(null, until)} 적용된 가격이에요` : null;
+    return { label: TYPE_LABELS.REGULAR, details: [], period, ended: null, reason: off_chart && OFF_CHART_TEXT[off_chart] };
+  }
   const condition = conditionText({ ...record, price_type: type });
   const details = type === "CARD" && record.conditions.card_issuer ? [condition.label, ...condition.details] : condition.details;
   const label = type === "BULK" || type === "MULTIBUY" ? condition.label : TYPE_LABELS[type];
   const known = dealPeriod(from, until);
   const period = `${type === "PROMOTION" ? "행사 기간" : "적용 기간"} ${known ?? "확인 안 됨"}${known && !until ? " · 종료일 확인 안 됨" : ""}`;
-  return { label, details, period, ended: until !== null && Date.parse(until) <= Date.parse(asOf), reason: null };
+  return { label, details, period, ended: over ? (type === "PROMOTION" ? "끝난 행사" : "적용 끝남") : null, reason: null };
 }
 
 /** 금액 옆에 적을 양. 양이 저마다 다른 상품과 환산하지 못한 일반가에만 쓴다. */
