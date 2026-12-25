@@ -14,7 +14,7 @@ import { codeFromInput } from "@/lib/scan/barcode";
 import { createGrabber, openCamera, type CameraProblem } from "@/lib/scan/camera";
 import { loadDecoder } from "@/lib/scan/decoder";
 import { lookupBarcode, lookupText } from "@/lib/scan/lookup";
-import { createScanner, type Scanner, type ScanState } from "@/lib/scan/scanner";
+import { createScanner, keepsFrame, type Scanner, type ScanState } from "@/lib/scan/scanner";
 import { cn } from "@/lib/utils";
 
 const CAMERA_TEXT: Record<CameraProblem, { title: string; body: string }> = {
@@ -72,7 +72,7 @@ export function ScanScreen({ regionCode, forCheck }: { regionCode: string; forCh
           navigator.vibrate?.(60); // iOS에는 없다
           return;
         }
-        if (!("scanned" in next && next.scanned)) thaw();
+        if (!keepsFrame(next)) thaw();
         setState(next);
       },
       onFound: (productId) => {

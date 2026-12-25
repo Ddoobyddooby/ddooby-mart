@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Decoded } from "./decoder";
 import type { LookupResult } from "./lookup";
-import { createScanner, type ScanState } from "./scanner";
+import { createScanner, keepsFrame, type ScanState } from "./scanner";
 
 const RAMEN: Decoded = { format: "EAN13", text: "8801043014809" };
 const EGGS: Decoded = { format: "EAN8", text: "96385074" };
@@ -311,5 +311,24 @@ describe("카메라 종료", () => {
     await settle();
     t.cameras[0]!.lost();
     expect([t.on(), t.last()]).toEqual([0, { kind: "camera-off", problem: "busy" }]);
+  });
+});
+
+describe("멈춘 카메라 화면", () => {
+  const code = "8801043014809";
+  it.each<[boolean, ScanState]>([
+    [true, { kind: "read", code }],
+    [true, { kind: "looking", code, scanned: true }],
+    [true, { kind: "found", code, scanned: true, waited: true }],
+    [false, { kind: "looking", code }],
+    [false, { kind: "found", code }],
+    [false, { kind: "found", code, scanned: undefined, waited: undefined }], // 직접 입력한 번호를 찾았을 때의 실제 모양
+    [false, { kind: "starting" }],
+    [false, { kind: "scanning" }],
+    [false, { kind: "paused" }],
+    [false, { kind: "camera-off", problem: "busy" }],
+    [false, { kind: "result", code, problem: "error" }],
+  ])("둔다: %s, %j", (kept, state) => {
+    expect(keepsFrame(state)).toBe(kept);
   });
 });
