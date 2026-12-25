@@ -188,9 +188,11 @@ def test_unit_price_product(adb: Conn, aworld: World) -> None:
     w = aworld
     pid = loose_product(adb, w)
     sp = mapping(adb, w.store_a, pid)
-    # 100g당 33.333…과 33.334: 둘 다 33.33이지만 반올림 전에는 앞이 싸다. 늦게 본 쪽이 비싸다
-    cheap = regular(adb, w, w.store_a, sp, 1000, N - TICK, quantity=3000)
-    dear = regular(adb, w, w.store_a, sp, 16667, N, quantity=50000)
+    # 100g당 33.333…과 33.334: 둘 다 33.33이지만 반올림 전에는 앞이 싸다. 싼 쪽의 id를 더 크게 둬서
+    # 반올림한 값으로 고르면(동률 → id) 늘 틀리게 한다
+    low, high = sorted((uuid4() for _ in range(2)), key=str)
+    cheap = regular(adb, w, w.store_a, sp, 1000, N - TICK, id=high, quantity=3000)
+    dear = regular(adb, w, w.store_a, sp, 16667, N, id=low, quantity=50000)
     net = regular(adb, w, w.store_a, sp, 10, N, quantity=1, quantity_unit="net")
     kg = regular(adb, w, w.store_b, mapping(adb, w.store_b, pid), 5000, N, quantity_unit="kg",
                  quantity=1)  # fmt: skip
