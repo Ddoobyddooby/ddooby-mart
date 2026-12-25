@@ -1573,6 +1573,30 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 쿼리 수는 상품·기록 수와 무관하게 일정하다. 쪽 사이에 가격이 바뀔 수 있어 화면은 `price_id`로 중복을 뺀다. 할인·행사 목록에서 5.14의 같은 거래가 다른 `price_id`로 이어 오면(쪽 사이의 정정) 보던 만큼을 처음부터 다시 읽는다(T26 리뷰 S3-1).
 
+## 5.20 상품 가격 이력 (T27, 2026-12-25 사용자 결정 + claude-main 계약)
+
+`GET /api/v1/products/{id}/history?region=<코드>&period=3m|1y` · 공개 · 읽기 전용 · 성공과 오류 모두 `no-store`. `period` 기본은 `3m`. 확인한 날의 가격만 싣고 빈 날짜를 채우지 않는다. 비교 값은 5.4의 환산을 그대로 쓰고 새 가격 규칙과 DB 변경은 없다. 공공 참고 시세는 넣지 않는다(T18-F 뒤 별도 경로).
+
+```json
+{ "as_of": "...", "period": "3m", "from": "2026-09-26", "to": "2026-12-25",
+  "mode": "AMOUNT", "base_quantity": null, "base_unit": null,
+  "records": [ { "price_id": "...", "store_id": "...", "store_name": "...", "price_type": "REGULAR", "sale_price": "2980",
+    "value": "2980", "on_chart": true, "observed_at": "...", "observed_on": "2026-12-25", "source_type": "...",
+    "quantity": "...", "quantity_unit": "...", "pack_count": 1, "buy_count": null, "free_count": null, "conditions": { },
+    "valid_from": null, "valid_until": null } ],
+  "truncated": false, "latest_before": null }
+```
+
+- **기간**: `to`는 기준 시각의 KST 날짜, `from`은 달력으로 3개월 또는 1년 전 같은 날의 다음 날이다. 같은 날이 없으면 그 달의 마지막 날을 쓴다(5월 31일의 3개월 전 = 2월 말일). 양끝 날짜를 포함하고 KST 날짜로 자른다
+- **records**: 이 상품 자신(EXACT)의 기록이다. 활성 지역의 활성 마트, 활성 매핑만. 정정은 최신본만, 철회는 제외한다. 관측이 기준 시각보다 5분 넘게 미래이거나 가격·행사의 시작이 기준 시각 뒤인 기록은 싣지 않는다. 끝난 행사 가격과 7일이 지난 일반가는 이력이므로 싣는다. 모든 가격 유형을 싣고 관측이 최근인 순 → 가격 id 순이다
+- **mode**: 규격이 있는 상품은 `AMOUNT`(원), 규격이 없는 상품은 `UNIT_PRICE`(기준량당, 소수 2자리). 5.18의 양을 보내지 않은 비교와 같은 구분이다. `value`는 `REGULAR`에만 있고, 환산할 수 없으면 null이다. 다른 유형은 null이다(그래프와 비교에 섞지 않기 위해)
+- **on_chart**: 마트·KST 날짜마다 `value`가 있는 `REGULAR` 중 가장 낮은 1건만 true. 같으면 관측이 최근인 것 → 가격 id. 반올림 전 값으로 고른다
+- **truncated**: 최근 500건까지만 싣고, 더 있으면 true다. `on_chart`는 자르기 전에 정한다. 화면은 일부만 보여 준다고 알린다
+- **latest_before**: 같은 조건에서 `from`보다 앞선 가장 최근 기록의 KST 날짜. 없으면 null. 빈 화면이 "기록 없음"과 "이 기간에만 없음"을 구분하는 데 쓴다
+- `conditions`의 공개 항목, `buy_count`·`free_count`, 행사 기간의 뜻은 5.17과 같다. 끝난 행사도 기간을 싣는다. 출처 메모·작성자·매핑 id·정정 내역은 내보내지 않는다
+- **오류**: region 누락·형식, period 값, 상품 id 형식 422. 없거나 비활성인 상품·지역 404, 503. 기록이 없으면 200과 빈 배열
+- 쿼리 수는 기록·마트 수와 무관하게 일정하다. SQL은 세션 시간대에 기대지 않고, 날짜 경계는 Python에서 절대 시각으로 계산해 넘긴다(5.4 로더와 같음)
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |
