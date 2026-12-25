@@ -53,7 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         prefixes=[ADMIN_PREFIX, f"{API_V1_PREFIX}/promotions", f"{API_V1_PREFIX}/price-check"],
         exact=[f"{API_V1_PREFIX}/products"],
         patterns=[
-            rf"{API_V1_PREFIX}/products/(?!barcode/)[^/]+/prices",
+            rf"{API_V1_PREFIX}/products/(?!barcode/)[^/]+/(prices|history)",
             rf"{API_V1_PREFIX}/stores/[^/]+/prices",
         ],
     )

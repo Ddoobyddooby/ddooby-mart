@@ -2,6 +2,7 @@
 
 공개: GET /api/v1/products/{id}, /products/barcode/{code}(실효 활성 상품만).
 공개 검색: GET /api/v1/products(T22, contract 5.16절).
+공개 가격 이력: GET /api/v1/products/{id}/history(T27, contract 5.20절).
 공개 가격 체크: POST /api/v1/price-check(T25, contract 5.18절).
 관리자: /api/v1/admin/products(+ 바코드·별칭 하위 자원).
 """
@@ -16,8 +17,9 @@ from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_
 from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
-from app.modules.product import price_service, service
+from app.modules.product import history_service, price_service, service
 from app.modules.product.checks import PriceCheck, PriceCheckRequest
+from app.modules.product.history import Period, ProductHistory
 from app.modules.product.prices import ProductPrices
 from app.modules.product.schemas import (
     AliasCreate,
@@ -222,6 +224,21 @@ def product_prices(
     region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
 ) -> ProductPrices:
     return price_service.get_prices(db, id, region, datetime.now(UTC))
+
+
+@public_router.get(
+    "/products/{id}/history",
+    response_model=ProductHistory,
+    summary="지역별 상품 가격 이력(확인한 날의 가격만)",
+    responses=error_responses({404: "없거나 비활성인 상품 또는 지역 (NOT_FOUND)"}),
+)
+def product_history(
+    db: DB,
+    id: uuid.UUID,
+    region: Annotated[str, Query(pattern=CODE_PATTERN, description="지역 코드")],
+    period: Annotated[Period, Query(description="3m 최근 3개월, 1y 최근 1년")] = "3m",
+) -> ProductHistory:
+    return history_service.get_history(db, id, region, period, datetime.now(UTC))
 
 
 @public_router.post(
