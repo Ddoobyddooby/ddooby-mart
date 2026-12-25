@@ -451,6 +451,7 @@ def test_plain_cursor_shape_is_unchanged(adb: Conn, aworld: World) -> None:
 # ── 규모 ──
 
 
+@pytest.mark.usefixtures("clean_stats")
 def test_promotion_with_500_products_speed(adb: Conn, aworld: World) -> None:
     w = aworld
     promo = promotion(adb, w, w.store_a, N - DAY, N + DAY)

@@ -92,6 +92,23 @@ def api_connect(api_login: ApiLogin) -> Connect:
 
 
 @pytest.fixture
+def clean_stats(migration_connect: Connect) -> None:
+    """가격 조회 테이블에서 앞 테스트가 남긴 죽은 쪽과 통계를 치운다(속도 테스트용).
+
+    롤백된 행의 쪽만 남은 테이블이 ANALYZE되면(autovacuum) reltuples=0, relpages>0이 되어 새로 넣은
+    행도 1행으로 추정하고 느린 중첩 루프를 고른다(PR #56 CI에서 8초). VACUUM은 빈 쪽을 잘라 낸다.
+    테스트 연결이 트랜잭션을 열기 전에 끝나야 하므로 인자가 아니라 `usefixtures`로 쓴다.
+    """
+    with migration_connect() as conn:
+        conn.autocommit = True
+        conn.execute(
+            "vacuum (analyze) app.regions, app.stores, app.categories, app.product_groups,"
+            " app.products, app.store_products, app.price_sources, app.promotions,"
+            " app.price_records"
+        )
+
+
+@pytest.fixture
 def mdb(migration_connect: Connect) -> Iterator[psycopg.Connection[tuple[object, ...]]]:
     """migration 역할 연결. 테스트 끝에 롤백한다."""
     with migration_connect() as conn, conn.transaction(force_rollback=True):
