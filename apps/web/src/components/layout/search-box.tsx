@@ -3,7 +3,7 @@
 import { ScanBarcode, Search, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { openDetail } from "@/lib/consumer/events";
 import { DEFAULT_REGION_CODE, REGION_PARAM, withRegion } from "@/lib/consumer/region";
 import { forgetAllSearches, forgetSearch, readSearches, recordSearch, showsSearches } from "@/lib/consumer/recent-searches";
@@ -38,6 +38,8 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
   const [open, setOpen] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
   const [removed, setRemoved] = useState("");
+  /** 방금 누른 Esc가 입력값을 지울 차례다 */
+  const escClears = useRef(false);
   const showRecent = open && recent.length > 0 && showsSearches(draft, conditions.q);
 
   /** 저장된 목록은 초점을 받은 뒤에 읽는다. 서버가 그린 첫 화면과 어긋나지 않고 다른 탭에서 바뀐 값도 보인다. */
@@ -46,6 +48,13 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
     setRemoved("");
     setOpen(true);
   }
+
+  // 스크립트가 준비되기 전에 받은 초점은 onFocus로 오지 않는다. 그 사이 입력한 글자가 있으면 띄우지 않는다
+  const openIfFocused = useEffectEvent(() => {
+    const input = inputRef.current;
+    if (input && input === document.activeElement && input.value === draft) openRecent();
+  });
+  useEffect(() => openIfFocused(), []);
 
   // iOS는 빈 곳을 눌러도 입력 초점이 빠지지 않는다
   useEffect(() => {
@@ -106,9 +115,13 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
         if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !showRecent || event.nativeEvent.isComposing) return;
-        event.preventDefault(); // 검색칸의 Esc는 입력값까지 지운다. 목록만 닫는다
-        inputRef.current?.focus();
+        const esc = event.key === "Escape" && !event.nativeEvent.isComposing;
+        escClears.current = esc && !showRecent;
+        if (!esc) return;
+        if (showRecent) {
+          event.preventDefault(); // 검색칸의 Esc는 입력값까지 지운다. 목록만 닫는다
+          inputRef.current?.focus();
+        }
         setOpen(false);
       }}
       className={cn("relative", className)}
@@ -141,7 +154,9 @@ export function SearchBox({ regionCode, className }: { regionCode: string; class
           }}
           onChange={(event) => {
             setDraft(event.target.value);
-            if (!open) openRecent();
+            // 닫으려고 누른 Esc가 입력값을 지웠을 때는 다시 띄우지 않는다
+            if (!open && !escClears.current) openRecent();
+            escClears.current = false;
           }}
           onKeyDown={(event) => {
             // 한글 조합을 끝내는 Enter는 검색이 아니다. Safari는 조합이 끝난 뒤에 keyCode 229로 보낸다
@@ -188,8 +203,12 @@ function RecentSearches({ items, onPick, onForget, onForgetAll }: {
       panel.style.maxHeight = `${Math.max(room, 120)}px`; // 가로 화면처럼 자리가 거의 없으면 두 줄은 남긴다
     };
     fit();
-    view.addEventListener("resize", fit);
-    return () => view.removeEventListener("resize", fit);
+    // 목록 안 스크롤은 window까지 올라오지 않는다
+    const moves = [[view, "resize"], [view, "scroll"], [window, "scroll"]] as const;
+    for (const [target, type] of moves) target.addEventListener(type, fit);
+    return () => {
+      for (const [target, type] of moves) target.removeEventListener(type, fit);
+    };
   }, []);
 
   return (
