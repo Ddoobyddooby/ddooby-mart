@@ -8,7 +8,7 @@
 
 - 2026-12-22 · PM codex-main. T18 [PR #39](https://github.com/Ddoobyddooby/ddooby-mart/pull/39) 병합 `23c961b`. [회고](learning/T18-reference-prices.md)와 [ADR-0009](adr/0009-reference-prices.md)는 모의 통신과 DB 검증 범위다.
 - 두 기관의 발급·승인 상태 확인 필요. 사용자 승인과 서버 키 준비 후 [계약 5.11.5](api/contract.md)에 따라 격리 환경에서 참가격·KAMIS를 모두 검증한다. 키·요청 URL·민감한 원문은 기록하지 않는다.
-- T27 착수 전까지 완료한다. T21의 선행 조건은 아니다. 이번 작업에서 실호출하지 않는다.
+- T27의 공공 참고 시세를 만들기 전까지 완료한다. 가격 이력은 먼저 만든다(2026-12-25 사용자 결정). T21의 선행 조건은 아니다. 이번 작업에서 실호출하지 않는다.
 
 ## T14 · 종료
 

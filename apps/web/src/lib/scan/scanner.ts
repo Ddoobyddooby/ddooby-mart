@@ -21,6 +21,9 @@ export type ScanState =
   | { kind: "found"; code: string; scanned?: true; waited?: true }
   | { kind: "result"; code: string; problem: LookupProblem };
 
+/** 읽은 순간에 멈춘 카메라 화면을 이 상태에서도 두는가. 직접 입력한 번호의 조회와 그 밖의 상태에서는 지운다. */
+export const keepsFrame = (state: ScanState): boolean => state.kind === "read" || ("scanned" in state && state.scanned === true);
+
 export type ScannerDeps = {
   /** signal이 취소되면 카메라를 꺼야 한다 */
   openCamera: (signal: AbortSignal, onLost: () => void) => Promise<void>;
