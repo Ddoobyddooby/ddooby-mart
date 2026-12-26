@@ -63,6 +63,8 @@ it("늦게 온 옛 응답은 새 사본을 덮지 않고, 같거나 새로운 �
   expect(rows.get(`product:${A}`)!.saved_at).toBe(NOW - 10);
   await store.saveOffline(copy(A, NOW - 5));
   expect(rows.get(`product:${A}`)!.saved_at).toBe(NOW - 5);
+  await store.saveOffline({ ...copy(A, NOW - 5), as_of: "2026-12-26T03:00:01.000Z" });
+  expect(rows.get(`product:${A}`)!.as_of).toBe("2026-12-26T03:00:01.000Z");
 });
 
 it("시계를 되돌려 앞선 시각이 된 사본은 새 값으로 바꾼다", async () => {
