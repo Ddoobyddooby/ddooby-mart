@@ -1,4 +1,4 @@
-import { createServerClient } from "@supabase/ssr";
+import { createServerClient, type CookieMethodsServer } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
 import { getSupabaseEnv } from "@/lib/env";
@@ -34,6 +34,30 @@ export async function createSupabaseServerClient() {
       },
     },
   });
+}
+
+type CookieChanges = Parameters<NonNullable<CookieMethodsServer["setAll"]>>[0];
+
+/**
+ * 로그인용. 세션 쿠키를 바로 쓰지 않고 모아 두었다가 keep()에서만 쓴다. 들이지 않을 계정의 비밀번호가 맞았을 때
+ * 응답에 Set-Cookie가 남으면 틀렸을 때와 구분되기 때문이다(contract 5.21).
+ */
+export async function createLoginClient() {
+  const env = getSupabaseEnv();
+  if (!env) return null;
+  const cookieStore = await cookies();
+  const held: CookieChanges = [];
+  const supabase = createServerClient(env.url, env.publishableKey, {
+    cookieOptions: SESSION_COOKIE_OPTIONS,
+    global: { fetch: fetchWithTimeout },
+    cookies: { getAll: () => cookieStore.getAll(), setAll: (changes) => void held.push(...changes) },
+  });
+  return {
+    supabase,
+    keep() {
+      for (const { name, value, options } of held) cookieStore.set(name, value, options);
+    },
+  };
 }
 
 /**
