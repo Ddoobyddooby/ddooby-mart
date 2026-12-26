@@ -2,6 +2,7 @@
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 
 import { uniqueId } from "./support/admin.ts";
+import { asConsumer, expectNoConsumerPrice } from "./support/consumer.ts";
 import { expect, test } from "./support/fixtures.ts";
 import { linkStore, registerProduct, registerShop, type Shop } from "./support/shop.ts";
 import { loadStack, sql } from "./support/stack.ts";
@@ -14,6 +15,7 @@ const VARIANTS = ["original", "display", "redacted"] as const;
 const EXTRACTED = ["1,000원", "2,000원"] as const;
 const FIXED = "3,780원";
 const REJECTED = "2,890원";
+const ALL_PRICES = [...EXTRACTED, FIXED, REJECTED];
 
 /** 가려야 할 곳의 색(자홍)과 남아야 할 곳의 색(초록). 가린 본에서 자홍이 0이고 초록이 남아야 한다 */
 const HIDE = "#ff00ff";
@@ -116,25 +118,6 @@ const countColors = (page: Page, path: string) =>
     return count;
   }, path);
 
-/** 로그인하지 않은 새 방문자의 상품 화면에 가격이 하나도 없다. */
-async function expectNoConsumerPrice(browser: Browser, { region }: Pick<Shop, "region">, product: Shop["product"]) {
-  await asConsumer(browser, region, product, async (page) => {
-    await expect(page.getByRole("tabpanel", { name: "가격 비교" }).getByText("아직 확인한 가격이 없어요")).toBeVisible();
-    await page.getByRole("tab", { name: "가격 이력" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "가격 기록 0건" })).toBeAttached();
-    for (const price of [...EXTRACTED, FIXED, REJECTED]) await expect(page.getByRole("main")).not.toContainText(price);
-  });
-}
-
-async function asConsumer(browser: Browser, region: Shop["region"], product: Shop["product"], look: (page: Page) => Promise<void>) {
-  const context = await browser.newContext({ baseURL: stack.webUrl });
-  const page = await context.newPage();
-  await page.goto(`/products/${product.id}?region=${region.code}`);
-  await expect(page.getByRole("heading", { name: product.name, level: 1 })).toBeVisible();
-  await look(page);
-  await context.close();
-}
-
 /** 검수 표에서 품목을 펼쳐 판매가를 고치고 상품을 고른 뒤 적용한다. */
 async function correctItem(page: Page, itemNo: number, price: string, product: Shop["product"]) {
   await page.getByRole("button", { name: `${itemNo}번 펼치기` }).click();
@@ -199,7 +182,7 @@ test("올린 영수증을 가리고 검수해 공개하면 고친 값만 소비�
     await page.getByRole("checkbox", { name: /^1번 승인 선택/ }).check();
     await page.getByRole("button", { name: "승인", exact: true }).click();
     await expect(page.getByText("1개를 승인했어요. 아직 공개되지 않아요.")).toBeVisible();
-    await expectNoConsumerPrice(browser, shop, shop.product);
+    await expectNoConsumerPrice(browser, shop, ALL_PRICES);
   });
 
   await test.step("승인한 품목을 공개한다", async () => {
@@ -211,7 +194,7 @@ test("올린 영수증을 가리고 검수해 공개하면 고친 값만 소비�
   });
 
   await test.step("소비자 화면에는 고친 값만 보인다", () =>
-    asConsumer(browser, shop.region, shop.product, async (consumer) => {
+    asConsumer(browser, shop, async (consumer) => {
       const row = consumer.getByRole("region", { name: "마트별 일반가" }).getByRole("listitem");
       await expect(row).toHaveCount(1);
       await expect(row).toContainText(shop.store.name);
@@ -219,7 +202,7 @@ test("올린 영수증을 가리고 검수해 공개하면 고친 값만 소비�
       await expect(row).toContainText("출처 · 영수증");
       for (const price of [...EXTRACTED, REJECTED]) await expect(consumer.getByRole("main")).not.toContainText(price);
     }));
-  await test.step("반려한 품목은 소비자에게 보이지 않는다", () => expectNoConsumerPrice(browser, shop, rejectedProduct));
+  await test.step("반려한 품목은 소비자에게 보이지 않는다", () => expectNoConsumerPrice(browser, { region: shop.region, product: rejectedProduct }, ALL_PRICES));
 });
 
 test("원본과 가린 사진은 로그인하지 않은 사람에게 열리지 않는다", async ({ adminPage, shop, browser, request }) => {

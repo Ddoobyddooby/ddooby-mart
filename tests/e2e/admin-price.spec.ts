@@ -1,22 +1,12 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 
 import { createAdmin, enroll, signIn, signOut } from "./support/admin.ts";
+import { asConsumer, expectNoConsumerPrice } from "./support/consumer.ts";
 import { test } from "./support/fixtures.ts";
 import { registerShop, storeRow, type Shop } from "./support/shop.ts";
-import { loadStack } from "./support/stack.ts";
 
 const FIRST = "4,580원";
 const FIXED = "4,280원";
-
-/** 로그인하지 않은 새 방문자로 소비자 상품 화면을 본다. 화면이 전에 보던 탭을 기억하므로 볼 때마다 새로 연다. */
-async function asConsumer(browser: Browser, { product, region }: Shop, look: (page: Page) => Promise<void>) {
-  const context = await browser.newContext({ baseURL: loadStack().webUrl });
-  const page = await context.newPage();
-  await page.goto(`/products/${product.id}?region=${region.code}`);
-  await expect(page.getByRole("heading", { name: product.name, level: 1 })).toBeVisible();
-  await look(page);
-  await context.close();
-}
 
 const expectConsumerPrice = (browser: Browser, shop: Shop, price: string, gone?: string) =>
   asConsumer(browser, shop, async (page) => {
@@ -27,14 +17,6 @@ const expectConsumerPrice = (browser: Browser, shop: Shop, price: string, gone?:
     await expect(row).toContainText("직접 확인");
     await expect(page.getByRole("main")).toContainText(`일반가 · 마트 1곳에서 확인${price}`);
     if (gone) await expect(page.getByRole("main")).not.toContainText(gone);
-  });
-
-const expectNoConsumerPrice = (browser: Browser, shop: Shop) =>
-  asConsumer(browser, shop, async (page) => {
-    await expect(page.getByRole("tabpanel", { name: "가격 비교" }).getByText("아직 확인한 가격이 없어요")).toBeVisible();
-    await page.getByRole("tab", { name: "가격 이력" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "가격 기록 0건" })).toBeAttached();
-    for (const price of [FIRST, FIXED]) await expect(page.getByRole("main")).not.toContainText(price);
   });
 
 test("인증 앱을 등록한 관리자가 가격을 입력·정정·철회하면 소비자 화면이 따라 바뀐다", async ({ page, browser }) => {
@@ -49,7 +31,7 @@ test("인증 앱을 등록한 관리자가 가격을 입력·정정·철회하�
   });
 
   const shop = await test.step("지역·마트·상품을 등록한다", () => registerShop(page));
-  await test.step("소비자 화면에는 아직 가격이 없다", () => expectNoConsumerPrice(browser, shop));
+  await test.step("소비자 화면에는 아직 가격이 없다", () => expectNoConsumerPrice(browser, shop, [FIRST, FIXED]));
 
   await test.step("가격을 입력한다", async () => {
     await storeRow(page, shop.store).getByRole("link", { name: "가격 입력" }).click();
@@ -93,5 +75,5 @@ test("인증 앱을 등록한 관리자가 가격을 입력·정정·철회하�
     await expect(page.getByRole("main")).toContainText("사유: 시험 철회");
     await expect(page.getByRole("button", { name: "정정하기" })).toHaveCount(0);
   });
-  await test.step("소비자 화면과 가격 이력에서 사라진다", () => expectNoConsumerPrice(browser, shop));
+  await test.step("소비자 화면과 가격 이력에서 사라진다", () => expectNoConsumerPrice(browser, shop, [FIRST, FIXED]));
 });
