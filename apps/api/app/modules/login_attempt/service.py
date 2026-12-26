@@ -1,8 +1,9 @@
 """로그인 시도 제한 (T05-F, docs/api/contract.md 5.21절).
 
 - 시도를 **먼저 기록**하고 성공하면 지운다(release). 동시에 눌러도 한도를 넘지 못한다
-- 잠금은 (목적, IP) 하나뿐이다. 이메일+IP 한도는 IP 한도 안의 부분집합이라 이 잠금이 둘 다
-  직렬화한다. 요청마다 잠금 하나만 기다리므로 교착이 없다
+- 잠금은 (목적, IP)다. 이메일+IP 한도는 IP 한도 안의 부분집합이라 이 잠금이 둘 다 직렬화한다
+- TOTP는 이메일 전체 한도가 있어 (TOTP, 이메일) 잠금을 더 얻는다. 순서는 항상 IP → 이메일이다.
+  이메일 잠금을 쥔 요청은 다른 잠금을 기다리지 않으므로 교착이 없다
 - 이메일·IP는 서버 키로 만든 HMAC만 저장하고, 로그에는 목적만 남긴다
 """
 
@@ -23,6 +24,7 @@ from app.modules.login_attempt.schemas import (
 WINDOW_SECONDS = 15 * 60
 EMAIL_IP_LIMIT = 5
 IP_LIMIT = 20
+TOTP_EMAIL_LIMIT = 30  # 위치를 바꿔 가며 숫자를 추측하는 것을 막는다. PASSWORD에는 없다
 KEEP_HOURS = 24
 CLEANUP_BATCH = 1000  # 오래 쌓였어도 로그인 요청 하나가 오래 걸리지 않게
 
@@ -55,10 +57,9 @@ def _hash(key: str, kind: str, value: str) -> bytes:
 def start(conn: Conn, key: str, body: LoginAttemptIn) -> LoginAttemptAllowed | LoginAttemptBlocked:
     email_hash = _hash(key, "email", normalize_email(body.email))
     ip_hash = _hash(key, "ip", normalize_ip(body.client_ip))
-    conn.execute(
-        "select pg_advisory_xact_lock(hashtextextended(%s, 0))",
-        (f"app.login_attempts:{body.purpose}:{ip_hash.hex()}",),
-    )
+    _lock(conn, f"{body.purpose}:{ip_hash.hex()}")
+    if body.purpose == "TOTP":
+        _lock(conn, f"TOTP:email:{email_hash.hex()}")  # 반드시 IP 잠금 다음(머리말)
     # 잠금을 얻은 뒤의 새 문장이라 앞선 요청이 커밋한 기록이 보인다(READ COMMITTED)
     wait = _seconds_until_allowed(conn, body.purpose, email_hash, ip_hash)
     if wait is not None:
@@ -71,6 +72,12 @@ def start(conn: Conn, key: str, body: LoginAttemptIn) -> LoginAttemptAllowed | L
     assert row is not None
     _delete_old(conn)
     return LoginAttemptAllowed(attempt_id=row["id"])
+
+
+def _lock(conn: Conn, name: str) -> None:
+    conn.execute(
+        "select pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"app.login_attempts:{name}",)
+    )
 
 
 def _seconds_until_allowed(
@@ -87,13 +94,25 @@ def _seconds_until_allowed(
     ).fetchall()
     by_ip = [row["remaining"] for row in rows]
     by_email = [row["remaining"] for row in rows if row["same_email"]]
+    limits = [(by_ip, IP_LIMIT), (by_email, EMAIL_IP_LIMIT)]
+    if purpose == "TOTP":
+        limits.append((_totp_by_email(conn, email_hash), TOTP_EMAIL_LIMIT))
     # 최근 것부터 한도 번째 기록이 창을 벗어나야 다시 할 수 있다
-    waits = [
-        remaining[limit - 1]
-        for remaining, limit in ((by_ip, IP_LIMIT), (by_email, EMAIL_IP_LIMIT))
-        if len(remaining) >= limit
-    ]
+    waits = [remaining[limit - 1] for remaining, limit in limits if len(remaining) >= limit]
     return max(1, math.ceil(max(waits))) if waits else None
+
+
+def _totp_by_email(conn: Conn, email_hash: bytes) -> list[float]:
+    # purpose는 부분 인덱스(login_attempts_totp_email_idx)를 쓰도록 상수로 적는다
+    rows = conn.execute(
+        "select extract(epoch from created_at + make_interval(secs => %(window)s) - now())::float8"
+        " as remaining from app.login_attempts"
+        " where purpose = 'TOTP' and email_hash = %(email)s"
+        " and created_at > now() - make_interval(secs => %(window)s)"
+        " order by created_at desc",
+        {"email": email_hash, "window": WINDOW_SECONDS},
+    ).fetchall()
+    return [row["remaining"] for row in rows]
 
 
 def _delete_old(conn: Conn) -> None:

@@ -14,7 +14,7 @@ export default async function Page({ searchParams }: PageProps<"/events">) {
     return (
       <PageShell region={region}>
         <h1 className="sr-only">할인</h1>
-        {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState />}
+        {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState code={region.code} />}
       </PageShell>
     );
   }

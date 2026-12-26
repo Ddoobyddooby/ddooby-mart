@@ -18,7 +18,7 @@ export default async function SearchPage({ searchParams }: PageProps<"/search">)
       ) : state.kind === "error" ? (
         <RegionErrorState />
       ) : (
-        <UnsupportedRegionState />
+        <UnsupportedRegionState code={state.code} />
       )}
     </PageShell>
   );

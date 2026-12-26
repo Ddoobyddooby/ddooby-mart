@@ -17,7 +17,7 @@ export default async function Page({ params, searchParams }: PageProps<"/events/
       {region.kind === "error" ? (
         <RegionErrorState />
       ) : region.kind === "unsupported" ? (
-        <UnsupportedRegionState />
+        <UnsupportedRegionState code={region.code} />
       ) : (
         <EventScreen key={`${id} ${region.region.code}`} id={id} regionCode={region.region.code} />
       )}

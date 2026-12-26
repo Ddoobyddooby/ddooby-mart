@@ -5,6 +5,7 @@ import { PageShell } from "@/components/layout/page-shell";
 import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
+import { ForgetSaved } from "@/features/offline/forget-saved";
 import { ProductHeader } from "@/features/product/product-header";
 import { ProductScreen } from "@/features/product/product-screen";
 import { fetchProduct } from "@/lib/consumer/product";
@@ -27,11 +28,12 @@ export default async function Page({ params, searchParams }: PageProps<"/product
       {region.kind === "error" ? (
         <RegionErrorState />
       ) : region.kind === "unsupported" ? (
-        <UnsupportedRegionState />
+        <UnsupportedRegionState code={region.code} />
       ) : result.kind === "ok" ? (
         <ProductScreen key={`${id} ${region.region.code}`} product={result.product} regionCode={region.region.code} regionName={region.region.name} />
       ) : result.kind === "missing" ? (
         <section className="px-5 pt-20 pb-12 text-center">
+          <ForgetSaved productId={id} />
           <h1 className="text-[22px] font-bold">상품을 찾을 수 없어요</h1>
           <p className="mt-2 mb-6 text-sm text-muted-foreground">주소가 잘못됐거나 더 이상 보여 주지 않는 상품이에요.</p>
           <Button asChild size="lg">

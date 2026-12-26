@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from ipaddress import ip_address
+from threading import Barrier
 from typing import Any, cast
 
 import pytest
@@ -226,6 +227,130 @@ def test_retry_after_waits_for_the_longer_limit(limiter: Limiter) -> None:
         limiter.age(attempt, 100)
     assert 780 <= limiter.start()["retry_after_seconds"] <= 800
     assert 30 <= limiter.start("new@example.com")["retry_after_seconds"] <= 50
+
+
+def spread(count: int) -> list[str | None]:
+    """이메일+IP(5건)·IP(20건) 한도에 걸리지 않게 흩은 접속 위치. IPv4·IPv6·null을 섞는다."""
+    places = [None, *(f"198.51.100.{n}" for n in range(5)), *(f"2001:db8:{n}::1" for n in range(5))]
+    return [places[n % len(places)] for n in range(count)]
+
+
+def test_totp_email_limit_spans_places(limiter: Limiter) -> None:
+    allowed = [limiter.start(ip=ip, purpose="TOTP") for ip in spread(30)]  # 29·30번째까지 허용
+    assert [a["allowed"] for a in allowed] == [True] * 30
+    for ip in ("203.0.113.50", "2001:db8:ffff::1", None):  # 31번째부터는 어디서든 막힌다
+        blocked = limiter.start(ip=ip, purpose="TOTP")
+        assert not blocked["allowed"] and 880 <= blocked["retry_after_seconds"] <= 900
+    assert limiter.count() == 30  # 막힌 요청은 기록하지 않는다
+    fresh = "203.0.113.50"
+    assert limiter.start("other@example.com", ip=fresh, purpose="TOTP")["allowed"]
+    assert limiter.start(ip=fresh, purpose="PASSWORD")["allowed"]
+    # 성공한 시도를 지우면 그만큼만 다시 허용한다
+    assert limiter.release(allowed[0]["attempt_id"]) == 204
+    assert limiter.start(ip=fresh, purpose="TOTP")["allowed"]
+    assert not limiter.start(ip=fresh, purpose="TOTP")["allowed"]
+
+
+def test_password_has_no_email_wide_limit(limiter: Limiter) -> None:
+    assert all(limiter.start(ip=ip)["allowed"] for ip in spread(35))
+    # PASSWORD 기록은 TOTP의 이메일 전체 한도에도 세지 않는다
+    assert limiter.start(ip="203.0.113.50", purpose="TOTP")["allowed"]
+
+
+@pytest.mark.parametrize(("age", "allowed"), [("899.999999", False), ("900", True)])
+def test_totp_email_window_boundary(migration_connect: Connect, age: str, allowed: bool) -> None:
+    key = secrets.token_urlsafe(32)
+
+    def body(ip: str | None) -> LoginAttemptIn:
+        return LoginAttemptIn.model_validate({"purpose": "TOTP", "email": EMAIL, "client_ip": ip})
+
+    with migration_connect() as raw, raw.transaction(force_rollback=True):
+        conn = cast(DbConn, raw)
+        conn.row_factory = dict_row
+        attempts = [service.start(conn, key, body(ip)) for ip in spread(30)]
+        first = attempts[0]
+        assert isinstance(first, LoginAttemptAllowed)
+        conn.execute(
+            "update app.login_attempts set created_at = now() - %s::interval where id = %s",
+            (f"{age} seconds", first.attempt_id),
+        )
+        result = service.start(conn, key, body("203.0.113.50"))
+    assert result.allowed is allowed
+    if not isinstance(result, LoginAttemptAllowed):
+        assert result.retry_after_seconds == 1
+
+
+def test_totp_retry_after_is_the_longest_limit(limiter: Limiter) -> None:
+    here = [limiter.start(purpose="TOTP")["attempt_id"] for _ in range(5)]
+    others = [limiter.start(ip=ip, purpose="TOTP")["attempt_id"] for ip in spread(25)]
+    # 이 위치의 5건은 400초 뒤, 이메일 전체 30건은 가장 오래된 것이 빠지는 100초 뒤.
+    # 다른 위치의 나이는 서로 다르고 오래된 것부터 고쳐 쓴다(집계의 정렬이 빠지면 값이 틀어진다)
+    for attempt in here:
+        limiter.age(attempt, 500)
+    for n, attempt in enumerate(others):
+        limiter.age(attempt, 800 - 8 * n)
+    assert 380 <= limiter.start(purpose="TOTP")["retry_after_seconds"] <= 400
+    assert 80 <= limiter.start(ip="203.0.113.50", purpose="TOTP")["retry_after_seconds"] <= 100
+    # 반대로 이메일 전체 한도가 더 길 때: 이 위치는 50초 뒤, 다른 위치 30건은 800초 뒤
+    for attempt in here:
+        limiter.age(attempt, 1000)
+    others += [limiter.start(ip=ip, purpose="TOTP")["attempt_id"] for ip in spread(5)]
+    for n, attempt in enumerate(others):
+        limiter.age(attempt, 100 - 3 * n)
+    for attempt in here:
+        limiter.age(attempt, 850)
+    assert 780 <= limiter.start(purpose="TOTP")["retry_after_seconds"] <= 800
+
+
+def test_totp_retry_after_does_not_depend_on_scan_order(migration_connect: Connect) -> None:
+    # 인덱스 순서로 읽으면 정렬이 없어도 우연히 맞는다. 그 계획을 꺼서 집계의 order by를 확인한다
+    key = secrets.token_urlsafe(32)
+
+    def body(ip: str | None) -> LoginAttemptIn:
+        return LoginAttemptIn.model_validate({"purpose": "TOTP", "email": EMAIL, "client_ip": ip})
+
+    with migration_connect() as raw, raw.transaction(force_rollback=True):
+        conn = cast(DbConn, raw)
+        conn.row_factory = dict_row
+        conn.execute("set local enable_indexscan = off")
+        conn.execute("set local enable_indexonlyscan = off")
+        for n, ip in enumerate(spread(30)):
+            attempt = service.start(conn, key, body(ip))
+            assert isinstance(attempt, LoginAttemptAllowed)
+            conn.execute(
+                "update app.login_attempts set created_at = now() - make_interval(secs => %s)"
+                " where id = %s",
+                (800 - 8 * n, attempt.attempt_id),
+            )
+        result = service.start(conn, key, body("203.0.113.50"))
+    assert not isinstance(result, LoginAttemptAllowed)
+    assert result.retry_after_seconds == 100
+
+
+def test_concurrent_totp_from_many_places_never_exceeds_email_limit(limiter: Limiter) -> None:
+    # 한도 직전까지 채우고 한꺼번에 보내야 이메일 잠금이 없을 때 늘 넘친다(claude-review S3-4)
+    assert all(limiter.start(ip=ip, purpose="TOTP")["allowed"] for ip in spread(29))
+    barrier = Barrier(30, timeout=30)
+
+    def run(n: int) -> bool:
+        barrier.wait()
+        return limiter.start(ip=f"203.0.113.{n}", purpose="TOTP")["allowed"]
+
+    with ThreadPoolExecutor(30) as pool:
+        results = list(pool.map(run, range(30)))
+    assert sum(results) == 1
+    assert limiter.count() == 30
+
+
+def test_concurrent_totp_crossing_places_and_emails_do_not_deadlock(limiter: Limiter) -> None:
+    # 같은 위치의 다른 이메일, 같은 이메일의 다른 위치가 서로 기다린다(순서가 섞이면 교착 → 500)
+    def run(n: int) -> bool:
+        ip = f"198.51.100.{n % 4}"
+        return limiter.start(f"x{n // 4 % 4}@example.com", ip=ip, purpose="TOTP")["allowed"]
+
+    with ThreadPoolExecutor(30) as pool:
+        results = list(pool.map(run, range(160)))
+    assert sum(results) == 80  # 위치 4곳 x IP 한도 20
 
 
 def test_old_rows_are_deleted_on_new_attempt(limiter: Limiter) -> None:
