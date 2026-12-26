@@ -12,9 +12,18 @@ const ROW = "block py-3 hover:bg-muted min-[800px]:py-5";
 
 /** 행사·조건부 가격 한 줄: 상품, 금액, 조건, 기간, 출처(홈·할인·행사·마트) */
 export function OfferRow({ offer, ...link }: RowProps & { offer: Offer }) {
-  const condition = conditionText(offer);
   return (
     <ProductLink productId={offer.product.id} className={ROW} {...link}>
+      <OfferBody offer={offer} />
+    </ProductLink>
+  );
+}
+
+/** 링크를 뺀 할인 한 줄. 오프라인 화면이 함께 쓴다. */
+export function OfferBody({ offer }: { offer: Offer }) {
+  const condition = conditionText(offer);
+  return (
+    <>
       <RowHead product={offer.product} price={offer} />
       <span className="mt-2 flex flex-wrap items-center gap-x-[7px] gap-y-1 text-sm text-muted-foreground min-[800px]:text-[15px]">
         <span
@@ -31,7 +40,7 @@ export function OfferRow({ offer, ...link }: RowProps & { offer: Offer }) {
         <span className="mt-1.5 block text-sm [overflow-wrap:anywhere]">조건 · {condition.details.join(" · ")}</span>
       ) : null}
       <Source>{sourceText(offer)}</Source>
-    </ProductLink>
+    </>
   );
 }
 

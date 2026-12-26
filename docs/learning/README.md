@@ -42,5 +42,6 @@
 | T26 | [끝난 행사는 언제 화면에서 사라져야 할까?](T26-events-stores.md) | 없음(ADR-0013 재사용) |
 | T22-F | [닫으려고 누른 Esc가 왜 목록을 다시 열었을까?](T22-F-recent-searches.md) | 없음(화면 전용) |
 | T27 | [가격 이력의 오늘 점은 왜 현재가와 다를 수 있을까?](T27-price-history.md) | 없음(ADR-0015 계산 재사용) |
+| T29 | [저장한 가격은 언제부터 "지난 가격"일까?](T29-pwa-offline.md) | 없음(PLAN의 캐시 방침) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.
