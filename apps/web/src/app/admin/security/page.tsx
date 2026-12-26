@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 import { TriangleAlert } from "lucide-react";
 
+import { logoutAction } from "@/app/admin/actions";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { AdminUnavailable } from "@/components/admin/admin-status";
 import { adminGate } from "@/components/admin/products/admin-page";
 import { AppList } from "@/components/admin/security/app-list";
 import { AppSetup } from "@/components/admin/security/app-setup";
+import { Button } from "@/components/ui/button";
 import { ADMIN_SECURITY, MAX_APPS, verifiedApps } from "@/lib/admin/mfa";
 import { readAccount } from "@/lib/admin/mfa-server";
-import { adminLoginHref } from "@/lib/admin/redirect";
 
 export const metadata: Metadata = { title: "보안" };
 
@@ -17,7 +17,21 @@ export default async function AdminSecurityPage() {
   const blocked = await adminGate(ADMIN_SECURITY);
   if (blocked) return blocked;
   const account = await readAccount();
-  if (account.kind === "gone") redirect(adminLoginHref(ADMIN_SECURITY));
+  if (account.kind === "gone") {
+    return (
+      <AdminShell signedIn={false}>
+        <section aria-labelledby="ended-title" className="mx-auto mt-10 w-full max-w-md rounded-xl border bg-surface p-6 text-center">
+          <h1 id="ended-title" className="text-xl font-bold">
+            로그인이 끝났어요
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">인증 앱을 관리하려면 다시 로그인해 주세요.</p>
+          <form action={logoutAction} className="mt-6">
+            <Button type="submit">다시 로그인</Button>
+          </form>
+        </section>
+      </AdminShell>
+    );
+  }
   if (account.kind === "unavailable") {
     return (
       <AdminShell signedIn section="security">

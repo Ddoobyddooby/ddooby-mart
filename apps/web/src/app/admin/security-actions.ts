@@ -9,13 +9,16 @@ import { checkCode, readAccount, type Account } from "@/lib/admin/mfa-server";
 import { adminLoginHref, safeAdminNext } from "@/lib/admin/redirect";
 import { getAdminStatus } from "@/lib/admin/session";
 
-export type CodeState = { error: string | null };
+/** restart: 등록하던 앱이 사라져 이 QR로는 끝낼 수 없다 */
+export type CodeState = { error: string | null; restart?: boolean };
+/** factorId: 방금 고른 앱. 틀렸을 때 같은 앱을 고른 채로 둔다 */
+export type VerifyState = CodeState & { factorId: string | null };
 export type StartState = { error: string | null; app: NewApp | null };
 export type RemoveResult = { error: string | null };
 
 const WRONG_CODE = "숫자가 맞지 않아요. 앱에 지금 보이는 숫자를 입력해 주세요.";
 const CODE_SHAPE = "숫자 6자리를 입력해 주세요.";
-const RESTART = "등록을 처음부터 다시 시작해 주세요.";
+const RESTART = "이 등록은 더 이상 쓸 수 없어요. 처음부터 다시 시작해 주세요.";
 const RETRY = "지금은 처리할 수 없어요. 잠시 후 다시 시도해 주세요.";
 
 type Ready = Extract<Account, { kind: "ok" }>;
@@ -29,22 +32,27 @@ async function accountFor(stage: "login" | "security", next: string): Promise<Re
   if (status === "unavailable") return null;
   if (status !== (stage === "login" ? "mfa_required" : "admin")) redirect(adminLoginHref(next));
   const account = await readAccount();
-  if (account.kind === "gone") redirect(adminLoginHref(next));
+  if (account.kind === "gone") {
+    await account.supabase.auth.signOut({ scope: "local" }).catch(() => undefined); // 남은 쿠키를 지워야 로그인 화면에 머문다
+    redirect(adminLoginHref(next));
+  }
   return account.kind === "ok" ? account : null;
 }
 
 /** 로그인할 때의 숫자 확인 */
-export async function verifyCodeAction(_prev: CodeState, form: FormData): Promise<CodeState> {
+export async function verifyCodeAction(_prev: VerifyState, form: FormData): Promise<VerifyState> {
+  const chosen = form.get("factorId");
+  const factorId = typeof chosen === "string" ? chosen : null;
   const next = safeAdminNext(form.get("next"));
   const code = readCode(form.get("code"));
-  if (!code) return { error: CODE_SHAPE };
+  if (!code) return { error: CODE_SHAPE, factorId };
   const account = await accountFor("login", next);
-  if (!account) return { error: UNAVAILABLE };
+  if (!account) return { error: UNAVAILABLE, factorId };
   const apps = verifiedApps(account.factors);
-  const app = apps.find(({ id }) => id === form.get("factorId"));
+  const app = apps.find(({ id }) => id === factorId);
   if (!app) redirect(adminLoginHref(next)); // 그사이 지워진 앱: 지금 있는 앱으로 다시
   const result = await checkCode(account, app.id, code);
-  if (result.kind !== "ok") return { error: failureText(result, WRONG_CODE) };
+  if (result.kind !== "ok") return { error: failureText(result, WRONG_CODE), factorId };
   redirect(next);
 }
 
@@ -81,7 +89,7 @@ export async function confirmAppAction(stage: "login" | "security", nextRaw: str
   const account = await accountFor(stage === "login" ? "login" : "security", next);
   if (!account) return { error: UNAVAILABLE };
   const factorId = unfinishedIds(account.factors).find((id) => id === form.get("factorId"));
-  if (!factorId || verifiedApps(account.factors).length >= (stage === "login" ? 1 : MAX_APPS)) return { error: RESTART };
+  if (!factorId || verifiedApps(account.factors).length >= (stage === "login" ? 1 : MAX_APPS)) return { error: RESTART, restart: true };
   const result = await checkCode(account, factorId, code);
   if (result.kind !== "ok") return { error: failureText(result, WRONG_CODE) };
   redirect(next);

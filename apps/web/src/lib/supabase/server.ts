@@ -1,8 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
-import { getSupabasePublicEnv } from "@/lib/env";
+import { getSupabaseEnv } from "@/lib/env";
 import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookies";
+
+const AUTH_TIMEOUT_MS = 8_000;
+
+/** Auth가 답하지 않으면 로그인 화면이 끝없이 기다린다. 끊으면 "판정하지 못함"이 되어 시도 기록도 지워진다. */
+const fetchWithTimeout: typeof fetch = (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(AUTH_TIMEOUT_MS) });
 
 /**
  * 서버 컴포넌트·서버 액션·라우트 핸들러용 Supabase 클라이언트(쿠키 세션).
@@ -10,11 +15,12 @@ import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookies";
  * 세션 갱신 쿠키는 src/proxy.ts가 먼저 써 두므로 무시한다.
  */
 export async function createSupabaseServerClient() {
-  const env = getSupabasePublicEnv();
+  const env = getSupabaseEnv();
   if (!env) return null;
   const cookieStore = await cookies();
   return createServerClient(env.url, env.publishableKey, {
     cookieOptions: SESSION_COOKIE_OPTIONS,
+    global: { fetch: fetchWithTimeout },
     cookies: {
       getAll() {
         return cookieStore.getAll();

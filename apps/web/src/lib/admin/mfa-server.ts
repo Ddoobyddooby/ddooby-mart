@@ -8,15 +8,15 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 type Supabase = NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>;
 type Factors = NonNullable<Awaited<ReturnType<Supabase["auth"]["mfa"]["listFactors"]>>["data"]>["all"];
 
-/** gone: 세션이 끝났다(로그아웃·초기화). unavailable: Auth에 묻지 못했다 */
-export type Account = { kind: "ok"; supabase: Supabase; email: string; factors: Factors } | { kind: "gone" } | { kind: "unavailable" };
+/** gone: 세션이 끝났다(로그아웃·초기화). API는 남은 access token을 15분까지 받으므로 로그인 주소로만 보내면 되돌아온다. unavailable: Auth에 묻지 못했다 */
+export type Account = { kind: "ok"; supabase: Supabase; email: string; factors: Factors } | { kind: "gone"; supabase: Supabase } | { kind: "unavailable" };
 
 export async function readAccount(): Promise<Account> {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return { kind: "unavailable" };
   try {
     const { data, error } = await supabase.auth.getUser(); // 쿠키가 아니라 Auth 서버의 답
-    if (error) return { kind: verdictOf(error) === "wrong" ? "gone" : "unavailable" };
+    if (error) return verdictOf(error) === "wrong" ? { kind: "gone", supabase } : { kind: "unavailable" };
     return data.user.email ? { kind: "ok", supabase, email: data.user.email, factors: data.user.factors ?? [] } : { kind: "unavailable" };
   } catch {
     return { kind: "unavailable" };
