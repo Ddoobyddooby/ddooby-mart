@@ -10,7 +10,9 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "pnpm -r --if-present run test",
     "build": "pnpm -r --if-present run build",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm api:lint && pnpm api:typecheck && pnpm contract:check",
+    "test:e2e": "node --test tests/e2e/unit/*.test.ts && node tests/e2e/run.ts",
+    "e2e:typecheck": "pnpm --filter @ddooby-mart/web exec tsc -p ../../tests/e2e/tsconfig.json",
+    "check": "pnpm lint && pnpm typecheck && pnpm e2e:typecheck && pnpm test && pnpm build && pnpm api:lint && pnpm api:typecheck && pnpm contract:check",
     "web:dev": "pnpm --filter @ddooby-mart/web dev",
     "web:build": "pnpm --filter @ddooby-mart/web build",
     "web:start": "pnpm --filter @ddooby-mart/web start",
@@ -37,6 +39,7 @@
     "eval:extraction": "uv --directory apps/api run --locked python -m app.cli.evaluate_extraction"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "supabase": "3.6.0"
   }
 }
