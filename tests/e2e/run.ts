@@ -160,6 +160,7 @@ async function startStack(): Promise<Stack> {
   });
   const webDir = join(ROOT, "apps/web");
   await step("웹 운영 빌드", () => logged("web-build", process.execPath, [NEXT, "build"], { cwd: webDir, env: webEnv }));
+  logs.delete(join(runDir, "web-build.log")); // 성공했으면 볼 것이 없다
   serve("web", process.execPath, [NEXT, "start", "--hostname", "127.0.0.1", "--port", String(ports.web)], webDir, webEnv);
   await step("API·웹 준비", async () => {
     await waitFor("api", `${stack.apiUrl}/health/ready`);
@@ -249,6 +250,7 @@ function stop(): Promise<void> {
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.on(signal, () => {
+    if (!stopping) console.log("브라우저 테스트 중단: 띄운 것을 정리합니다");
     void stop().finally(() => process.exit(130));
   });
 }
@@ -258,7 +260,7 @@ try {
   const stack = await startStack();
   const started = Date.now();
   code = await test(stack);
-  say(`브라우저 테스트 ${code === 0 ? "통과" : "실패"} (${((Date.now() - started) / 1000).toFixed(1)}초)`);
+  if (!stopping) say(`브라우저 테스트 ${code === 0 ? "통과" : "실패"} (${((Date.now() - started) / 1000).toFixed(1)}초)`);
 } catch (error) {
   if (!stopping) say(`E2E 중단: ${error instanceof Error ? error.message : "알 수 없는 오류"}`);
 }
