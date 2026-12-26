@@ -104,6 +104,11 @@ export function staleKeys(values: readonly unknown[], now: number, saving: boole
   return values.flatMap(keyOf).filter((key) => !keep.has(key));
 }
 
+/** 같은 것을 더 나중에 물어 받은 사본이 이미 있다. 앞선 시각의 것은 시계를 되돌린 흔적이라 새 값으로 바꾼다 */
+export function isSuperseded(saved: Saved, stored: readonly unknown[], now: number): boolean {
+  return stored.map(parseSaved).some((s) => s?.key === saved.key && s.saved_at > saved.saved_at && !isAhead(s, now));
+}
+
 /** past: 관측이 최근인 순서 */
 export type VisibleProduct = SavedProduct & { past: SavedRow<StorePrice>[] };
 export type Visible = {

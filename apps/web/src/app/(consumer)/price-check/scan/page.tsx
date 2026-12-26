@@ -35,7 +35,7 @@ export default async function ScanPage({ searchParams }: PageProps<"/price-check
       ) : (
         <>
           <h1 className="sr-only">바코드 스캔</h1>
-          {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState />}
+          {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState code={region.code} />}
         </>
       )}
     </PageShell>
