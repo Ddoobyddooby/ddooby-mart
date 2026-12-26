@@ -439,7 +439,8 @@ def test_thousand_products_speed(mdb: Conn, mworld: World) -> None:
     """마트 1곳 상품 1,000개(상품마다 기록 2건). 쿼리 2번(listing이 확인).
 
     빈 테이블에 막 넣은 행은 통계가 없어 느린 계획을 고를 수 있다(3.4초, ANALYZE 뒤 0.14초).
-    그래서 ANALYZE를 할 수 있는 소유자 연결로 넣고 잰다.
+    그래서 ANALYZE를 할 수 있는 소유자 연결로 넣고 잰다. 소유자는 RLS를 건너뛰므로 API 역할이
+    치르는 RLS 비용은 이 시간에 들어 있지 않다.
     """
     w = mworld
     products = [
