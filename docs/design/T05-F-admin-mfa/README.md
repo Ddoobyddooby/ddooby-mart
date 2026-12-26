@@ -9,3 +9,5 @@
 | `setup-lost` | 등록하던 앱이 다른 곳에서 정리됨 → 처음부터 다시 |
 | `code` · `code-blocked` | 숫자 확인(앱이 둘일 때 고르기), 5번 틀려 막힘 |
 | `security-one` · `security-two` · `security-remove` | 보안 메뉴: 예비 앱 없음, 앱 둘, 삭제 확인 |
+
+`security-remove`의 안내 문구는 찍은 뒤 "마지막으로 숫자를 확인한 앱이면 남은 앱으로 다시 확인해야 해요."로 바뀌었다(배치는 같음).
