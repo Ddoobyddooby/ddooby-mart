@@ -4963,7 +4963,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5044,7 +5044,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5113,7 +5113,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5193,7 +5193,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5287,7 +5287,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5365,7 +5365,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5439,7 +5439,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5515,7 +5515,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5591,7 +5591,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5680,7 +5680,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5765,7 +5765,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5841,7 +5841,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -5930,7 +5930,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6019,7 +6019,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6104,7 +6104,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6196,7 +6196,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6295,7 +6295,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6384,7 +6384,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6474,7 +6474,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6564,7 +6564,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6671,7 +6671,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6760,7 +6760,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6850,7 +6850,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6940,7 +6940,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7030,7 +7030,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7120,7 +7120,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7205,7 +7205,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7290,7 +7290,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7389,7 +7389,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7479,7 +7479,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7544,7 +7544,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7629,7 +7629,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7698,7 +7698,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7765,7 +7765,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7865,7 +7865,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -7943,7 +7943,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8019,7 +8019,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8108,7 +8108,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8197,7 +8197,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8298,7 +8298,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8367,7 +8367,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8447,7 +8447,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8552,7 +8552,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8621,7 +8621,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8697,7 +8697,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8777,7 +8777,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8866,7 +8866,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8950,7 +8950,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9030,7 +9030,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9114,7 +9114,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9208,7 +9208,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9277,7 +9277,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9353,7 +9353,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9433,7 +9433,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9531,7 +9531,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9632,7 +9632,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9713,7 +9713,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9803,7 +9803,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9872,7 +9872,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -9952,7 +9952,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10026,7 +10026,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10107,7 +10107,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10179,7 +10179,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10273,7 +10273,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10342,7 +10342,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10422,7 +10422,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10514,7 +10514,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10583,7 +10583,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -10663,7 +10663,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 관리자 아님·비활성 (FORBIDDEN) */
+            /** @description 관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED) */
             403: {
                 headers: {
                     [name: string]: unknown;

@@ -340,3 +340,33 @@ def test_t19_operations_routes_are_admin_only(env: Env, path: str) -> None:
     assert (anonymous.status_code, anonymous.json()["error"]["code"]) == (401, "UNAUTHORIZED")
     forbidden = env.client.get(concrete, headers={"Authorization": f"Bearer {sign(env.key)}"})
     assert (forbidden.status_code, forbidden.json()["error"]["code"]) == (403, "FORBIDDEN")
+
+
+# ── T05-F: 비밀번호만 통과한 세션(aal2 아님)은 모든 관리자 경로에서 막힌다 ──
+
+
+def test_every_admin_route_requires_mfa(env: Env) -> None:
+    app = cast(FastAPI, env.client.app)
+    user = uuid.uuid4()
+    env.admins.rows[user] = "운영자"
+    token = sign(env.key, claims(sub=str(user), aal="aal1"))
+    for path, method in admin_operations(app):
+        concrete = re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)
+        response = env.client.request(
+            method, concrete, headers={"Authorization": f"Bearer {token}"}, json={}
+        )
+        assert response.status_code == 403, (method, path, response.text)
+        assert_error(response, 403, "MFA_REQUIRED")
+
+
+@pytest.mark.parametrize("aal", [None, "", "aal1", "AAL2", "aal2 ", "aal3", 2, True, ["aal2"]])
+def test_only_exact_aal2_passes(env: Env, aal: object) -> None:
+    user = uuid.uuid4()
+    env.admins.rows[user] = "운영자"
+    response = env.get(sign(env.key, claims(sub=str(user), aal=aal)))
+    assert_error(response, 403, "MFA_REQUIRED")
+
+
+def test_non_admin_is_forbidden_before_mfa_check(env: Env) -> None:
+    # 관리자가 아닌 계정에 2단계 인증 화면을 보여 주지 않는다
+    assert_error(env.get(sign(env.key, claims(aal="aal1"))), 403, "FORBIDDEN")
