@@ -12,6 +12,7 @@
 
 import os
 import secrets
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -101,17 +102,24 @@ def clean_stats(migration_connect: Connect) -> None:
     """
     with migration_connect() as conn:
         conn.autocommit = True
-        conn.execute(
-            "vacuum (analyze) app.regions, app.stores, app.categories, app.product_groups,"
-            " app.products, app.store_products, app.price_sources, app.promotions,"
-            " app.price_records"
-        )
-        left = conn.execute(
-            "select relname from pg_class where relnamespace = 'app'::regnamespace"
-            " and relkind = 'r' and reltuples = 0 and relpages > 0 and relname = any(%s)",
-            (["products", "store_products", "price_records", "stores"],),
-        ).fetchall()
-    # 다른 세션이 테이블을 잡고 있으면 VACUUM이 빈 쪽을 못 자른다. 속도 실패로 보이기 전에 알린다
+        # autovacuum 등이 잠깐 잡고 있으면 VACUUM이 빈 쪽을 못 자른다(PR #60 CI). 몇 번 더 한다
+        left: list[tuple[object, ...]] = []
+        for attempt in range(5):
+            if attempt:
+                time.sleep(1)
+            conn.execute(
+                "vacuum (analyze) app.regions, app.stores, app.categories, app.product_groups,"
+                " app.products, app.store_products, app.price_sources, app.promotions,"
+                " app.price_records"
+            )
+            left = conn.execute(
+                "select relname from pg_class where relnamespace = 'app'::regnamespace"
+                " and relkind = 'r' and reltuples = 0 and relpages > 0 and relname = any(%s)",
+                (["products", "store_products", "price_records", "stores"],),
+            ).fetchall()
+            if not left:
+                break
+    # 계속 잡혀 있으면 빈 쪽이 남는다. 속도 실패로 보이기 전에 알린다
     if os.environ.get("CI") == "true":  # 시간 상한도 CI에서만 강제한다(helpers.check_speed)
         assert not left, f"다른 DB 세션 때문에 죽은 쪽이 남았다(혼자 다시 실행): {left}"
 
