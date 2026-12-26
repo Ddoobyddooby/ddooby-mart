@@ -46,19 +46,25 @@ test("TOTP가 RFC 6238 예시와 같다", () => {
   assert.equal(totpAt(RFC_SECRET, 20_000_000_000_000), "353130");
 });
 
-test("같은 숫자를 다시 내지 않고, Auth가 받아 주는 한 칸보다 앞서지 않는다", async () => {
+test("같은 숫자를 다시 내지 않고, 다음 구간의 숫자는 지금 구간이 2초 지난 뒤에만 낸다", async () => {
   const start = 1_800_000_000_000;
   let time = start;
   const now = () => time;
-  assert.equal(await freshCode(RFC_SECRET, now), totpAt(RFC_SECRET, start));
-  assert.equal(await freshCode(RFC_SECRET, now), totpAt(RFC_SECRET, start + 30_000)); // 기다리지 않는다
-  let done = false;
-  const third = freshCode(RFC_SECRET, now).finally(() => (done = true));
-  time = start + 29_999;
-  await new Promise((next) => setTimeout(next, 250));
-  assert.equal(done, false);
-  time = start + 30_000;
-  assert.equal(await third, totpAt(RFC_SECRET, start + 60_000));
+  /** notYet까지는 기다리고 ready에는 낸다 */
+  const waits = async (notYet: number, ready: number) => {
+    let done = false;
+    const code = freshCode(RFC_SECRET, now).finally(() => (done = true));
+    time = start + notYet;
+    await new Promise((next) => setTimeout(next, 250));
+    assert.equal(done, false, `${notYet}ms`);
+    time = start + ready;
+    return code;
+  };
+  assert.equal(await freshCode(RFC_SECRET, now), totpAt(RFC_SECRET, start)); // 지금 구간은 시작 직후에도 바로
+  assert.equal(await waits(1_999, 2_000), totpAt(RFC_SECRET, start + 30_000));
+  assert.equal(await waits(31_999, 32_000), totpAt(RFC_SECRET, start + 60_000)); // 두 칸 앞서지 않는다
+  time = start + 95_000;
+  assert.equal(await freshCode(RFC_SECRET, now), totpAt(RFC_SECRET, start + 90_000)); // 새 구간이면 다시 바로
 });
 
 test("틀린 숫자는 30초 경계를 지나도 틀리다", () => {
