@@ -14,7 +14,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
     return (
       <PageShell region={state} showSearch>
         <h1 className="sr-only">홈</h1>
-        {state.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState />}
+        {state.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState code={state.code} />}
       </PageShell>
     );
   }

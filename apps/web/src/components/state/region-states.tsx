@@ -2,11 +2,13 @@ import Link from "next/link";
 import { MapPin } from "lucide-react";
 import { RetryButton } from "@/components/state/retry-button";
 import { Button } from "@/components/ui/button";
+import { ForgetSaved } from "@/features/offline/forget-saved";
 
-/** 미지원 지역(시안 unsupported). 특가·카테고리·최근 조회는 숨긴다. */
-export function UnsupportedRegionState() {
+/** 미지원 지역(시안 unsupported). 특가·카테고리·최근 조회는 숨기고, 저장해 둔 그 지역의 가격도 지운다. */
+export function UnsupportedRegionState({ code }: { code: string }) {
   return (
     <RegionMessage title="데이터 없음" action={<Button asChild size="lg"><Link href="/region">지역 다시 선택</Link></Button>}>
+      <ForgetSaved regionCode={code} />
       이 지역의 가격과 행사 정보가 없어요.
       <br />
       지원 지역을 선택해 주세요.

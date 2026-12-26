@@ -14,7 +14,7 @@ export default async function Page({ searchParams }: PageProps<"/stores">) {
     return (
       <PageShell region={region}>
         <h1 className="sr-only">마트</h1>
-        {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState />}
+        {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState code={region.code} />}
       </PageShell>
     );
   }

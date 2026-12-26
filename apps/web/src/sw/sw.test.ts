@@ -13,7 +13,7 @@ const go = (path: string) => req(path, { mode: "navigate" });
 /** 실제 응답은 type이 basic이다. Node의 Response는 default라 바꿔 둔다 */
 const basic = (body: string, status = 200) => Object.defineProperty(new Response(body, { status }), "type", { value: "basic" });
 
-const network = vi.fn<(input: string | Req) => Promise<Response>>();
+const network = vi.fn<(input: string | Req, init?: RequestInit) => Promise<Response>>();
 let stores: Map<string, Map<string, Response>>;
 
 /** 배포된 /sw.js와 같은 파일을 돌린다. `caches`는 여러 버전이 나눠 쓴다. */
@@ -77,6 +77,17 @@ describe("서비스 워커", () => {
     expect(cached()).not.toContain("/offline");
   });
 
+  it("오프라인 화면이 다른 곳으로 이동된 응답이면 설치하지 않는다", async () => {
+    network.mockResolvedValueOnce(Object.defineProperty(basic(HTML), "redirected", { value: true }));
+    await expect(start("1").install()).rejects.toThrow();
+    expect(cached()).toEqual([]);
+  });
+
+  it("오프라인 화면은 쿠키 없이, 브라우저 캐시를 거치지 않고 받는다", async () => {
+    await start("1").install();
+    expect(network.mock.calls[0]).toEqual(["/offline", { cache: "no-store", credentials: "omit" }]);
+  });
+
   it("관리자·API는 어떤 요청이든 가로채지 않는다", async () => {
     const sw = start("1");
     for (const path of ["/admin", "/admin/", "/admin/prices?x=1", "/api/v1/regions", "/api/v1/admin/me", "/api", "/%61dmin/prices", "//admin", "/ADMIN", "/%E0%A4%A"]) {
@@ -124,6 +135,11 @@ describe("서비스 워커", () => {
     network.mockResolvedValueOnce(basic("none", 404));
     expect((await sw.request(req("/_next/static/chunks/x.js")))!.status).toBe(404);
     expect(cached()).toEqual([]);
+    network.mockResolvedValueOnce(basic("일부", 206));
+    expect((await sw.request(req("/_next/static/chunks/x.js")))!.status).toBe(206);
+    network.mockResolvedValueOnce(new Response("다른 종류")); // type이 basic이 아님
+    expect(await (await sw.request(req("/_next/static/chunks/x.js")))!.text()).toBe("다른 종류");
+    expect(cached()).toEqual([]);
     await sw.request(req("/_next/static/chunks/x.js"));
     expect(cached()).toEqual(["/_next/static/chunks/x.js"]);
     offline();
@@ -140,4 +156,22 @@ describe("서비스 워커", () => {
     expect([...stores.keys()]).toEqual(["other-cache", "ddooby-static-2"]);
     expect(next.claim).toHaveBeenCalled();
   });
+});
+
+it("비상용 워커: 바로 넘겨받아 우리 캐시와 등록만 지우고 요청은 맡지 않는다", async () => {
+  const source = readFileSync(fileURLToPath(new URL("./off.js", import.meta.url)), "utf8");
+  const handlers: Record<string, (event: object) => void> = {};
+  const names = new Set(["ddooby-static-1", "ddooby-static-2", "other-cache"]);
+  const skipWaiting = vi.fn();
+  const unregister = vi.fn(async () => true);
+  const self = { skipWaiting, registration: { unregister }, addEventListener: (type: string, handler: (event: object) => void) => (handlers[type] = handler) };
+  runInNewContext(source, { self, caches: { keys: async () => [...names], delete: async (name: string) => names.delete(name) }, Promise });
+  handlers.install!({});
+  expect(skipWaiting).toHaveBeenCalled();
+  let work: Promise<unknown> = Promise.resolve();
+  handlers.activate!({ waitUntil: (p: Promise<unknown>) => (work = p) });
+  await work;
+  expect([...names]).toEqual(["other-cache"]);
+  expect(unregister).toHaveBeenCalled();
+  expect(handlers.fetch).toBeUndefined();
 });

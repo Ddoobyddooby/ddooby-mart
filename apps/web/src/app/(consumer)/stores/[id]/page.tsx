@@ -29,7 +29,7 @@ export default async function Page({ params, searchParams }: PageProps<"/stores/
       {region.kind === "error" ? (
         <RegionErrorState />
       ) : region.kind === "unsupported" ? (
-        <UnsupportedRegionState />
+        <UnsupportedRegionState code={region.code} />
       ) : result.kind === "error" ? (
         <div className="px-5 pt-8">
           <h1 className="sr-only">마트</h1>

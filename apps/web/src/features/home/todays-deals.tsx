@@ -6,14 +6,13 @@ import { useCallback } from "react";
 import { SectionError } from "@/components/state/section-states";
 import { OfferRow } from "@/features/deals/price-rows";
 import { kstDateOf } from "@/lib/admin/kst";
-import { createDealsFeed, fetchHomeDeals, type OfferPage } from "@/lib/consumer/deals";
+import { createDealsFeed, type OfferPage } from "@/lib/consumer/deals";
 import { cautionText } from "@/lib/consumer/offer-text";
 import type { FeedOptions } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
-import { savedHome } from "@/lib/offline/saved";
-import { saveOffline } from "@/lib/offline/store";
+import { loadHomeAndSave } from "@/lib/offline/load";
 
 /**
  * 가격은 서버 렌더 결과에 넣지 않고 화면이 열릴 때마다 브라우저가 읽는다. 서버 렌더에 넣으면 Next가
@@ -24,12 +23,7 @@ export function TodaysDeals({ regionCode, regionName }: { regionCode: string; re
     (on: Pick<FeedOptions<OfferPage>, "onState" | "onRegionGone">) =>
       createDealsFeed({
         ...on,
-        load: async (signal) => {
-          const askedAt = Date.now();
-          const result = await fetchHomeDeals(regionCode, { signal });
-          if (result.kind === "ok") void saveOffline(savedHome({ code: regionCode, name: regionName }, result.page, askedAt));
-          return result;
-        },
+        load: (signal) => loadHomeAndSave({ code: regionCode, name: regionName }, { signal }),
       }),
     [regionCode, regionName],
   );

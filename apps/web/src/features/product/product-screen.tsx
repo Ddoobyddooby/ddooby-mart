@@ -20,7 +20,6 @@ import { readProductPlace, saveProductPlace } from "@/lib/consumer/product-place
 import {
   TAB_IDS,
   firstTab,
-  loadProductPrices,
   missingText,
   tabCounts,
   valueText,
@@ -32,8 +31,7 @@ import { recordRecent } from "@/lib/consumer/recent";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
 import { formatDecimal } from "@/lib/money";
-import { savedProduct } from "@/lib/offline/saved";
-import { forgetOfflineProduct, saveOffline } from "@/lib/offline/store";
+import { loadProductAndSave } from "@/lib/offline/load";
 import { cn } from "@/lib/utils";
 
 const TAB_LABELS: Record<TabId, string> = { regular: "일반가", deals: "행사·조건부", others: "다른 상품" };
@@ -66,14 +64,8 @@ export function ProductScreen({ product, regionCode, regionName }: { product: Pr
 
   // 읽은 가격의 사본은 오프라인 화면만 쓴다. 이 화면은 저장한 가격을 읽지 않는다
   const load = useCallback(
-    async (signal: AbortSignal) => {
-      const askedAt = Date.now();
-      const result = await loadProductPrices(id, regionCode, { signal });
-      if (result.kind === "ok") void saveOffline(savedProduct(product, { code: regionCode, name: regionName }, result, askedAt));
-      else if (result.kind === "region-gone") void forgetOfflineProduct(id);
-      return result;
-    },
-    [id, product, regionCode, regionName],
+    (signal: AbortSignal) => loadProductAndSave(product, { code: regionCode, name: regionName }, { signal }),
+    [product, regionCode, regionName],
   );
   const create = useCallback(
     (on: Pick<FeedOptions<ProductPrices, TabId | null>, "onState" | "onRegionGone">) =>

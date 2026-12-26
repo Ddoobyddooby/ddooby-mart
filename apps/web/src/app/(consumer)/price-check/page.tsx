@@ -23,7 +23,7 @@ export default async function Page({ searchParams }: PageProps<"/price-check">) 
     return (
       <PageShell region={region}>
         <h1 className="sr-only">가격 체크</h1>
-        {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState />}
+        {region.kind === "error" ? <RegionErrorState /> : <UnsupportedRegionState code={region.code} />}
       </PageShell>
     );
   }
