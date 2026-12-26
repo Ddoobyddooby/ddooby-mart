@@ -19,4 +19,5 @@ export const POST = handle;
 export const PUT = handle;
 export const PATCH = handle;
 export const DELETE = handle;
+/** 받지 않는 방식이다(405). 내보내지 않으면 Next.js가 204로 답한다. */
 export const OPTIONS = handle;

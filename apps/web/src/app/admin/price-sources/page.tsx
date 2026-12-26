@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { isUuid } from "@/lib/admin/catalog";
 import { listAll } from "@/lib/admin/catalog-server";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { SOURCE_TYPES, SOURCE_TYPE_LABELS, type SourceType } from "@/lib/admin/prices";
 import { listAllSources } from "@/lib/admin/prices-server";
 

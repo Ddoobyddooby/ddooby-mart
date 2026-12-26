@@ -2,7 +2,7 @@ import { CircleAlert, CircleCheck, CircleHelp, CircleMinus, FlaskConical, Loader
 
 import { Facts } from "@/components/admin/operations/section-parts";
 import { Badge } from "@/components/admin/review/review-badge";
-import { formatKstDateTime, formatKstDay } from "@/lib/admin/kst";
+import { formatKstDateTime, formatKstDay } from "@/lib/kst";
 import { SOURCE_LABELS, countText, syncState, type SourceStatus, type SyncLog } from "@/lib/admin/operations";
 
 const SYNC_BADGE = {

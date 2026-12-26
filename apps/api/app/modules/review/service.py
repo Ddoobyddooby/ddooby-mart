@@ -426,6 +426,11 @@ def publish(
             promotion_id = repository.collection_promotion(
                 conn, source, body.promotion_title, valid_from, valid_until
             )
+            if promotion_id is None:
+                message = "같은 이름·기간의 비활성 행사가 있습니다."
+                raise price_service.invalid(
+                    [price_service.detail(["body", "promotion_title"], message, "inactive")]
+                )
         inserted: dict[uuid.UUID, tuple[int, Row]] = {}
         for index, item_id in enumerate(ids):
             row = rows[item_id]

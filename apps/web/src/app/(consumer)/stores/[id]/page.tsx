@@ -13,9 +13,14 @@ import { fetchStore, storeInRegion } from "@/lib/consumer/stores";
 
 const loadStore = cache((id: string) => fetchStore(id));
 
-export async function generateMetadata({ params }: PageProps<"/stores/[id]">): Promise<Metadata> {
-  const result = await loadStore((await params).id);
-  return { title: result.kind === "ok" ? result.store.name : "마트" };
+export async function generateMetadata({ params, searchParams }: PageProps<"/stores/[id]">): Promise<Metadata> {
+  const [region, found] = await Promise.all([loadRegionState(searchParams), loadStore((await params).id)]);
+  const shown = region.kind === "ok" ? storeInRegion(found, region.region.code) : found;
+  return {
+    title: found.kind === "ok" ? found.store.name : "마트",
+    // 없는 마트와 다른 지역의 마트만 색인에서 뺀다. 조회 실패는 있는 마트일 수 있다. loading.tsx 때문에 404로는 답할 수 없다
+    ...(shown.kind === "missing" && { robots: { index: false } }),
+  };
 }
 
 /** 이름·주소만 서버에서 읽는다. 할인과 일반가는 브라우저가 읽는다(T21 리뷰 S1-1). */

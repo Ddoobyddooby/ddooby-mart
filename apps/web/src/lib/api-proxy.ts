@@ -31,7 +31,8 @@ const FORWARD_RESPONSE_HEADERS = [
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const SEGMENT_PATTERN = /^[A-Za-z0-9._~!$&'()*+,;=:@-]+$/;
 
-export const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+export const SAFE_METHODS = new Set(["GET", "HEAD"]);
+/** API의 CORS 허용 메서드(apps/api/app/factory.py)와 같다. */
 export const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
 /**

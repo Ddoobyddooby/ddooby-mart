@@ -6,7 +6,7 @@ import { useRef, useState, useTransition } from "react";
 import { removeAppAction } from "@/app/admin/security-actions";
 import { ConfirmBox } from "@/components/admin/products/confirm-box";
 import { Button } from "@/components/ui/button";
-import { formatKstDay, kstDateOf } from "@/lib/admin/kst";
+import { formatKstDay, kstDateOf } from "@/lib/kst";
 import type { AuthApp } from "@/lib/admin/mfa";
 
 /** 등록한 인증 앱. 하나뿐이면 지우는 버튼 대신 이유를 적는다(서버도 거부한다). */

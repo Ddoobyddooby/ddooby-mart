@@ -232,7 +232,9 @@ def record_from_row(row: dict[str, Any]) -> PriceRecord:
 def load_comparison_input(
     conn: psycopg.Connection[Any], product_id: UUID, region_id: UUID, now: datetime
 ) -> ComparisonInput | None:
-    """기준 상품이 없으면 None. 지역이 없거나 마트가 없으면 기록이 빈 입력.
+    """테스트의 기준값 전용이다(앱은 product/price_loader.py를 쓴다).
+
+    기준 상품이 없으면 None. 지역이 없거나 마트가 없으면 기록이 빈 입력.
 
     now는 읽기 창의 기준이며 계산(`compare`)에 넘기는 now와 같아야 한다.
     """

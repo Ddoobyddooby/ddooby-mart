@@ -27,6 +27,7 @@ from tests.comparison.factories import N
 from tests.db.helpers import (
     Conn,
     World,
+    check_speed,
     insert,
     insert_many,
     price_values,
@@ -459,8 +460,8 @@ def test_query_count_and_speed(adb: Conn, aworld: World) -> None:
     full = checked(adb, w, "1000")
     full_ms = (time.perf_counter() - started) * 1000
     assert full.sample == "OK" and full.store_count == 5
-    print(f"price-check: empty {empty_ms:.1f}ms, {len(rows)} records {full_ms:.1f}ms")
-    assert empty_ms < 1000 and full_ms < 2000
+    check_speed(1000, price_check_empty=empty_ms)
+    check_speed(2000, price_check_full=full_ms)
 
 
 # ── HTTP ──

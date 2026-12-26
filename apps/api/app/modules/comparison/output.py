@@ -43,7 +43,7 @@ def _opt(value: Fraction | None, places: int) -> str | None:
 
 
 def group_output(result: ComparisonResult, group: GroupStats) -> dict[str, Any]:
-    """그룹 통계의 표시 형태(보완 3-9). 값은 모두 문자열."""
+    """그룹 통계의 표시 형태(보완 3-9). 값은 모두 문자열. 테스트의 기준값 전용이다."""
     reps = [result.record(i) for i in group.representatives]
     unit: dict[str, str | None] = (
         {"base_quantity": format(result.base_quantity, "f"), "base_unit": result.base_unit}

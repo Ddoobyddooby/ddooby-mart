@@ -3,6 +3,7 @@
 
 import secrets
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
@@ -382,6 +383,101 @@ def test_promotion_and_period(env: Env, catalog: Catalog) -> None:
     assert by_member["conditions"] == {"description": "회원"}
     assert (plain["valid_from"], plain["valid_until"], plain["promotion_id"]) == (None, None, None)
     assert {p["source_id"] for p in (promo, by_member, plain, again)} == {promo["source_id"]}
+
+
+def promotions(env: Env, cid: str) -> list[tuple[Any, ...]]:
+    return rows(
+        env,
+        "select pm.id, pm.active from app.promotions pm join app.price_sources ps"
+        " on ps.id = pm.source_id where ps.collection_id = %s order by pm.created_at, pm.id",
+        cid,
+    )
+
+
+def wait_blocked_by(env: Env, pid: int) -> None:
+    with env.migration_connect() as observer:
+        observer.autocommit = True
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if observer.execute(
+                "select 1 from pg_stat_activity where %s = any(pg_blocking_pids(pid))", (pid,)
+            ).fetchone():
+                return
+            time.sleep(0.01)
+    raise AssertionError("공개가 비활성화를 기다리지 않았다")
+
+
+def assert_inactive_promotion(r: httpx2.Response) -> None:
+    assert r.status_code == 422, r.text
+    (error,) = r.json()["error"]["details"]
+    assert (error["loc"], error["type"]) == (["body", "promotion_title"], "inactive")
+
+
+def test_inactive_promotion_is_not_recreated(env: Env, catalog: Catalog) -> None:
+    """꺼 둔 행사를 같은 이름의 새 활성 행사로 되살리지 않는다(2026-12-26 점검 S3-3)."""
+    cid, its = approved(
+        env,
+        catalog.ids["알파"],
+        *(item(price_type="PROMOTION", sale_price=price) for price in (4000, 3900, 3800, 3700)),
+        item(),
+    )
+    first, second, third, fourth, regular = its
+    ok(publish(env, cid, first, **PROMOTION))
+    ((hidden, _),) = promotions(env, cid)
+    run(env, "update app.promotions set active = false where id = %s", hidden)
+    key = f"t17:{secrets.token_hex(8)}"
+    # 함께 보낸 정상가도 공개하지 않는다
+    assert_inactive_promotion(publish(env, cid, second, regular, key=key, **PROMOTION))
+    assert promotions(env, cid) == [(hidden, False)] and published_count(env) == 1
+    # 이름이나 기간이 다르면 다른 행사다
+    ok(publish(env, cid, third, **{**PROMOTION, "ends_on": "2025-12-08"}))
+    assert [active for _, active in promotions(env, cid)] == [False, True]
+    # 다시 켜면 같은 요청이 그 행사에 붙는다
+    run(env, "update app.promotions set active = true where id = %s", hidden)
+    done = ok(publish(env, cid, second, regular, key=key, **PROMOTION))["items"]
+    assert ok(env.client.get(f"{PRICES}/{done[0]['price_id']}"))["promotion_id"] == str(hidden)
+    # 활성과 비활성이 함께 있으면 나중에 만든 것이라도 활성을 쓴다
+    run(env, "update app.promotions set active = false where id = %s", hidden)
+    ((twin,),) = rows(
+        env,
+        "insert into app.promotions (store_id, source_id, title, valid_from, valid_until)"
+        " select store_id, source_id, title, valid_from, valid_until from app.promotions"
+        " where id = %s returning id",
+        hidden,
+    )
+    (last,) = ok(publish(env, cid, fourth, **PROMOTION))["items"]
+    assert ok(env.client.get(f"{PRICES}/{last['price_id']}"))["promotion_id"] == str(twin)
+
+
+@pytest.mark.parametrize("commit", [True, False])
+def test_publish_waits_for_promotion_deactivation(env: Env, catalog: Catalog, commit: bool) -> None:
+    """비활성화가 먼저 행을 잡았으면 끝나기를 기다린 뒤 판정한다."""
+    cid, (first, second) = approved(
+        env,
+        catalog.ids["알파"],
+        item(price_type="PROMOTION", sale_price=4000),
+        item(price_type="PROMOTION", sale_price=3900),
+    )
+    ok(publish(env, cid, first, **PROMOTION))
+    ((promotion, _),) = promotions(env, cid)
+    results: list[httpx2.Response] = []
+    thread = threading.Thread(target=lambda: results.append(publish(env, cid, second, **PROMOTION)))
+    with env.migration_connect() as conn:
+        conn.execute("update app.promotions set active = false where id = %s", (promotion,))
+        thread.start()
+        wait_blocked_by(env, conn.info.backend_pid)
+        if commit:
+            conn.commit()
+        else:
+            conn.rollback()
+    thread.join(timeout=30)
+    (result,) = results
+    if commit:
+        assert_inactive_promotion(result)
+        assert promotions(env, cid) == [(promotion, False)] and published_count(env) == 1
+    else:
+        ok(result)
+        assert promotions(env, cid) == [(promotion, True)] and published_count(env) == 2
 
 
 # ═════════════════════════════ 학습 ═════════════════════════════

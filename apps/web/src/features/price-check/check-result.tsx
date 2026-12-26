@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { ProductLink } from "@/features/home/product-link";
 import { RowsNote, SectionHead } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { UNIT_LABELS, conditionText, openPeriodText, specText } from "@/lib/consumer/offer-text";
 import {
   checkTitle,

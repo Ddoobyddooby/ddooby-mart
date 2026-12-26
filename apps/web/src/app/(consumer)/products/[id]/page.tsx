@@ -16,7 +16,9 @@ const loadProduct = cache((id: string) => fetchProduct(id));
 
 export async function generateMetadata({ params }: PageProps<"/products/[id]">): Promise<Metadata> {
   const result = await loadProduct((await params).id);
-  return { title: result.kind === "ok" ? result.product.name : "상품" };
+  if (result.kind === "ok") return { title: result.product.name };
+  // 없는 상품만 색인에서 뺀다. 조회 실패는 있는 상품일 수 있다. loading.tsx 때문에 404로는 답할 수 없다
+  return { title: "상품", ...(result.kind === "missing" && { robots: { index: false } }) };
 }
 
 /** 이름·규격만 서버에서 읽는다. 가격을 넣으면 뒤로 가기에서 철회된 가격이 되살아난다(T21 리뷰 S1-1). */

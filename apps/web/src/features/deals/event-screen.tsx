@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ChevronRight, Store as StoreIcon } from "lucide-react";
 import { useMemo } from "react";
+import { NoIndex } from "@/components/state/no-index";
 import { Button } from "@/components/ui/button";
 import { DetailLink } from "@/features/deals/detail-link";
 import { PriceListBody } from "@/features/deals/price-list-body";
@@ -21,6 +22,7 @@ export function EventScreen({ id, regionCode }: { id: string; regionCode: string
   if (state.kind === "error" && state.rejected) {
     return (
       <section role="alert" className="px-5 pt-20 pb-12 text-center">
+        <NoIndex />
         <h1 className="text-[22px] font-bold">끝났거나 볼 수 없는 행사예요</h1>
         <p className="mt-2 mb-6 text-sm text-muted-foreground">지금 진행 중인 다른 할인을 확인해 보세요.</p>
         <Button asChild size="lg">

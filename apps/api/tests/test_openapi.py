@@ -64,6 +64,9 @@ def test_cors_preflight_allows_configured_origin_only() -> None:
 
     assert allowed.status_code == 200
     assert allowed.headers.get("access-control-allow-origin") == "http://127.0.0.1:3000"
+    # 웹 프록시가 넘기는 메서드와 같다(가림 저장이 PUT)
+    methods = {m.strip() for m in allowed.headers["access-control-allow-methods"].split(",")}
+    assert methods == {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}
     # preflight는 CORS 프로토콜 응답이라 공통 오류 모양을 쓰지 않는다(contract.md 2절 예외).
     # 대신 요청 ID는 허용·거절 모두 붙는다.
     assert allowed.headers["X-Request-ID"]

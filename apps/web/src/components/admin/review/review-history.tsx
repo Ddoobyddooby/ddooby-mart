@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowRight, ChevronDown, ChevronUp, History, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { adminLoginHref } from "@/lib/admin/redirect";
 import { createReviewApi } from "@/lib/admin/review-client";
 import { EMPTY_HISTORY, actionText, changesOf, createHistoryFeed, targetText, type HistoryState, type ReviewLog } from "@/lib/admin/review-log";

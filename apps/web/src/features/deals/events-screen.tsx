@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ListedOffer } from "@/features/deals/listed-offer";
 import { PriceListBody } from "@/features/deals/price-list-body";
 import { usePriceList } from "@/features/deals/use-price-list";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { STORE_PARAM, eventsHref, eventsPlace } from "@/lib/consumer/events";
 import { NO_GUARANTEE, cautionText } from "@/lib/consumer/offer-text";
 import { offerList } from "@/lib/consumer/price-list";

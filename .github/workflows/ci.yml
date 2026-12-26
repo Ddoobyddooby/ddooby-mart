@@ -146,6 +146,8 @@ jobs:
       - name: pytest (DB·Auth 포함, 건너뜀 금지)
         env:
           CI_FORBID_SKIPS: "1"
+          # 속도 테스트의 시간 상한을 강제한다(tests/db/helpers.py check_speed). GitHub 기본값이지만 드러내 적는다
+          CI: "true"
         run: uv --directory apps/api run --locked pytest
       - name: Stop local Supabase
         if: always()

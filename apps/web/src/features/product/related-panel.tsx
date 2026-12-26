@@ -6,7 +6,7 @@ import { WonAmount } from "@/components/money/won";
 import { Button } from "@/components/ui/button";
 import { ProductLink } from "@/features/home/product-link";
 import { RowsNote, SectionHead } from "@/features/product/price-panels";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { SOURCE_LABELS, productText, specText } from "@/lib/consumer/offer-text";
 import { backThrough } from "@/lib/consumer/product-place";
 import { differsText, lowestText, valueText, type Basis, type ProductPrices, type Related, type RelatedItem } from "@/lib/consumer/product-prices";

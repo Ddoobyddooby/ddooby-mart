@@ -1,7 +1,7 @@
 import { CalendarClock, CircleHelp } from "lucide-react";
 
 import { StatusBadge } from "@/components/admin/catalog/status-badge";
-import { formatPeriod } from "@/lib/admin/kst";
+import { formatPeriod } from "@/lib/kst";
 import type { Promotion } from "@/lib/admin/prices";
 
 /** 기간 모름 행사 표시(글자·아이콘, 색만으로 구분하지 않음). */

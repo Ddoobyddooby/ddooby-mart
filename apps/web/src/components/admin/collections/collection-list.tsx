@@ -9,7 +9,7 @@ import { CollectionStatusBadge, CollectionTypeTag } from "@/components/admin/col
 import { Button } from "@/components/ui/button";
 import type { CollectionPage } from "@/lib/admin/collections";
 import type { CollectionListQuery } from "@/lib/admin/collections-server";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { mergeById } from "@/lib/admin/list-state";
 
 /** 수집 목록 + '더 보기'(만든 시각 최신순, contract 5.5.2). 이어 올리기·취소는 상세에서 한다. */

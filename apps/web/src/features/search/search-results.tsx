@@ -8,7 +8,7 @@ import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
 import { ProductLink } from "@/features/home/product-link";
 import { RESULTS_HEADING_ID, openSearch } from "@/lib/consumer/open-search";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { SOURCE_LABELS, productText, unitPriceText } from "@/lib/consumer/offer-text";
 import type { FeedOptions } from "@/lib/consumer/price-feed";
 import {

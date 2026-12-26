@@ -4,7 +4,7 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
-import { isValidDate, kstDateOf, kstEndAfterLastDay } from "@/lib/admin/kst";
+import { isValidDate, kstDateOf, kstEndAfterLastDay } from "@/lib/kst";
 import { validTerms } from "@/lib/consumer/deals";
 import { SOURCE_LABELS, UNIT_LABELS, conditionText, openPeriodText, specText, unitPriceText } from "@/lib/consumer/offer-text";
 import type { FeedResult, FeedState } from "@/lib/consumer/price-feed";

@@ -9,7 +9,7 @@ import { PriceForm } from "@/components/admin/prices/price-form";
 import { loadProductSpecAction, loadStoreContextAction } from "@/app/admin/price-actions";
 import { isUuid } from "@/lib/admin/catalog";
 import { listAll } from "@/lib/admin/catalog-server";
-import { kstLocalNow } from "@/lib/admin/kst";
+import { kstLocalNow } from "@/lib/kst";
 
 export const metadata: Metadata = { title: "가격 입력" };
 

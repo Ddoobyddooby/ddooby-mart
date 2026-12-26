@@ -55,12 +55,12 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T06 이후 DB 변수 없이 235 통과 · 651 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0. DB·Storage·Auth 변수가 없으면 그 테스트는 건너뛴다(아래) |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버. 포트를 안 주면 uvicorn 기본 `:8000`, 탭별 포트는 `pnpm api:dev --port 8002`(스크립트에 `--port`가 없어 인자가 하나만 들어간다, T05 리뷰 S3-6) | `/health/live` 200 확인 |
 
 - 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
-  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
+  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest`. 테스트 수는 계속 늘어 여기 적지 않는다
 - `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`. T04부터는 아래 API 로그인 역할로 접속한다.
 - 루트 `pnpm lint`/`typecheck`/`test`/`build`(pnpm -r)는 JS workspace(apps/web·packages/api-client)만 돈다. apps/api는 `pnpm api:*`로 따로 돌린다(T10 결정). 둘을 한 번에 보려면 `pnpm check`(정적 검사, 아래 "계약·CI")를 쓰고, DB·Auth 포함 API 테스트는 `pnpm api:test`에 TEST_* 변수를 주거나 CI `api-db` 잡이 맡는다.
 
@@ -113,7 +113,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 pnpm api:check
 ```
-→ 626 통과(DB 테스트 467 포함, 리뷰 2차 수정 후), 두 번 연속 실행해도 같은 결과, 실행 뒤 `app` 표 행 수 0·테스트 역할 0개.
+→ 두 번 연속 실행해도 같은 결과여야 하고, 실행 뒤에는 `app` 표 행 수 0·테스트 역할 0개.
 
 - API 실행 역할 검증은 **실제 로그인**으로 한다. 테스트 세션이 시작될 때 `postgres`로 임의 이름(`ddooby_api_test_*`)·임의 비밀번호의 로그인 역할을 만들어 `app_api`를 주고, 끝나면 지운다
 - 데이터는 테스트마다 트랜잭션 롤백. 동시성 테스트(X1~X4)만 커밋하고 끝에 자기 행을 지운다. 시드에 기대지 않는다
@@ -180,7 +180,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 ```
-→ 1143 통과·건너뜀 0(2026-12-12 T07 수정 4차 후, 세 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, 임시 DB(`ddooby_t0*_upgrade_*`) 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 237 통과 · 906 건너뜀.
+→ 변수 4개가 모두 있으면 건너뜀 0이어야 한다. 하나라도 없으면 그 테스트와 선언 오류 관측 검사(`test_zz_declared_responses.py`)를 건너뛴다. 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, 임시 DB(`ddooby_t0*_upgrade_*`) 0개, `app`에는 seed(지역 1·카테고리 8)만.
 
 ### 배포 점검 목록 — 운영 Auth (T05 리뷰 S2-2·S3-5·S3-7)
 
@@ -228,6 +228,7 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 | `e2e` | `pnpm e2e:typecheck` → Chromium 설치 → `pnpm test:e2e`(아래 "브라우저 자동 테스트") | 같은 명령 |
 | `api-db` | 로컬 Supabase를 띄워(realtime·imgproxy·mailpit·postgres-meta·studio·edge-runtime·logflare·vector·supavisor 제외, migration·seed 자동 적용) DB·Auth 포함 pytest 전체. 키는 `supabase status -o env`에서 읽어 `::add-mask::` 뒤 TEST_* 변수로 넘기고, 시작 출력(키가 찍힌다)은 로그에 남기지 않는다. `CI_FORBID_SKIPS=1`이라 **건너뛴 테스트가 1건이라도 있으면 실패** | 아래 "DB 테스트"처럼 TEST_* 변수 4개를 주고 `CI_FORBID_SKIPS=1 pnpm api:test` |
 
+- 속도 테스트의 시간 상한은 `CI=true`(GitHub Actions 기본값)일 때만 강제한다(`tests/db/helpers.py`의 `check_speed`). 로컬은 시간을 출력만 하고 쿼리 수와 결과를 본다(2026-12-26 점검 S3-6). 로컬에서도 강제하려면 `CI=true`를 준다
 - `CI_FORBID_SKIPS=1`은 `apps/api/tests/conftest.py` 훅이 본다. 건너뛴 테스트(수집 단계 skip 포함, xfail 제외)가 있으면 종료 코드를 실패로 바꾸고 이유를 출력한다. 변수가 없으면(로컬 기본) 지금처럼 건너뛰고 통과한다
 - CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
 

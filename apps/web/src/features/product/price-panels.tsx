@@ -1,7 +1,7 @@
 import { ChevronRight, ReceiptText } from "lucide-react";
 import { WonAmount } from "@/components/money/won";
 import { DetailLink } from "@/features/deals/detail-link";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { storeHref } from "@/lib/consumer/events";
 import { SOURCE_LABELS, conditionText, openPeriodText, specText } from "@/lib/consumer/offer-text";
 import type { Product } from "@/lib/consumer/product";
