@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const createServerClient = vi.hoisted(() => vi.fn(() => ({ auth: { getSession: vi.fn().mockResolvedValue({}) } })));
 vi.mock("@supabase/ssr", () => ({ createServerClient }));
-vi.mock("@/lib/env", () => ({ getSupabasePublicEnv: () => ({ url: "http://supabase.test", publishableKey: "pk" }) }));
+vi.mock("@/lib/env", () => ({ getSupabaseEnv: () => ({ url: "http://supabase.test", publishableKey: "pk" }) }));
 
 import { config, proxy } from "./proxy";
 

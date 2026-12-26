@@ -130,7 +130,7 @@ pnpm api:check
 
 ### 관리자 인증 (T05, 2026-12-11 macOS arm64 확인)
 
-규칙은 [API 계약 5절](api/contract.md). 로컬 Supabase 설정(`supabase/config.jsonc`): 공개 가입 끔(`auth.enable_signup = false`), 비밀번호 최소 12자.
+규칙은 [API 계약 5절](api/contract.md). 로컬 Supabase 설정(`supabase/config.jsonc`): 공개 가입 끔(`auth.enable_signup = false`), 비밀번호 최소 12자, TOTP 등록·확인 켬, access token 900초(T05-F).
 
 **Auth 설정을 바꿨을 때 — 로컬 Supabase 재시작** (공유 DB라 다른 탭도 끊긴다. 직전·직후 claude-main에 알린다)
 
@@ -138,7 +138,7 @@ pnpm api:check
 pnpm db:stop     # 기본으로 데이터 볼륨을 보존한다(--no-backup 쓰지 않는다)
 pnpm db:start
 ```
-확인: `curl -s http://127.0.0.1:54321/auth/v1/settings -H "apikey: <PUBLISHABLE_KEY>"`의 `disable_signup`이 `true`. 2026-12-11 재시작 뒤 migration·`app_api` 역할·데이터 유지 확인.
+확인: `curl -s http://127.0.0.1:54321/auth/v1/settings -H "apikey: <PUBLISHABLE_KEY>"`의 `disable_signup`이 `true`. TOTP·토큰 수명은 `docker exec supabase_auth_ddooby-mart printenv GOTRUE_MFA_TOTP_ENROLL_ENABLED GOTRUE_MFA_TOTP_VERIFY_ENABLED GOTRUE_JWT_EXP`가 `true`·`true`·`900`. 2026-12-11 재시작 뒤 migration·`app_api` 역할·데이터 유지 확인.
 
 **첫 관리자 만들기** (서버 전용. 공개 가입이 꺼져 있어 이 방법뿐이다)
 
@@ -151,15 +151,27 @@ pnpm admin:create --email admin@example.com --display-name "운영자"
 - Admin API로 이메일 확인된 Auth 사용자를 만들고 `app.admin_users`에 넣는다. 표 추가가 실패하면 만든 Auth 사용자를 지운다
 - 비밀번호는 인자로 받지 않는다. 자동화에서는 `--password-stdin`(표준 입력 첫 줄)
 - `ADMIN_SETUP_DATABASE_URL`은 이 스크립트만 쓴다. **운영 API 서버 환경변수에는 넣지 않는다**(API 실행 역할은 `admin_users` 쓰기 권한이 없다)
-- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크). **계정 즉시 차단은 이 방법뿐이다** — 로그아웃해도 이미 발급된 access token은 만료(최대 1시간)까지 유효하지만, 비활성화는 다음 요청부터 403이다
+- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크). **계정 즉시 차단은 이 방법뿐이다** — 로그아웃해도 이미 발급된 access token은 만료(최대 15분)까지 유효하지만, 비활성화는 다음 요청부터 403이다
 - 스크립트가 `admin_users` 추가에 실패하고 Auth 사용자 삭제까지 실패하면, 남은 `user_id`와 정리 방법을 출력하고 종료 코드 1로 끝난다(T05 리뷰 S3-4)
+
+**2단계 인증 초기화** (T05-F, 인증 앱을 모두 잃어버렸을 때. 서버 전용)
+
+```bash
+pnpm admin:reset-mfa --email admin@example.com
+```
+- `ADMIN_SETUP_DATABASE_URL`(소유자 연결)만 쓴다. 관리자 한 명의 인증 앱과 세션을 **한 트랜잭션**에서 지운다. 실패하면 아무것도 바뀌지 않고 종료 코드 1이다. 여러 번 실행해도 안전하다
+- Supabase Admin API를 쓰지 않는 이유: 사용자 id로 세션을 끝내는 호출이 없고, 인증 앱만 지우면 기존 세션이 `aal1`로 계속 갱신된다(2026-12-26 로컬 실측). 대신 Supabase가 관리하는 `auth.mfa_factors`·`auth.sessions`에 기댄다. Supabase를 올린 뒤에는 `tests/db/test_admin_auth.py`로 확인한다
+- 초기화한 계정은 **비밀번호만으로 새 인증 앱을 등록할 수 있다**. 비밀번호 유출이 의심되면 비밀번호도 바꾼다. 이미 발급된 access token은 최대 15분 유효하므로 즉시 막으려면 `admin_users.active = false`
+
+**로그인 시도 제한** (T05-F, [계약 5.21절](api/contract.md)): `INTERNAL_API_KEY`를 `apps/api/.env`와 `apps/web/.env.local`에 같은 값으로 둔다(32자 이상, `openssl rand -hex 32`). 없거나 짧으면 API 내부 경로가 503이고 웹 로그인이 진행되지 않는다. 키를 바꾸면 저장된 해시와 이어지지 않아 시도 횟수가 처음부터 다시 센다. 로컬 잠금을 풀려면 소유자 연결로 `delete from app.login_attempts`.
 
 **인증 테스트**
 
 | 테스트 | 필요 변수 | 내용 |
 |---|---|---|
 | `tests/test_security.py`, `tests/test_admin_me.py`, `tests/test_create_admin.py` | 없음 | 로컬 생성 키로 JWT·JWKS 캐시·`/admin/me` 401/403/503 |
-| `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인 → 200, 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
+| `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인·TOTP 등록과 확인 → 200, 비밀번호만 통과한 세션 403 `MFA_REQUIRED`, 갱신 뒤 aal2 유지, aal1에서 앱 등록·삭제 거부, 예비 앱, 초기화와 실패 시 되돌리기(T05-F). TOTP가 켜진 스택이 필요하다. 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
+| `tests/test_login_attempt_api.py`, `tests/test_reset_admin_mfa.py`, `tests/db/test_login_attempts.py` (T05-F) | DB 테스트만 `TEST_DATABASE_URL` | 내부 키 401·503, 422에 입력값 미포함, 이메일·IP 묶기, 한도·대기 시간·해제·동시 요청·교착·정리, 해시만 저장 |
 | `tests/db/test_collection_api.py`, `tests/db/test_collection_storage_privacy.py` (T11) | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_SECRET_KEY`(권한 테스트는 `TEST_SUPABASE_PUBLISHABLE_KEY`도) | 실제 로컬 Storage로 서명 업로드·검증·확정·취소·바이트 조회, 형식 위장·잘림·압축 폭탄·HEIC·회전·GPS·15MiB·10장·중복·Storage 장애·실패 순서별 잔여물. 버킷 비공개(키 없음·publishable·로그인 사용자 거부). 만든 수집 행·Storage 객체는 끝에 지운다 |
 | `tests/test_collection_storage_stream.py` (T11 리뷰 1차) | 없음 | Storage 응답·클라이언트 소유권: 정상 끝·클라이언트 끊김·Storage 중간 끊김·오류 본문 읽기 실패에서 닫힘과 503 매핑(MockTransport) |
 
@@ -181,10 +193,13 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | JWT 서명 키 | 비대칭(ES256 또는 RS256), JWKS에 `kid`·`alg` 있음 | 레거시 HS256이면 모든 관리자 요청 401(안전한 쪽 실패) |
 | `SUPABASE_JWT_ISSUER` | 운영 토큰의 `iss`와 정확히 같음(`https://<project>.supabase.co/auth/v1`) | 모든 관리자 요청 401 |
 | `SUPABASE_JWT_AUDIENCE` | `authenticated` | 모든 관리자 요청 401 |
-| access token 수명 | 기본 3600초. 줄일지(예: 10~15분)는 2단계 인증 작업과 함께 결정 | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
-| 로그인 시도 제한 | 웹 서버 IP 하나에 걸리지 않게 앱 수준 제한·CAPTCHA·2단계 인증 중 하나 이상(리뷰 S2-2, 웹 담당) | 무차별 대입 억제 약함, 한 사람이 관리자 로그인 전체를 429로 막을 수 있음 |
+| access token 수명 | 900초(T05-F) | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
+| 로그인 시도 제한 | `INTERNAL_API_KEY`가 웹·API 서버에 같은 값(32자 이상, 로컬과 다른 값) | 503으로 관리자 로그인 불가(안전한 쪽 실패) |
+| `CLIENT_IP_HEADER` | 배포 플랫폼이 **덮어쓰는** 헤더 하나(웹 서버) | 비우면 모두 한 위치로 세어 20번 실패로 전체 로그인이 막힘. 사용자가 보낸 값이 통과하는 헤더면 한도 우회 |
+| Supabase 로그인·MFA 한도 | 대시보드 값 확인. MFA 등록·확인은 공식 문서상 IP당 분당 15회(버스트 30, 변경 불가). 웹 서버가 부르므로 서버 IP 하나로 센다. 로컬에는 IP 제한이 걸리지 않아 실측하지 못했다 | 한 사람이 웹 서버의 한도를 소진. 비밀번호가 유출되면 공개 키로 Auth를 직접 불러 숫자를 추측할 수 있음 |
 | `ADMIN_SETUP_DATABASE_URL` | 운영 API 서버 환경변수에 **없음** | API 프로세스가 소유자 연결 정보를 가짐 |
-| 2단계 인증 | 공개 전 별도 작업. 붙이면 API가 `aal` claim(`aal2`)을 검사해야 한다 | — |
+| 2단계 인증 | TOTP 등록·확인 켜짐. 새 로그인 토큰의 `aal`이 `aal1`, 숫자 확인 뒤 `aal2` | 꺼져 있으면 관리자 전원 403 `MFA_REQUIRED`(안전한 쪽 실패) |
+| `pnpm admin:reset-mfa` | 운영 소유자 연결로 `auth.sessions`·`auth.mfa_factors` 삭제 권한 확인(로컬만 확인함) | 인증 앱을 잃었을 때 초기화 실패 |
 
 ### 계약·CI (T10, 2026-12-13)
 
@@ -195,7 +210,7 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | `pnpm api:openapi` | `create_app().openapi()`를 키 정렬·2칸 들여쓰기 JSON으로 `packages/api-client/openapi.json`에 쓴다. 환경변수·`.env`를 열지도 않아(`Settings.model_construct()`, 기본값만) 비밀값·호스트 주소가 들어가지 않고 어디서 돌려도 같다. UTF-8·LF 바이트로 쓴다 | 직접 부를 일은 드물다(아래 api:generate가 부른다) |
 | `pnpm api:generate` | api:openapi + `src/schema.ts` 생성 | **API의 경로·요청·응답 모델을 바꿨으면 같은 커밋에서** |
 | `pnpm contract:check` | api:generate 뒤 `packages/api-client`의 작업 트리나 스테이징이 **커밋(HEAD)**과 다르면(수정·새 파일·스테이징만 한 것) 실패하고 고치는 법을 출력 | API 변경을 커밋한 뒤·push 전, CI `contract` |
-| `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |
+| `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + e2e:typecheck + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |
 
 **커밋 전에는 contract:check가 실패하는 게 정상이다** — HEAD와 비교하기 때문이다. 생성 결과를 커밋한 뒤 다시 확인한다.
 
@@ -210,12 +225,46 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 | `web` | `pnpm install --frozen-lockfile` → 루트 lint·typecheck·test·build | `pnpm lint` 등 같은 명령. lockfile 오류면 `pnpm install` 후 `pnpm-lock.yaml` 커밋 |
 | `api-static` | `uv sync --locked` → ruff check·ruff format --check·pyright | `pnpm api:lint`·`pnpm api:format`·`pnpm api:typecheck` |
 | `contract` | `pnpm contract:check` | `pnpm api:generate` 후 diff 검토·커밋 |
+| `e2e` | `pnpm e2e:typecheck` → Chromium 설치 → `pnpm test:e2e`(아래 "브라우저 자동 테스트") | 같은 명령 |
 | `api-db` | 로컬 Supabase를 띄워(realtime·imgproxy·mailpit·postgres-meta·studio·edge-runtime·logflare·vector·supavisor 제외, migration·seed 자동 적용) DB·Auth 포함 pytest 전체. 키는 `supabase status -o env`에서 읽어 `::add-mask::` 뒤 TEST_* 변수로 넘기고, 시작 출력(키가 찍힌다)은 로그에 남기지 않는다. `CI_FORBID_SKIPS=1`이라 **건너뛴 테스트가 1건이라도 있으면 실패** | 아래 "DB 테스트"처럼 TEST_* 변수 4개를 주고 `CI_FORBID_SKIPS=1 pnpm api:test` |
 
 - 속도 테스트의 시간 상한은 `CI=true`(GitHub Actions 기본값)일 때만 강제한다(`tests/db/helpers.py`의 `check_speed`). 로컬은 시간을 출력만 하고 쿼리 수와 결과를 본다(2026-12-26 점검 S3-6). 로컬에서도 강제하려면 `CI=true`를 준다
 - `CI_FORBID_SKIPS=1`은 `apps/api/tests/conftest.py` 훅이 본다. 건너뛴 테스트(수집 단계 skip 포함, xfail 제외)가 있으면 종료 코드를 실패로 바꾸고 이유를 출력한다. 변수가 없으면(로컬 기본) 지금처럼 건너뛰고 통과한다
 - CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
-- Playwright E2E(`pnpm test:e2e`)는 아직 없다(T10 이후)
+
+### 브라우저 자동 테스트 (T31-A, 2026-12-26 macOS arm64 확인)
+
+```bash
+pnpm exec playwright install --only-shell chromium   # 처음 한 번. --headed·--debug를 쓰려면 --only-shell을 뺀다
+pnpm test:e2e                                        # 전체
+pnpm test:e2e admin-price --headed                   # 뒤의 인자는 Playwright에 넘긴다(파일 이름, -g 제목 등)
+```
+
+`tests/e2e/run.ts`가 실행마다 새 Supabase(프로젝트 `ddooby-mart-e2e-<8자리>`)·API·운영 빌드 웹을 띄우고, 끝나거나 Ctrl+C를 누르면 자기가 띄운 것만 지운다. Docker가 켜져 있어야 한다.
+
+- **공유 DB에 붙지 않는다**: 포트는 20000~29999에서 비어 있는 묶음을 고르고, 주소가 `127.0.0.1`의 이 범위가 아니거나 프로젝트 이름이 다르면 시작하지 않는다. 셸의 `DATABASE_URL`·`SUPABASE_*`와 `apps/api/.env`는 읽지 않는다. `apps/web/.env.local`의 값은 실행기가 정한 값으로 덮는다
+- **`apps/web/.next`를 새로 빌드한다.** 같은 폴더에서 `web:start`를 켜 두었으면 먼저 끈다. E2E 뒤에 `web:start`를 쓰려면 `pnpm web:build`부터 한다(이미 지운 격리 Supabase 주소로 빌드되어 있다). 같은 폴더에서 E2E를 둘 이상 동시에 돌리지 않는다
+- **실패 자료**: 오류, 실패한 순간의 화면(글자), API·웹 로그를 비밀값을 가려 출력한다. 캡처·영상·trace에는 비밀번호·인증 앱 키·세션이 그대로 담겨 만들지 않는다(`--trace`·`--output`·`--reporter`는 거부). 비밀값을 새로 만들면 화면에 넣거나 읽기 전에 `hide()`로 등록한다
+- 강제 종료(kill -9)로 남았으면 `docker ps --filter name=ddooby-mart-e2e-`에서 이름을 보고 `pnpm exec supabase stop --project-id <이름> --no-backup`
+
+**테스트 더하기**: `tests/e2e/<이름>.spec.ts`에서 `support/fixtures.ts`의 `test`를 쓴다.
+
+```ts
+import { expect, test } from "./support/fixtures.ts";
+
+test("수집을 올린다", async ({ adminPage, shop }) => {
+  await adminPage.goto("/admin/collections/new"); // 2단계 로그인까지 마친 관리자
+  // shop.region · shop.store · shop.product: 연결된 지역·마트·상품(가격 없음)
+});
+```
+
+- `adminPage`·`shop`은 한 번 만들어 여러 테스트가 함께 쓴다(테스트가 실패하면 새로 만든다). 함께 쓰는 자료를 비활성화하거나 `adminPage`에서 로그아웃하지 않는다. 바꿔야 하면 `registerShop`·`createAdmin`으로 자기 것을 만든다
+- 로그인 실패는 비밀번호·숫자마다 **전체 20번**(15분)이 한도다(IP가 하나로 세어진다). 지금 비밀번호 7번, 숫자 5번을 쓴다
+- 인증 앱 숫자는 `freshCode()`로 만든다. 이미 낸 숫자를 다시 내지 않으며, 같은 관리자가 30초 안에 세 번째 로그인(인증 앱 등록 포함)을 하면 최대 32초 기다린다
+- 소비자 화면은 `support/consumer.ts`의 `asConsumer`·`expectNoConsumerPrice`로 본다
+- 사진은 테스트가 그린 합성 이미지만 쓴다(`admin-intake.spec.ts`의 `drawReceipt`). 실제 전단지·영수증을 넣지 않는다. 추출은 API 요청 안에서 mock으로 끝나 따로 띄우는 worker가 없다. 가격을 공개하는 테스트는 함께 쓰는 `shop` 대신 `registerShop`으로 자기 것을 만든다
+- 고정 시간 대기와 `retries`를 쓰지 않는다. 화면이 막 뜬 직후에는 스크립트가 붙기 전이라 클릭과 입력이 사라질 수 있으니 `shop.ts`의 `open()`처럼 결과가 보일 때까지 기다린다
+- 선택자는 역할과 이름을 쓴다. 제품 코드에 테스트용 속성을 넣지 않는다
 
 ### 추출 평가 (T20, 2026-12-22)
 
@@ -320,7 +369,7 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 - 로컬 DB는 Docker 안 Supabase다. 운영 DB에는 `db:reset`·테스트를 하지 않는다 (`db:reset`은 `--local` 고정).
 - 운영·Preview 키는 Git에 넣지 않는다 (`.gitignore`, `.env.example`만 추적). 저장 위치: web은 Vercel 환경변수, api는 Render 환경변수 (배포 시 확정).
 - 로컬 앱 키는 앱별 파일에만 둔다: `apps/web/.env.local`, `apps/api/.env`. **셸에 export하거나 루트·`supabase/`의 `.env`에 두지 않는다** — Supabase CLI가 그 값을 읽는다.
-- web(T05): `NEXT_PUBLIC_SUPABASE_URL`·`NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`(공개 값, `next build` 때 번들에 들어가므로 바꾸면 다시 빌드)와 서버 전용 `API_BASE_URL`(같은 출처 프록시 `/api/v1/*`와 관리자 확인이 부르는 FastAPI 주소, 탭별 API 포트로 맞춘다). secret key는 web에 두지 않는다.
+- web(T05): `NEXT_PUBLIC_SUPABASE_URL`(공개 값, `next build` 때 번들에 들어가므로 바꾸면 다시 빌드)과 서버 전용 `SUPABASE_PUBLISHABLE_KEY`(`db:status`의 `PUBLISHABLE_KEY`. T05-F에서 `NEXT_PUBLIC_`을 뗐고 옛 이름은 읽지 않으므로 각자 `.env.local`의 이름을 바꾼다)·`INTERNAL_API_KEY`·`CLIENT_IP_HEADER`·`API_BASE_URL`(같은 출처 프록시 `/api/v1/*`와 관리자 확인이 부르는 FastAPI 주소, 탭별 API 포트로 맞춘다). secret key는 web에 두지 않는다.
 - 로컬 Studio의 AI 기능(`studio.openai_api_key`)은 쓰지 않는다. 앱의 `OPENAI_API_KEY`가 Studio 컨테이너로 넘어가 청구될 수 있어서 설정에서 뺐다 (T01 리뷰 S2).
 - **결정(2026-12-10, 사용자)**: 로컬 Supabase **하나를 worktree들이 공유**한다 (고정 포트, 한 번에 하나만 실행).
   DB 작업이 겹치기 시작하는 T04에서 다시 판단한다. 대안: Supabase CLI 3.6의 실험 기능(worktree마다 별도 스택).

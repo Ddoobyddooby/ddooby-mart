@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     supabase_jwt_issuer: str | None = None
     supabase_jwt_audience: str | None = None
 
+    # 웹 서버만 부르는 내부 경로의 공유 키(T05-F, 32자 이상). 이메일·IP HMAC 키로도 쓴다.
+    # 없거나 짧으면 내부 경로가 503이고 웹은 로그인을 진행하지 않는다
+    internal_api_key: SecretStr | None = None
+
     # AI 추출(T13). 기본 disabled(추출 요청은 503 AI_UNAVAILABLE). 테스트·로컬은 mock을 명시한다.
     # 실제 OpenAI 호출은 "openai"일 때만. 키는 서버 인증 헤더에만 쓴다.
     # 대체 모델은 구조 오류일 때만 1회(contract 5.7)

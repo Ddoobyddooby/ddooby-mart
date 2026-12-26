@@ -17,7 +17,7 @@ import { COLLECTION_TYPE_LABELS, storageOriginOf, type CollectionStatus } from "
 import { getCollection, getExtraction, getMatches } from "@/lib/admin/collections-server";
 import type { AdminCollection } from "@/lib/admin/collections-types";
 import { formatKstDateTime } from "@/lib/kst";
-import { getSupabasePublicEnv } from "@/lib/env";
+import { getSupabaseEnv } from "@/lib/env";
 
 export const metadata: Metadata = { title: "수집 상세" };
 
@@ -74,7 +74,7 @@ export default async function CollectionDetailPage({ params, searchParams }: Pag
         </header>
 
         {collection.status === "UPLOADING" ? (
-          <ResumeUploader key={collection.updated_at} collection={collection} storageOrigin={storageOriginOf(getSupabasePublicEnv()?.url)} />
+          <ResumeUploader key={collection.updated_at} collection={collection} storageOrigin={storageOriginOf(getSupabaseEnv()?.url)} />
         ) : collection.status === "CANCELLED" ? (
           <CancelledNotice collectionId={collection.id} result={cancelledResult} />
         ) : (

@@ -5,6 +5,7 @@ import {
   buildUpstreamHeaders,
   buildUpstreamUrl,
   isAdminPath,
+  isInternalPath,
   isSameOriginRequest,
   proxyErrorResponse,
   readBodyWithLimit,
@@ -42,6 +43,30 @@ describe("buildUpstreamUrl", () => {
     "/api/v1/a b",
   ])("거부: %s", (pathname) => {
     expect(buildUpstreamUrl(BASE, pathname, "")).toBeNull();
+  });
+});
+
+describe("isInternalPath", () => {
+  it.each([
+    "/api/v1/internal",
+    "/api/v1/internal/",
+    "/api/v1/internal/login-attempts",
+    "/api/v1/INTERNAL/login-attempts",
+    "/API/V1/Internal/login-attempts",
+    "/api/v1/%69nternal/login-attempts",
+    "/api/v1/%2569nternal/login-attempts",
+    "/api/v1/%69nternal/%ff",
+    "/api/v1//internal/login-attempts",
+    "//api//v1///internal",
+    "/api/v1/internal%2Flogin-attempts",
+    "/api/v1%2finternal/login-attempts",
+    "/api/v1/internal;x=1/login-attempts",
+  ])("막는다: %s", (pathname) => {
+    expect(isInternalPath(pathname)).toBe(true);
+    expect(buildUpstreamUrl(BASE, pathname, "")).toBeNull();
+  });
+  it.each(["/api/v1/internals", "/api/v1/products", "/api/v1/products/internal", "/api/v1/internal-news"])("다른 경로: %s", (pathname) => {
+    expect(isInternalPath(pathname)).toBe(false);
   });
 });
 

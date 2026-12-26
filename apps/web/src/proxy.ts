@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { buildAdminCsp, buildConsumerCsp, newNonce } from "@/lib/csp";
-import { getSupabasePublicEnv } from "@/lib/env";
+import { getSupabaseEnv } from "@/lib/env";
 import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookies";
 
 /**
@@ -15,7 +15,7 @@ import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookies";
 export async function proxy(request: NextRequest) {
   if (!isAdminRequest(request.nextUrl.pathname)) return consumerPage(request);
 
-  const env = getSupabasePublicEnv();
+  const env = getSupabaseEnv();
   const adminPage = isAdminPage(request.nextUrl.pathname);
   // 관리자 화면만 CSP(nonce). Next.js가 요청 헤더의 CSP에서 nonce를 읽어 자기 스크립트에 붙인다
   const csp = adminPage ? buildAdminCsp({ nonce: newNonce(), supabaseUrl: env?.url, dev: process.env.NODE_ENV === "development" }) : null;

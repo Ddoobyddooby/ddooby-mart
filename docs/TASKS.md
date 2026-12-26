@@ -57,6 +57,16 @@
   - QA(2026-12-11): claude-review 보안 리뷰 대행(WORKFLOW 8.8 보안 필터 대비) → 지적 있음, 반영 보류 아님(S2 2·S3 7) → 수정 06c89cb(API)·9d15a9b(웹), claude-main diff·재검사 확인. 원문 [T05-review](../.claude-out/T05-review.md).
   - 공개 전 필수(R01 전): 관리자 2단계 인증(TOTP, aal2 검사), 로그인 시도 제한(웹 서버 경유라 Supabase IP 제한이 서버 IP에 걸림 — 앱 수준 IP·이메일 제한/CAPTCHA, 리뷰 S2-2).
 
+- [x] **T05-F** claude-1/2 — 관리자 2단계 인증, 로그인 시도 제한
+  - 선행: T05; 담당 경로 후보: `api/core/security, api/modules/admin, web/admin/login`
+  - 결정(2026-12-26 사용자, 추천대로): 인증 숫자는 로그인할 때마다 묻는다. 예비 인증 앱을 하나 더 등록하고, 둘 다 없으면 서버 명령으로 초기화한다. 같은 이메일과 접속 위치에서 15분에 5번 틀리면 막는다.
+  - 2026-12-26 PM claude-main · API claude-2 · 화면 claude-1(T29 뒤) · 리뷰 claude-review·codex-review(듀얼). [계약 5.21](api/contract.md). `login_attempts` 표를 추가한다
+  - 완료 기준: 비밀번호만 통과한 세션이 모든 관리자 경로에서 거부됨, 등록·확인·예비 앱·초기화, 제한과 동시 시도의 성공·실패 검증 기록, 미확인 항목 명시.
+  - QA: 독립 리뷰: 인증/보안.
+  - [개발 회고](learning/T05-F-admin-mfa.md) · [ADR-0017](adr/0017-admin-mfa-login-limit.md) · [PR #59](https://github.com/Ddoobyddooby/ddooby-mart/pull/59)
+  - 결정 추가(2026-12-26 사용자): 인증 앱 숫자는 접속 위치와 상관없이 계정마다 15분에 30번까지.
+  - QA(2026-12-26): 듀얼 리뷰. [codex-review](../.codex-out/T05-F-review.md) 반영 보류(S2 `client_ip` 형식) → 수정 → 재리뷰 1·2 **통과**. [claude-review](../.claude-out/T05-F-review.md) **통과**(S3만). 실기기: 사용자가 Google Authenticator로 QR 등록과 재로그인을 확인(2026-12-26, 격리 환경). 미확인은 회고 5절.
+
 - [x] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
   - [개발 회고](learning/T06-catalog.md) · [ADR-0002](adr/0002-price-history.md)
   - 선행: T04,T05; 담당 경로 후보: `region/store/category modules and admin UI`
@@ -387,25 +397,36 @@
   - 2026-12-26 PM claude-main · 아이콘 시안 codex-design · 구현 claude-1 · 리뷰 claude-review. API·DB 변경과 새 의존성 없음
   - claude-main 확정: 서비스 워커는 API 응답과 관리자 화면을 저장하지 않는다. 가격은 화면이 응답을 검사한 뒤 IndexedDB에 따로 저장한 사본만 오프라인 화면에서 보인다. 끝난 행사는 숨기고, 그사이 가격이 바뀌거나 취소됐을 수 있다고 알린다. 가격 비교는 온라인에서만 된다.
   - [개발 회고](learning/T29-pwa-offline.md) · 새 ADR 없음 · [PR #58](https://github.com/Ddoobyddooby/ddooby-mart/pull/58)
-  - QA · [claude-review](../.claude-out/T29-review.md) **통과**(S3 3건). 반영 보류 없음. 웹 1,092건 통과. 실기기 확인은 병합 뒤에 한다(2026-12-26 사용자: 리뷰 통과 뒤 병합).
+  - QA · [claude-review](../.claude-out/T29-review.md) **통과**(S3 3건). 반영 보류 없음. 웹 1,092건 통과. 실기기 확인은 병합 뒤에 한다(2026-12-26 사용자: 리뷰 통과 뒤 병합). → 병합 뒤 확인(2026-12-26, Galaxy A16): 설치, 비행기 모드에서 저장한 우유 가격과 마지막 확인 시각 표시. T29-F 수정은 들어 있지 않은 빌드다.
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 캐시.
 
-- [ ] **T29-F** claude-1 — 오프라인 사본과 서비스 워커 보완
+- [x] **T29-F** claude-1 — 오프라인 사본과 서비스 워커 보완
   - 선행: T29; 담당 경로 후보: `web PWA/cache`
   - T29 리뷰 S3: 온라인에서 없어진 것을 확인한 상품의 사본 지우기, 서비스 워커 테스트 보강, 잘못된 워커를 되돌리는 절차. 실기기 확인에서 나온 문제도 여기서 고친다.
   - 완료 기준: 위 동작의 성공·실패 검증 기록, 실기기 설치와 오프라인 확인.
+  - 2026-12-26 PM claude-main · 구현 claude-1 · 리뷰 claude-review. [회고 6절](learning/T29-pwa-offline.md) · 새 ADR 없음 · [PR #60](https://github.com/Ddoobyddooby/ddooby-mart/pull/60)
+  - QA · [claude-review](../.claude-out/T29-F-review.md) **통과**(S3 2건, 80d9ebf에서 반영). 반영 보류 없음. 실기기 설치와 오프라인은 T29 빌드로 확인했다. 이 수정분(사본 지우기, 비상용 워커)은 휴대폰에서 미확인.
 
 - [ ] **T30** 사용자/개발팀 — 권한 확보된 실제 3~5개 마트 가격·행사 등록, 출처 확인
   - 선행: Q02; 담당 경로 후보: `관리자 운영 절차`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 데이터 실사.
 
+- [x] **T31-A** claude-2/1 — 관리자 화면 브라우저 자동 테스트
+  - 선행: T05-F; 담당 경로 후보: `tests/e2e, CI`
+  - 결정(2026-12-26 사용자): T31의 관리자 E2E(Q01 넘김 S2-3)를 먼저 만든다. 개발용 의존성으로 Playwright를 추가한다.
+  - 2026-12-26 PM claude-main · 기반과 가격 흐름 claude-2 · 수집·검수·공개 흐름 claude-1(T29-F 뒤) · 리뷰 claude-review
+  - 완료 기준: 2단계 로그인 → 상품·가격 입력 → 정정 → 철회가 실제 브라우저·API·DB로 통과하고 소비자 화면에 반영됨. CI에서 반복 실행해도 흔들리지 않음.
+  - QA: 독립 리뷰: 테스트가 실제 결함을 잡는지.
+  - [개발 회고](learning/T31-A-admin-e2e.md) · 새 ADR 없음 · [PR #61](https://github.com/Ddoobyddooby/ddooby-mart/pull/61)
+  - QA · [claude-review](../.claude-out/T31-A-review.md) **통과**(재리뷰 1회, S3 4건 반영). 반영 보류 없음. 브라우저 테스트 10건, CI `e2e` 잡 추가. 미확인은 회고 5절.
+
 - [ ] **T31** 개발팀 — 핵심 E2E 및 iOS/Android 실기기 검증 기록
   - 선행: T24,T25,T26,T27,T28,T29,T30; 담당 경로 후보: `tests/e2e`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 실기기/회귀.
-  - Q01 넘김(S2-3): 관리자 로그인 → 등록 → 가격 입력·정정·철회 브라우저 E2E를 만들고 CI에 잡으로 연결(필수 검사 후보).
+  - Q01 넘김(S2-3): 관리자 로그인 → 등록 → 가격 입력·정정·철회 브라우저 E2E를 만들고 CI에 잡으로 연결(필수 검사 후보). → T31-A에서 완료.
   - T11 넘김: 수집 업로드(카메라 촬영 `capture`)를 Safari·Android Chrome 실기기에서 확인, 업로드·이어 올리기 E2E.
 
 - [ ] **Q03** codex-main — SPEC 7절 전 항목 독립 검증·판정
@@ -424,6 +445,8 @@
   - 공개 전 확인(Q01 넘김): 운영 API 로그인 연결의 기본 트랜잭션 격리(READ COMMITTED 전제, 다르면 요청 트랜잭션 고정 + 동시 입력 회귀), 운영 MFA(TOTP·`aal2`)·로그인 시도 제한·가입 비활성·키/발급자·배포 프록시 forwarded-host 신뢰 설정, 이관 전 확인은 운영 대상 데이터에서 실행([Q01](../.codex-out/Q01-review.md) 4절).
   - 공개 전 확인(T11 넘김): 배포 메모리(50MP 디코드 약 0.4~0.6GB)·verify 동시성·대기 시간을 호스팅 시간 제한(웹 프록시 헤더 대기 15초)과 함께 재조정, 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정·오류 응답 형식 재확인, `SUPABASE_STORAGE_PUBLIC_URL`과 웹 `NEXT_PUBLIC_SUPABASE_URL` 출처 일치, httpx2 로거 WARNING, 보안 강화 후보: HEIC 디코드를 자원 제한·환경 변수 비운 별도 프로세스로 격리, pillow-heif GPLv2는 배포 형태(앱·컨테이너 외부 배포)가 바뀌면 재검토.
   - 보안 강화 후보(T12 넘김): display 해시(`display_sha256` 열 + verify 기록)로 전단지·가격표 관문 경로도 해시 대조(지금은 구조 검사만 — 비밀 키로 display를 바꾸거나 스캔 끝 꼬리 바이트를 붙이면 통과, [계약](api/contract.md) 5.6.5 남은 위험). 운영 Storage에서 `redacted/` 경로 권한·upsert 금지 재확인.
+  - 공개 전 확인(T05-F 넘김): 플랫폼이 덮어쓰는 접속 IP 헤더를 `CLIENT_IP_HEADER`에 지정(비우면 모두 한 위치로 세어 누구나 20번 틀려 관리자 로그인을 막을 수 있음), 운영 Supabase의 로그인·숫자 확인 한도(웹 서버 IP 기준), `INTERNAL_API_KEY`(32자 이상)를 웹·API에 같게, 소유자 연결이 `auth.sessions`·`auth.mfa_factors`를 지울 권한, 웹 서버가 여러 대면 마지막 인증 앱의 동시 삭제.
+  - 공개 전 확인(2026-12-26 전체 점검 넘김): Pillow CVE-2026-137940 수정판으로 올리기(지금 코드에서는 닿지 않음), 운영 API의 `/docs`·`/openapi.json` 끄기.
   - 배포 뒤 확인(T27 넘김): 첫 운영 자료를 적재한 뒤 `ANALYZE`를 한 번 실행한다. 통계가 비어 있으면 행사·검색 조회가 느린 실행 계획을 고를 수 있다.
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 

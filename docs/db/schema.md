@@ -41,7 +41,7 @@ erDiagram
   ADMIN_USERS ||--o{ PRICE_RECORDS : "created_by / revoked_by"
 ```
 
-미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16, 5.7절)·collection_publications(T17, 5.8절), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
+미룬 표(다음 태스크가 자기 migration에서 만든다): collections·collection_images(T11, 5.1절)·collection_items(T13, 5.3절)·extraction_attempts·ai_budget_months·ai_usage_logs(T14a, 5.4절)·review_logs(T16, 5.7절)·collection_publications(T17, 5.8절), login_attempts(T05-F, 5.9절), processing_jobs·job_attempts(T13~T19), audit_logs(T19), source_sync_logs·reference_items·reference_prices(T18, 5.6절). `price_records.collection_item_id`는 collection_items를 만드는 migration(T13, 5.3절)에서 FK와 함께 추가했다(기존 행은 null이라 바로 유효).
 
 ## 3. 표
 
@@ -687,6 +687,18 @@ migration `20261226090000_t17_publish.sql`. 계약은 [contract 5.13절](../api/
 
 **권한**: `price_records` INSERT에 `collection_item_id` 추가. `collection_publications` SELECT, INSERT(`id`·`created_at` 제외), UPDATE·DELETE 없음, RLS·정책 `app_api_all`.
 
+## 5.9 로그인 시도 기록 (T05-F, 2026-12-26)
+
+migration `20261227090000_t05f_login_attempts.sql`. 계약은 [contract 5.21절](../api/contract.md). 새 표 하나만 만들고 기존 표는 바꾸지 않는다.
+
+| 표 | 열 | 규칙 |
+|---|---|---|
+| `login_attempts` | `purpose`(PASSWORD·TOTP), `email_hash`·`ip_hash`(bytea), `created_at` | 해시는 서버 키로 만든 HMAC-SHA256 32바이트(CHECK). **원문 이메일·IP 열은 없다**. 성공한 시도는 API가 지우므로 남은 행은 실패했거나 결과를 알리지 않은 시도다. 24시간이 지난 행은 새 시도 때 지운다(한 번에 최대 1000행) |
+
+- 인덱스: `login_attempts_window_idx (purpose, ip_hash, created_at desc)`(한도 판정), `login_attempts_totp_email_idx (email_hash, created_at desc) where purpose = 'TOTP'`(TOTP의 이메일 전체 한도), `login_attempts_created_idx (created_at)`(정리)
+- **동시성**: 한도는 DB 제약이 아니라 API가 (목적, IP) advisory 트랜잭션 잠금 안에서 센다. 이메일+IP 한도는 IP 한도 안의 부분집합이라 잠금 하나로 둘 다 지켜진다. `TOTP`는 이메일 전체 한도(30건)가 있어 (TOTP, 이메일) 잠금을 더 얻는다. 순서는 항상 IP → 이메일이고 이메일 잠금을 쥔 요청은 다른 잠금을 기다리지 않아 교착이 없다. 오래된 행 정리는 `pg_try_advisory_xact_lock`으로 한 요청만 하고 나머지는 건너뛴다
+- **권한**: `app_api`는 SELECT, INSERT(`purpose`·`email_hash`·`ip_hash`), DELETE. UPDATE 없음. RLS·정책 `app_api_all`
+
 ## 6. 역할과 권한
 
 | 대상 | anon · authenticated · service_role · PUBLIC | `app_api` |
@@ -707,6 +719,7 @@ migration `20261226090000_t17_publish.sql`. 계약은 [contract 5.13절](../api/
 | `collections.cancel_reason`, `collection_images` 삭제 기록 3열 (T14b) | 없음 | UPDATE(5.5절 "권한") |
 | `collection_items` 검수 열, `review_logs` (T16) | 없음 | 5.7절 "권한" |
 | `price_records.collection_item_id`, `collection_publications` (T17) | 없음 | 5.8절 "권한" |
+| `login_attempts` (T05-F) | 없음 | 5.9절 "권한" |
 | `admin_users` | 없음 | SELECT. 쓰기는 관리자 생성 스크립트(`pnpm admin:create`, 소유자 연결)만 한다(T05) |
 | 함수 `normalize_gtin`, `gtin_check_digit_valid` | 없음 | EXECUTE |
 | 함수 `price_records_reject_duplicate_current()`, `promotions_reject_replaced_active()` (T08 트리거 함수) | 없음 | 없음(트리거로만 실행) |
