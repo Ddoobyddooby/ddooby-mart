@@ -11,7 +11,7 @@ import { HistoryPanel } from "@/features/product/history-panel";
 import { DealsPanel, RegularPanel } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
 import { RelatedPanel } from "@/features/product/related-panel";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { specText } from "@/lib/consumer/offer-text";
 import { checkHref } from "@/lib/consumer/price-check-place";
 import { createPriceFeed, type FeedOptions } from "@/lib/consumer/price-feed";

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CircleCheck, History, Ban } from "lucide-react";
 
 import { WonAmount } from "@/components/money/won";
-import { formatKstDateTime, formatPeriod } from "@/lib/admin/kst";
+import { formatKstDateTime, formatPeriod } from "@/lib/kst";
 import { PRICE_STATE_LABELS, PRICE_TYPE_LABELS, SOURCE_TYPE_LABELS, formatConditions, type PriceRecord, type PriceState } from "@/lib/admin/prices";
 import { formatSpec } from "@/lib/admin/products";
 import { cn } from "@/lib/utils";

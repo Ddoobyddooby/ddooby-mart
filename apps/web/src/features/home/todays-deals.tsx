@@ -5,7 +5,7 @@ import { ChevronRight, Tag } from "lucide-react";
 import { useCallback } from "react";
 import { SectionError } from "@/components/state/section-states";
 import { OfferRow } from "@/features/deals/price-rows";
-import { kstDateOf } from "@/lib/admin/kst";
+import { kstDateOf } from "@/lib/kst";
 import { createDealsFeed, type OfferPage } from "@/lib/consumer/deals";
 import { cautionText } from "@/lib/consumer/offer-text";
 import type { FeedOptions } from "@/lib/consumer/price-feed";

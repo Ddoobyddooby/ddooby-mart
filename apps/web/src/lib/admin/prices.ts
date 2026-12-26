@@ -4,7 +4,7 @@
  * - 금액은 Won 문자열 그대로 다룬다(표시는 formatWon). 합계·차액·단위가격 같은 산술은 하지 않는다(T09·서버)
  * - 웹은 형식만 미리 확인한다. 중복·규격·정상가 ≥ 판매가·기간 순서·실효 활성 판정은 API 한 곳에서 하고,
  *   웹은 409/422를 필드 옆 문구로 바꾼다(T08 지시 9)
- * - 시각은 lib/admin/kst.ts로 KST 경계 시각을 만들어 보낸다
+ * - 시각은 lib/kst.ts로 KST 경계 시각을 만들어 보낸다
  */
 import type { AdminApiResult, ApiErrorDetail } from "@/lib/admin/api";
 import {
@@ -22,7 +22,7 @@ import {
   type Page,
   type Validated,
 } from "@/lib/admin/catalog";
-import { formatKstDateTime, formatPeriod, isValidDate, kstEndAfterLastDay, kstLocalToOffset, kstStartOf } from "@/lib/admin/kst";
+import { formatKstDateTime, formatPeriod, isValidDate, kstEndAfterLastDay, kstLocalToOffset, kstStartOf } from "@/lib/kst";
 import { QUANTITY_UNITS, formatSpec, type QuantityUnit } from "@/lib/admin/products";
 import { formatWon, type Won } from "@/lib/money";
 

@@ -1,5 +1,5 @@
 /** 행사 가격의 표시 문구. 금액·단가는 서버 값을 그대로 쓰고 여기서 계산하지 않는다(PLAN 2절). */
-import { kstDateOf, lastDayOf, startDayOf } from "@/lib/admin/kst";
+import { kstDateOf, lastDayOf, startDayOf } from "@/lib/kst";
 import type { Offer } from "@/lib/consumer/deals";
 import { formatDateLabel } from "@/lib/date";
 import { formatDecimal } from "@/lib/money";

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { OfferBody } from "@/features/deals/price-rows";
 import { PriceRow, SectionHead } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { productText } from "@/lib/consumer/offer-text";
 import { stopwatch } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";

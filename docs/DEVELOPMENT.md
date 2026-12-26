@@ -55,12 +55,12 @@ apps/api 안에서 `uv run ...`으로 직접 실행해도 되고, 루트에서 `
 | `pnpm api:lint` (`ruff check .` + `ruff format --check .`) | 린트·포맷 검사 | 종료 0 |
 | `pnpm api:format` (`ruff format .`) | 포맷 적용 | 종료 0 |
 | `pnpm api:typecheck` (`pyright`, strict) | 타입 검사 | 종료 0, 오류 0 |
-| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0, 159 통과 · 1 건너뜀(아래). T06 이후 DB 변수 없이 235 통과 · 651 건너뜀 |
+| `pnpm api:test` (`pytest`) | API 테스트 | 종료 0. DB·Storage·Auth 변수가 없으면 그 테스트는 건너뛴다(아래) |
 | `pnpm api:check` | lint → typecheck → test | 종료 0 |
 | `pnpm api:dev` | 개발 서버. 포트를 안 주면 uvicorn 기본 `:8000`, 탭별 포트는 `pnpm api:dev --port 8002`(스크립트에 `--port`가 없어 인자가 하나만 들어간다, T05 리뷰 S3-6) | `/health/live` 200 확인 |
 
 - 실제 DB 성공 경로 테스트는 `TEST_DATABASE_URL`이 없을 때만 건너뛴다. 값이 있으면 반드시 실행하고, DB에 닿지 못하면 **실패**한다. 로컬 Supabase 실행 중:
-  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest` → 160 통과 (2026-12-10)
+  `TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres uv run pytest`. 테스트 수는 계속 늘어 여기 적지 않는다
 - `/health/ready`가 DB를 보려면 `apps/api/.env`에 `DATABASE_URL`을 둔다. 없으면 503 `not_configured`. T04부터는 아래 API 로그인 역할로 접속한다.
 - 루트 `pnpm lint`/`typecheck`/`test`/`build`(pnpm -r)는 JS workspace(apps/web·packages/api-client)만 돈다. apps/api는 `pnpm api:*`로 따로 돌린다(T10 결정). 둘을 한 번에 보려면 `pnpm check`(정적 검사, 아래 "계약·CI")를 쓰고, DB·Auth 포함 API 테스트는 `pnpm api:test`에 TEST_* 변수를 주거나 CI `api-db` 잡이 맡는다.
 
@@ -113,7 +113,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 pnpm api:check
 ```
-→ 626 통과(DB 테스트 467 포함, 리뷰 2차 수정 후), 두 번 연속 실행해도 같은 결과, 실행 뒤 `app` 표 행 수 0·테스트 역할 0개.
+→ 두 번 연속 실행해도 같은 결과여야 하고, 실행 뒤에는 `app` 표 행 수 0·테스트 역할 0개.
 
 - API 실행 역할 검증은 **실제 로그인**으로 한다. 테스트 세션이 시작될 때 `postgres`로 임의 이름(`ddooby_api_test_*`)·임의 비밀번호의 로그인 역할을 만들어 `app_api`를 주고, 끝나면 지운다
 - 데이터는 테스트마다 트랜잭션 롤백. 동시성 테스트(X1~X4)만 커밋하고 끝에 자기 행을 지운다. 시드에 기대지 않는다
@@ -168,7 +168,7 @@ TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres \
 TEST_SUPABASE_URL=http://127.0.0.1:54321 TEST_SUPABASE_PUBLISHABLE_KEY=<db:status 값> \
 TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 ```
-→ 1143 통과·건너뜀 0(2026-12-12 T07 수정 4차 후, 세 번 연속 같은 결과). 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, 임시 DB(`ddooby_t0*_upgrade_*`) 0개, `app`에는 seed(지역 1·카테고리 8)만. 변수 없이 `pnpm api:check`는 237 통과 · 906 건너뜀.
+→ 변수 4개가 모두 있으면 건너뜀 0이어야 한다. 하나라도 없으면 그 테스트와 선언 오류 관측 검사(`test_zz_declared_responses.py`)를 건너뛴다. 실행 뒤 `auth.users`·`admin_users` 0행, 테스트 역할 0개, 임시 DB(`ddooby_t0*_upgrade_*`) 0개, `app`에는 seed(지역 1·카테고리 8)만.
 
 ### 배포 점검 목록 — 운영 Auth (T05 리뷰 S2-2·S3-5·S3-7)
 

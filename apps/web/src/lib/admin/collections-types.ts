@@ -19,8 +19,6 @@ export type CollectionUpload = Schema<"UploadTarget">;
 export type UploadUrlBody = Schema<"UploadUrlRequest">;
 export type VerifyBody = Schema<"VerifyRequest">;
 export type CollectionCreateBody = Schema<"CollectionCreate">;
-export type CollectionCreatedBody = Schema<"CollectionCreated">;
-export type CollectionPageBody = Schema<"CursorPage_CollectionSummary_">;
 
 export type CollectionType = AdminCollection["collection_type"];
 export type CollectionStatus = AdminCollection["status"];

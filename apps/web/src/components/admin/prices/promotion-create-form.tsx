@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { FieldErrors, Store } from "@/lib/admin/catalog";
-import { formatPeriod, kstEndAfterLastDay, kstStartOf } from "@/lib/admin/kst";
+import { formatPeriod, kstEndAfterLastDay, kstStartOf } from "@/lib/kst";
 import { PROMOTION_DESCRIPTION_MAX, PROMOTION_TITLE_MAX, SOURCE_TYPE_LABELS, validatePromotionCreate, type PriceSource } from "@/lib/admin/prices";
 import { cn } from "@/lib/utils";
 

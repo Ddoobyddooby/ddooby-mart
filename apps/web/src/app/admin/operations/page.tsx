@@ -9,7 +9,7 @@ import { OperationsSection, PartFailed, PartLoading } from "@/components/admin/o
 import { SourceList } from "@/components/admin/operations/source-list";
 import { MonthNav, UsagePanel } from "@/components/admin/operations/usage-panel";
 import { adminGate } from "@/components/admin/products/admin-page";
-import { kstLocalNow } from "@/lib/admin/kst";
+import { kstLocalNow } from "@/lib/kst";
 import { monthParam } from "@/lib/admin/operations";
 import { getSources, getUsage, listAttempts } from "@/lib/admin/operations-server";
 import { cn } from "@/lib/utils";

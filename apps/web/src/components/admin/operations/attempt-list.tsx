@@ -9,7 +9,7 @@ import { CollectionTypeTag } from "@/components/admin/collections/collection-dis
 import { Facts } from "@/components/admin/operations/section-parts";
 import { Badge } from "@/components/admin/review/review-badge";
 import { Button } from "@/components/ui/button";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { mergeById } from "@/lib/admin/list-state";
 import { ATTEMPT_STATE_LABELS, attemptState, costText, type AttemptLog, type AttemptPage } from "@/lib/admin/operations";
 import { failureReasonText } from "@/lib/admin/review";

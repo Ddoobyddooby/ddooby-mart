@@ -8,7 +8,7 @@ import { ListUnavailable } from "@/components/admin/catalog/catalog-screen";
 import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin-page";
 import { PeriodBadge, PromotionBadges } from "@/components/admin/prices/promotion-display";
 import { ConfirmPeriod, PromotionEdit } from "@/components/admin/prices/promotion-manage";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { SOURCE_TYPE_LABELS } from "@/lib/admin/prices";
 import { getPromotion } from "@/lib/admin/prices-server";
 

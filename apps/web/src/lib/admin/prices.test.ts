@@ -13,7 +13,7 @@ import {
   kstStartOf,
   lastDayOf,
   startDayOf,
-} from "@/lib/admin/kst";
+} from "@/lib/kst";
 import {
   PRICE_CONFLICT,
   PRICE_MESSAGES,

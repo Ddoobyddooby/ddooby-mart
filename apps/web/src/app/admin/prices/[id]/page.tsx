@@ -9,7 +9,7 @@ import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin
 import { PriceActionsPanel } from "@/components/admin/prices/price-actions-panel";
 import { PriceAmounts, PriceFacts, PriceStateBadge, PriceTypeTag } from "@/components/admin/prices/price-display";
 import { loadProductSpecAction, loadStoreContextAction } from "@/app/admin/price-actions";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import type { PriceRecord } from "@/lib/admin/prices";
 import { getPrice } from "@/lib/admin/prices-server";
 import { cn } from "@/lib/utils";

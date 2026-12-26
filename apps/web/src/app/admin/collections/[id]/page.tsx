@@ -16,7 +16,7 @@ import { ReviewScreen } from "@/components/admin/review/review-screen";
 import { COLLECTION_TYPE_LABELS, storageOriginOf, type CollectionStatus } from "@/lib/admin/collections";
 import { getCollection, getExtraction, getMatches } from "@/lib/admin/collections-server";
 import type { AdminCollection } from "@/lib/admin/collections-types";
-import { formatKstDateTime } from "@/lib/admin/kst";
+import { formatKstDateTime } from "@/lib/kst";
 import { getSupabasePublicEnv } from "@/lib/env";
 
 export const metadata: Metadata = { title: "수집 상세" };

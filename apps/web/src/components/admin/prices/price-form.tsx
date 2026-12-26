@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import type { FieldErrors, Store } from "@/lib/admin/catalog";
-import { formatPeriod, kstEndAfterLastDay, kstLocalOf, kstStartOf, lastDayOf, startDayOf } from "@/lib/admin/kst";
+import { formatPeriod, kstEndAfterLastDay, kstLocalOf, kstStartOf, lastDayOf, startDayOf } from "@/lib/kst";
 import {
   COUNT_MAX,
   PACK_MAX,

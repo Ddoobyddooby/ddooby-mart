@@ -6,7 +6,7 @@ import type { Schema } from "@ddooby-mart/api-client";
 
 import type { ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
-import { isValidDate, kstEndAfterLastDay, kstLocalToOffset } from "@/lib/admin/kst";
+import { isValidDate, kstEndAfterLastDay, kstLocalToOffset } from "@/lib/kst";
 import { cleanWon } from "@/lib/admin/prices";
 import { QUANTITY_UNITS, formatSpec, type Product, type QuantityUnit } from "@/lib/admin/products";
 
