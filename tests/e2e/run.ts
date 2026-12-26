@@ -116,6 +116,7 @@ async function startStack(): Promise<Stack> {
     supabaseUrl: read("API_URL"),
     ownerDatabaseUrl: read("DB_URL"),
     secretKey: secret(read("SECRET_KEY")),
+    publishableKey,
     dbContainer: `supabase_db_${projectId}`,
     runDir,
     secretsFile,
