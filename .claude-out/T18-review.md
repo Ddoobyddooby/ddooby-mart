@@ -3,7 +3,7 @@
 # T18 독립 리뷰 — 참고 시세(참가격/KAMIS) 수동 수집
 
 - 방식: claude-review 단독 대행(사용자 지정, WORKFLOW 8.8). PM codex-main
-- 대상: `feat/T18-reference-prices` `1f5fc89..d668463` 실제 변경 전체(구현 `fba0b27..d668463`, 23파일). 작업 위치 `C:/Users/cheol_hi/orca/workspaces/ddooby-mart/T18-reference-prices`
+- 대상: `feat/T18-reference-prices` `1f5fc89..d668463` 실제 변경 전체(구현 `fba0b27..d668463`, 23파일). 작업 위치는 로컬 전용 worktree
 - 기준: SPEC F-06·F-10·BR-010, PLAN 수집 흐름, TASKS T18, contract 5.10, schema 5.6
 - 반영 보류: **없음**(S0·S1·S2 없음, S3 3건)
 - 범위 밖으로 둔 것: `apps/api/app/modules/matching/`·T15 파일(읽지 않음). worktree의 커밋 안 된 PM 변경(`docs/TASKS.md`·`docs/learning/`·`docs/adr/0008`)은 대상 밖이며 건드리지 않음
