@@ -29,7 +29,7 @@ export default async function Page({ params, searchParams }: PageProps<"/product
       ) : region.kind === "unsupported" ? (
         <UnsupportedRegionState />
       ) : result.kind === "ok" ? (
-        <ProductScreen key={`${id} ${region.region.code}`} product={result.product} regionCode={region.region.code} />
+        <ProductScreen key={`${id} ${region.region.code}`} product={result.product} regionCode={region.region.code} regionName={region.region.name} />
       ) : result.kind === "missing" ? (
         <section className="px-5 pt-20 pb-12 text-center">
           <h1 className="text-[22px] font-bold">상품을 찾을 수 없어요</h1>

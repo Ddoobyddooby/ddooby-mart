@@ -32,6 +32,8 @@ import { recordRecent } from "@/lib/consumer/recent";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatDateLabel } from "@/lib/date";
 import { formatDecimal } from "@/lib/money";
+import { savedProduct } from "@/lib/offline/saved";
+import { forgetOfflineProduct, saveOffline } from "@/lib/offline/store";
 import { cn } from "@/lib/utils";
 
 const TAB_LABELS: Record<TabId, string> = { regular: "일반가", deals: "행사·조건부", others: "다른 상품" };
@@ -53,7 +55,7 @@ const NARROW = "max-[359px]:px-0.5 max-[359px]:text-[13px] max-[359px]:tracking-
  * 상품 하나의 가격 비교(T23 시안 B)와 가격 이력(T27 시안 A). 휴대폰은 탭 4개, 넓은 화면은 비교(3열)와 이력을 바꿔 본다.
  * 이력은 따로 조회하므로 지금 가격을 못 읽었거나 비교할 가격이 없어도 볼 수 있다.
  */
-export function ProductScreen({ product, regionCode }: { product: Product; regionCode: string }) {
+export function ProductScreen({ product, regionCode, regionName }: { product: Product; regionCode: string; regionName: string }) {
   const { id } = product;
   const recorded = useRef<string | null>(null);
   useEffect(() => {
@@ -62,10 +64,21 @@ export function ProductScreen({ product, regionCode }: { product: Product; regio
     void recordRecent(toRecent(product));
   }, [product]);
 
+  // 읽은 가격의 사본은 오프라인 화면만 쓴다. 이 화면은 저장한 가격을 읽지 않는다
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const askedAt = Date.now();
+      const result = await loadProductPrices(id, regionCode, { signal });
+      if (result.kind === "ok") void saveOffline(savedProduct(product, { code: regionCode, name: regionName }, result, askedAt));
+      else if (result.kind === "region-gone") void forgetOfflineProduct(id);
+      return result;
+    },
+    [id, product, regionCode, regionName],
+  );
   const create = useCallback(
     (on: Pick<FeedOptions<ProductPrices, TabId | null>, "onState" | "onRegionGone">) =>
-      createPriceFeed<ProductPrices, TabId | null>({ ...on, outlineOf: firstTab, load: (signal) => loadProductPrices(id, regionCode, { signal }) }),
-    [id, regionCode],
+      createPriceFeed<ProductPrices, TabId | null>({ ...on, outlineOf: firstTab, load }),
+    [load],
   );
   const { state, start } = usePriceFeed(create);
   const [picked, setPicked] = useState<ViewId | null>(null);

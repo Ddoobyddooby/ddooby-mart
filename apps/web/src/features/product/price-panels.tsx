@@ -91,7 +91,8 @@ export function DealsPanel({ product, prices, regionCode }: Props) {
   );
 }
 
-function PriceRow({
+/** regionCode가 null이면(오프라인 화면) 마트로 가는 링크를 달지 않는다. */
+export function PriceRow({
   product,
   price,
   basis,
@@ -100,8 +101,8 @@ function PriceRow({
   deal,
   regionCode,
 }: {
-  regionCode: string;
-  product: Product;
+  regionCode: string | null;
+  product: Pick<Product, "quantity">;
   price: StorePrice;
   basis: Basis;
   lowest?: boolean;
@@ -119,13 +120,17 @@ function PriceRow({
         <div className="min-w-0 flex-[1_1_7rem] [overflow-wrap:anywhere]">
           <p className="text-[17px] leading-snug font-bold">
             {/* 줄 높이는 그대로 두고 누를 수 있는 높이만 44px로 넓힌다 */}
-            <DetailLink
-              href={storeHref(price.store_id, regionCode)}
-              className="relative inline-flex max-w-full items-center rounded-sm before:absolute before:-inset-x-1 before:-inset-y-2.5 hover:underline"
-            >
-              <span className="min-w-0">{price.store_name}</span>
-              <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-            </DetailLink>
+            {regionCode === null ? (
+              price.store_name
+            ) : (
+              <DetailLink
+                href={storeHref(price.store_id, regionCode)}
+                className="relative inline-flex max-w-full items-center rounded-sm before:absolute before:-inset-x-1 before:-inset-y-2.5 hover:underline"
+              >
+                <span className="min-w-0">{price.store_name}</span>
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              </DetailLink>
+            )}
             {lowest ? <span className="ml-1 text-[13px] text-primary">{lowestText(product, basis)}</span> : null}
           </p>
           {product.quantity !== null ? <p className="text-[13px] text-muted-foreground">{spec}</p> : null}

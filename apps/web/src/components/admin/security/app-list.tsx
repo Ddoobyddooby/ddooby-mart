@@ -57,7 +57,7 @@ export function AppList({ apps }: { apps: AuthApp[] }) {
             <ConfirmBox
               title={`‘${app.name}’ 앱을 지울까요?`}
               description="지운 앱의 숫자로는 더 이상 로그인할 수 없어요."
-              note="지금 로그인에 쓴 앱이면 남은 앱으로 다시 확인해야 해요."
+              note="마지막으로 숫자를 확인한 앱이면 남은 앱으로 다시 확인해야 해요."
               confirmLabel="지우기"
               pendingLabel="지우는 중…"
               pending={pending}

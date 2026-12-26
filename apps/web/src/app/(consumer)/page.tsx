@@ -31,7 +31,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         </div>
         <div className="min-[800px]:col-start-1 min-[800px]:row-span-2 min-[800px]:row-start-1">
           {/* key: 지역이 바뀌면 앞 지역의 가격과 진행 중인 요청을 함께 버린다 */}
-          <TodaysDeals key={code} regionCode={code} />
+          <TodaysDeals key={code} regionCode={code} regionName={name} />
         </div>
         <div className="min-[800px]:col-start-2">
           <RecentItems regionCode={code} />

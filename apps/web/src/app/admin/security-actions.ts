@@ -111,13 +111,14 @@ async function remove(factorId: string): Promise<RemoveResult> {
   if (apps.some((app) => app.id === factorId)) {
     if (apps.length < 2) return { error: "마지막 인증 앱은 지울 수 없어요." };
     try {
-      const { auth } = account.supabase;
-      if ((await auth.mfa.unenroll({ factorId })).error) return { error: RETRY };
-      // 방금 지운 앱으로 로그인했다면 새 토큰은 2단계 전이다. 화면이 남은 앱으로 다시 확인하게 한다
-      await auth.refreshSession();
+      if ((await account.supabase.auth.mfa.unenroll({ factorId })).error) return { error: RETRY };
     } catch {
       return { error: RETRY };
     }
+    // 이 세션에서 마지막으로 숫자를 확인한 앱(로그인 뒤 예비 앱을 등록했다면 그 앱)을 지우면 Auth가 세션을 2단계 전으로
+    // 내린다. 새 토큰을 받아야 화면이 바로 남은 앱의 숫자를 묻는다. 다른 앱을 지웠다면 그대로다.
+    // 갱신하지 못해도 삭제는 끝났으므로 실패로 알리지 않는다. 옛 토큰이 끝나면(최대 15분) 그때 묻는다
+    await account.supabase.auth.refreshSession().catch(() => undefined);
   }
   revalidatePath(ADMIN_SECURITY);
   return { error: null };
