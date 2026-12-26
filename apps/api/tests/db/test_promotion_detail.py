@@ -452,17 +452,17 @@ def test_plain_cursor_shape_is_unchanged(adb: Conn, aworld: World) -> None:
 # ── 규모 ──
 
 
-@pytest.mark.usefixtures("clean_stats")
-def test_promotion_with_500_products_speed(adb: Conn, aworld: World) -> None:
-    w = aworld
-    promo = promotion(adb, w, w.store_a, N - DAY, N + DAY)
+def test_promotion_with_500_products_speed(mdb: Conn, mworld: World) -> None:
+    """통계를 만들고 잰다. 소유자 연결인 이유와 한계는 `test_thousand_products_speed`와 같다."""
+    w = mworld
+    promo = promotion(mdb, w, w.store_a, N - DAY, N + DAY)
     products = [
         {**product_values(w.group, name=f"행사 속도 {i:03d}"), "id": uuid.uuid4()}
         for i in range(500)
     ]
-    insert_many(adb, "products", products)
+    insert_many(mdb, "products", products)
     maps = [{"id": uuid.uuid4(), "store_id": w.store_a, "product_id": p["id"]} for p in products]
-    insert_many(adb, "store_products", maps)
+    insert_many(mdb, "store_products", maps)
     rows = [
         price_values(
             w,
@@ -477,18 +477,19 @@ def test_promotion_with_500_products_speed(adb: Conn, aworld: World) -> None:
         )
         for i, m in enumerate(maps)
     ]
-    insert_many(adb, "price_records", rows)
-    code = code_of(adb, w.region)
+    insert_many(mdb, "price_records", rows)
+    code = code_of(mdb, w.region)
+    mdb.execute("analyze app.products, app.store_products, app.price_records, app.promotions")
     started = time.perf_counter()
-    _, first, cursor = detail(adb, promo, code, limit=100)
+    _, first, cursor = detail(mdb, promo, code, limit=100)
     elapsed_ms = (time.perf_counter() - started) * 1000
     total = len(first)
     while cursor is not None:
-        _, page, cursor = detail(adb, promo, code, limit=100, cursor=cursor)
+        _, page, cursor = detail(mdb, promo, code, limit=100, cursor=cursor)
         total += len(page)
     assert total == 500
     started = time.perf_counter()
-    store_rows, _ = store_list(adb, w, w.store_a, limit=100)
+    store_rows, _ = store_list(mdb, w, w.store_a, limit=100)
     store_ms = (time.perf_counter() - started) * 1000
     assert len(store_rows) == 100
     check_speed(2000, promotion_detail=elapsed_ms, store_filter=store_ms)
