@@ -2,16 +2,20 @@
  * GET /api/v1/admin/me 결과를 화면 분기용 상태로 바꾼다(T05 계약).
  * - 200 {user_id, display_name: string | null} → admin
  * - 401 UNAUTHORIZED → unauthenticated(로그인 화면으로)
- * - 403 FORBIDDEN → forbidden(권한 없음 화면)
+ * - 403 MFA_REQUIRED → mfa_required(비밀번호만 통과한 관리자. 숫자 확인이나 인증 앱 등록으로, contract 5.21)
+ * - 그 밖의 403(FORBIDDEN) → forbidden(권한 없음 화면)
  * - 그 밖의 응답·네트워크 오류·형식 오류 → unavailable
- * 분기는 HTTP status로 한다. 오류 본문의 message는 화면에 그대로 쓰지 않는다.
+ * 분기는 HTTP status로 하고 403만 code를 함께 본다. 오류 본문의 message는 화면에 그대로 쓰지 않는다.
  */
+import { MFA_REQUIRED, parseErrorBody } from "@/lib/admin/api";
+
 /** displayName: DB NULL이면 null(계약 보정 2026-12-11). 화면은 null을 "관리자"로 표시한다. */
 export type AdminProfile = { userId: string; displayName: string | null };
 
 export type AdminMeResult =
   | { status: "admin"; admin: AdminProfile }
   | { status: "unauthenticated" }
+  | { status: "mfa_required" }
   | { status: "forbidden" }
   | { status: "unavailable" };
 
@@ -42,7 +46,10 @@ export async function fetchAdminMe(
   }
 
   if (response.status === 401) return { status: "unauthenticated" };
-  if (response.status === 403) return { status: "forbidden" };
+  if (response.status === 403) {
+    const error = parseErrorBody(await response.json().catch(() => null));
+    return { status: error?.code === MFA_REQUIRED ? "mfa_required" : "forbidden" };
+  }
   if (response.status !== 200) return { status: "unavailable" };
 
   const body: unknown = await response.json().catch(() => null);
