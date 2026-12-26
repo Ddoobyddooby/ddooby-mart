@@ -136,7 +136,7 @@
 
 ## 5. 관리자 인증 (T05, 2026-12-11)
 
-- 로그인: Supabase Auth 이메일+비밀번호(사용자 결정). 공개 가입은 꺼져 있다(`auth.enable_signup = false`). 관리자 계정은 서버 전용 스크립트 `pnpm admin:create`로만 만든다(docs/DEVELOPMENT.md 3절). 2단계 인증(TOTP)은 공개 전 별도 작업
+- 로그인: Supabase Auth 이메일+비밀번호(사용자 결정). 공개 가입은 꺼져 있다(`auth.enable_signup = false`). 관리자 계정은 서버 전용 스크립트 `pnpm admin:create`로만 만든다(docs/DEVELOPMENT.md 3절). 2단계 인증(TOTP)이 필수다(T05-F, 5.21절)
 - 전달: 웹 서버(Next.js 같은 출처 프록시)가 브라우저 세션의 access token을 `Authorization: Bearer <token>`으로 FastAPI에 넘긴다. 브라우저가 FastAPI를 직접 부르지 않는다
 - 관리자 경로(`/api/v1/admin/*`)의 모든 응답(오류 포함)은 `Cache-Control: no-store`
 
@@ -144,10 +144,11 @@
 
 | 항목 | 규칙 |
 |---|---|
-| 서명 키 | `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. 10분 캐시. 갱신 실패 시 갖고 있던 키를 쓰되 마지막 성공 뒤 1시간(= access token 수명)이 지나면 503. 모르는 `kid`는 키 회전으로 보고 다시 받는다(프로세스 전체에서 30초에 한 번까지). 알려진 동작: 임의 `kid` 요청이 재조회를 먼저 쓰면 실제 키 회전 직후의 새 `kid` 토큰이 최대 30초 401이 될 수 있다 |
+| 서명 키 | `{SUPABASE_URL}/auth/v1/.well-known/jwks.json`. 10분 캐시. 갱신 실패 시 갖고 있던 키를 쓰되 마지막 성공 뒤 15분(= access token 수명)이 지나면 503. 모르는 `kid`는 키 회전으로 보고 다시 받는다(프로세스 전체에서 30초에 한 번까지). 알려진 동작: 임의 `kid` 요청이 재조회를 먼저 쓰면 실제 키 회전 직후의 새 `kid` 토큰이 최대 30초 401이 될 수 있다 |
 | 알고리즘 | `ES256`·`RS256`만. `none`·`HS*`는 헤더만 보고 거부. 헤더 `alg`가 JWKS 키의 `alg`와 달라도 거부 |
 | claim | 필수 `exp`·`iat`·`sub`(UUID)·`iss`(= `SUPABASE_JWT_ISSUER`)·`aud`(= `SUPABASE_JWT_AUDIENCE`). `nbf`가 있으면 검사. 시계 오차 30초 허용 |
 | 관리자 | `sub` = `app.admin_users.user_id`이고 `active = true`. API 실행 역할(app_api)로 읽기만 한다 |
+| 2단계 인증 | `aal`이 문자열 `aal2`(T05-F, 5.21절). 관리자 확인 뒤에 본다 |
 
 **상태·코드** — 실패 이유는 응답에 쓰지 않는다. 메시지는 3절 기본 문구, `details`는 빈 배열
 
@@ -155,7 +156,8 @@
 |---|---|---|---|
 | 헤더 없음, Bearer 아님, 형식 오류, 서명·알고리즘·`iss`·`aud`·만료·`nbf` 실패, 모르는 `kid` | 401 | `UNAUTHORIZED` | `WWW-Authenticate: Bearer`. DB를 조회하지 않는다 |
 | 유효한 토큰이지만 `admin_users`에 없음 또는 `active = false` | 403 | `FORBIDDEN` | |
-| JWKS를 한 번도 받지 못함 또는 마지막 성공 뒤 1시간 넘게 갱신 실패, 인증 설정(`SUPABASE_URL`·`_JWT_ISSUER`·`_JWT_AUDIENCE`) 없음 | 503 | `SERVICE_UNAVAILABLE` | 토큰 잘못이 아니므로 401로 바꾸지 않는다 |
+| 활성 관리자지만 토큰의 `aal`이 `aal2`가 아님 | 403 | `MFA_REQUIRED` | 5.21절 |
+| JWKS를 한 번도 받지 못함 또는 마지막 성공 뒤 15분 넘게 갱신 실패, 인증 설정(`SUPABASE_URL`·`_JWT_ISSUER`·`_JWT_AUDIENCE`) 없음 | 503 | `SERVICE_UNAVAILABLE` | 토큰 잘못이 아니므로 401로 바꾸지 않는다 |
 | 관리자 조회 DB 실패, `DATABASE_URL` 없음 | 503 | `DATABASE_UNAVAILABLE` | |
 
 **`GET /api/v1/admin/me`** — 현재 관리자
@@ -167,10 +169,10 @@
 **관리자 경로 규칙**
 - 모든 관리자 엔드포인트는 `app/modules/admin/router.py`의 `admin_api`(라우터 단위 `require_admin`)에 붙인다. 엔드포인트 인자만으로 인증하지 않는다. 테스트가 `/api/v1/admin` 아래 모든 경로를 토큰 없이 불러 401을 확인한다(리뷰 S2-1)
 - 관리자 GET은 부수 효과가 없어야 한다(쿠키가 `SameSite=Lax`라 다른 사이트의 최상위 이동 GET에도 세션이 실린다). 변경은 POST·PATCH로
-- 로그아웃은 refresh token을 끊지만 이미 발급된 access token은 `exp`(최대 1시간)까지 API에서 통과한다. **즉시 차단은 `app.admin_users.active = false`**(다음 요청부터 403)
+- 로그아웃은 refresh token을 끊지만 이미 발급된 access token은 `exp`(최대 15분)까지 API에서 통과한다. **즉시 차단은 `app.admin_users.active = false`**(다음 요청부터 403)
 
 - `display_name`은 `string | null`(DB가 NULL이면 null, 2026-12-11 claude-main 결정). 웹은 null이면 "관리자"로 표시
-- 로그: 거부 분류(`auth_rejected reason=…`, `admin_forbidden`)와 요청 ID만. 토큰·claim 값·사용자 ID는 남기지 않는다
+- 로그: 거부 분류(`auth_rejected reason=…`, `admin_forbidden`, `admin_mfa_required`)와 요청 ID만. 토큰·claim 값·사용자 ID는 남기지 않는다
 
 ## 5.1 지역·마트·카테고리 (T06, 2026-12-11 claude-main 최종 계약)
 
@@ -1596,6 +1598,45 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - `conditions`의 공개 항목, `buy_count`·`free_count`, 행사 기간의 뜻은 5.17과 같다. 끝난 행사도 기간을 싣는다. 출처 메모·작성자·매핑 id·정정 내역은 내보내지 않는다
 - **오류**: region 누락·형식, period 값, 상품 id 형식 422. 없거나 비활성인 상품·지역 404, 503. 기록이 없으면 200과 빈 배열
 - 쿼리 수는 기록·마트 수와 무관하게 일정하다. SQL은 세션 시간대에 기대지 않고, 날짜 경계는 Python에서 절대 시각으로 계산해 넘긴다(5.4 로더와 같음)
+
+## 5.21 관리자 2단계 인증·로그인 시도 제한 (T05-F, 2026-12-26 사용자 결정 + claude-main 계약)
+
+사용자 결정: 인증 앱(TOTP) 숫자를 **로그인할 때마다** 묻는다. 예비 인증 앱을 하나 더 등록할 수 있고, 모두 잃어버리면 서버 명령으로 초기화한다. 같은 이메일과 접속 위치(IP)에서 **15분에 5번** 틀리면 막는다.
+
+**2단계 인증 검사(API)** — 5절의 관리자 판정에 더한다
+
+| 상황 | status | `code` |
+|---|---|---|
+| 관리자가 아니거나 비활성 | 403 | `FORBIDDEN`(지금과 같음. 2단계 여부보다 먼저 본다) |
+| 활성 관리자인데 토큰의 `aal`이 문자열 `aal2`가 아님(없음·다른 형식 포함) | 403 | `MFA_REQUIRED` |
+| 활성 관리자이고 `aal`이 `aal2` | 통과 | |
+
+- `require_admin` 한 곳에서 판단한다. 그래서 `/admin/me`를 포함한 모든 관리자 경로에 적용되며 예외 경로는 없다. 끄는 설정도 두지 않는다
+- 인증 앱의 등록·확인·삭제는 웹 서버가 Supabase Auth로 한다. API는 등록 여부를 조회하지 않는다. 웹은 `MFA_REQUIRED`를 받으면 등록된 앱이 있으면 숫자 확인으로, 없으면 등록 화면으로 보낸다
+- access token 수명을 3600초에서 **900초**로 줄인다(5절의 로그아웃 뒤 유효 시간도 최대 15분). 오래된 JWKS를 쓰는 상한도 같은 값으로 맞춘다
+- `pnpm admin:reset-mfa`: 서버 전용 명령. 관리자 한 명의 인증 앱을 모두 지우고 그 계정의 세션을 끝낸다. 다음 로그인에서 새로 등록한다. 이미 발급된 access token은 최대 15분 유효하므로, 즉시 막으려면 `admin_users.active = false`를 쓴다
+
+**로그인 시도 제한** — 웹 서버만 부르는 내부 경로. 공개 OpenAPI에 싣지 않고, 웹의 같은 출처 프록시도 `/api/v1/internal/*`을 404로 막는다
+
+- 인증: 헤더 `X-Internal-Key` = 서버 환경변수 `INTERNAL_API_KEY`(웹·API 서버에만, 32자 이상, 일정 시간 비교). 틀리거나 없으면 401, API에 설정이 없으면 503
+- `POST /api/v1/internal/login-attempts` `{ "purpose": "PASSWORD" | "TOTP", "email": string, "client_ip": string | null }`
+  - 200 `{ "allowed": true, "attempt_id": uuid }`: 시도 1건을 **먼저 기록**한다. 동시에 여러 번 눌러도 한도를 넘지 못한다
+  - 200 `{ "allowed": false, "retry_after_seconds": int }`: 기록하지 않는다. 막힌 동안의 요청이 대기 시간을 늘리지 않는다
+- `POST /api/v1/internal/login-attempts/{attempt_id}/release` → 204: 비밀번호나 숫자가 맞았거나 Auth 장애로 판정하지 못했을 때 그 기록을 지운다. 없는 id도 204
+  - 비밀번호가 맞아도 관리자가 아니거나 비활성이면 지우지 않는다. 여러 번 넣어도 막히지 않는 것으로 비밀번호가 맞는지 알 수 없게 한다
+  - 남는 위험: 응답 시간은 맞추지 않는다. 비관리자 계정의 맞는 비밀번호는 권한 조회와 세션 종료만큼 늦다(로컬 약 25ms, 2026-12-26 claude-review). 시도마다 기록되고 공개 가입이 없어 받아들인다(claude-main)
+- 한도(최근 15분, 목적별로 따로): 이메일+IP 5건, 같은 IP 전체 20건. IP 전체 한도는 이메일을 바꿔 가며 시도하는 것과 웹 서버가 나눠 쓰는 Supabase 한도 소진을 막는다(claude-main 결정)
+  - `TOTP`에만 **같은 이메일 전체 30건**을 더한다(위치와 무관, 2026-12-26 사용자 결정). 비밀번호를 아는 사람이 위치를 바꿔 가며 숫자를 추측하는 것을 막는다. `PASSWORD`에는 두지 않는다. 비밀번호를 모르는 사람이 관리자를 막을 수 있기 때문이다
+  - 여러 한도에 걸리면 가장 긴 대기 시간을 준다. 위치가 다른 요청이 동시에 와도 이메일 전체 30건을 넘지 않는다
+- 성공은 그 시도만 지운다. 앞선 실패는 15분이 지나야 사라진다
+- 이메일(앞뒤 공백 제거·소문자)과 IP는 원문으로 저장·기록하지 않고 `INTERNAL_API_KEY`로 만든 HMAC-SHA256만 저장한다. 24시간이 지난 행은 새 시도 때 지운다
+- IP: 웹 서버가 `CLIENT_IP_HEADER`에 적힌 헤더 하나에서만 읽는다. 설정이 없거나 IP 형식이 아니면 `null`을 보내고, `null`은 하나의 접속 위치로 센다. 배포 플랫폼이 덮어쓰는 헤더만 지정한다(R01)
+- 웹이 이 경로를 부르지 못하면 로그인을 진행하지 않는다
+- IP는 IPv4 한 개, IPv6은 /64 단위로 센다. `::ffff:` 형식의 IPv4는 IPv4로 센다. 이메일 소문자는 Supabase와 같이 글자 단위로 바꾼다
+- `client_ip`는 필수이고 IP 형식의 문자열이나 null만 받는다. 숫자·불리언을 포함한 다른 값은 422다. `INTERNAL_API_KEY`가 32자보다 짧으면 설정이 없는 것과 같이 503이다
+- **Supabase 공개 키를 브라우저에 싣지 않는다.** 로그인은 웹 서버만 하므로 웹의 키 변수를 서버 전용 `SUPABASE_PUBLISHABLE_KEY`로 바꾼다(`NEXT_PUBLIC_` 제거). 키가 있으면 우리 제한을 거치지 않고 Auth를 직접 불러 숫자를 추측할 수 있기 때문이다. 이 키를 다른 앱이나 문서에 공개하지 않는다
+- 남은 위험: 그 키와 관리자 비밀번호를 모두 아는 사람은 숫자를 추측할 수 있다. 로컬 Auth는 틀린 숫자를 막지 않았고, 운영은 IP당 분당 15회 한도가 문서에 있다(운영 미확인). 추측을 막는 Supabase MFA 확인 Hook은 문서상 Team·Enterprise 요금제용이다. 여러 IP로 웹 로그인을 두드리면 Supabase의 웹 서버 IP 한도가 찰 수 있다. 둘 다 R01에서 확인한다
+- 남은 위험: Auth는 같은 숫자를 유효한 동안(30초 단위) 다시 받아 준다(2026-12-26 claude-review 로컬 확인). 비밀번호와 방금 쓴 숫자를 함께 알아야 하므로 받아들인다(claude-main). 비밀번호를 아는 사람은 이메일 전체 한도로 숫자 확인을 15분씩 막을 수 있다. 그때는 비밀번호를 바꾼다
 
 ## 6. 상태 확인
 

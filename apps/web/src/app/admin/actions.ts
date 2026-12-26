@@ -2,22 +2,26 @@
 
 import { redirect } from "next/navigation";
 
-import { ADMIN_LOGIN, safeAdminNext } from "@/lib/admin/redirect";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { failureText, UNAVAILABLE, verdictOf } from "@/lib/admin/login-attempts";
+import { fetchAdminMe } from "@/lib/admin/me";
+import { guarded } from "@/lib/admin/mfa-server";
+import { ADMIN_LOGIN, adminLoginHref, safeAdminNext } from "@/lib/admin/redirect";
+import { getApiBaseUrl } from "@/lib/env";
+import { createLoginClient, createSupabaseServerClient } from "@/lib/supabase/server";
 
 export type LoginState = { error: string | null; email: string };
 
 const MAX_EMAIL = 254;
 const MAX_PASSWORD = 128;
 
-/** 실패 사유를 나누지 않는다(계정 존재 여부 노출 금지). 횟수 제한만 따로 안내한다. */
+/** 실패 사유를 나누지 않는다(이메일이 있는지, 관리자인지 드러내지 않는다). 횟수 제한만 따로 안내한다. */
 const GENERIC_FAILURE = "이메일 또는 비밀번호를 확인해 주세요.";
-const RATE_LIMITED = "로그인 시도가 많아요. 잠시 후 다시 시도해 주세요.";
-const UNAVAILABLE = "지금은 로그인할 수 없어요. 잠시 후 다시 시도해 주세요.";
 
 /**
  * 관리자 로그인(Supabase Auth 이메일+비밀번호). 서버 액션이라 Next.js가 Origin을 확인한다.
- * 성공하면 세션 쿠키를 쓰고 next(내부 /admin 경로만)로 이동한다. 관리자 여부는 이동한 페이지가 API로 확인한다.
+ * 시도를 기록한 뒤에만 비밀번호를 확인한다(contract 5.21). 맞으면 세션 쿠키를 쓰고 로그인 주소로 다시 보내
+ * 인증 앱의 숫자를 묻는다.
+ * 관리자가 아니면 비밀번호가 맞아도 틀린 것과 똑같이 다룬다(시도 기록, 문구, 쿠키 없음).
  * 비밀번호·토큰은 로그에 남기지 않는다.
  */
 export async function loginAction(_prev: LoginState, formData: FormData): Promise<LoginState> {
@@ -30,19 +34,21 @@ export async function loginAction(_prev: LoginState, formData: FormData): Promis
   if (!email || !password) return { error: "이메일과 비밀번호를 모두 입력해 주세요.", email };
   if (email.length > MAX_EMAIL || password.length > MAX_PASSWORD) return { error: GENERIC_FAILURE, email };
 
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return { error: UNAVAILABLE, email };
+  const login = await createLoginClient();
+  if (!login) return { error: UNAVAILABLE, email };
+  const { auth } = login.supabase;
 
-  let failure: string | null = null;
-  try {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) failure = error.status === 429 ? RATE_LIMITED : error.status && error.status >= 500 ? UNAVAILABLE : GENERIC_FAILURE;
-  } catch {
-    failure = UNAVAILABLE;
-  }
-  if (failure) return { error: failure, email };
-
-  redirect(next);
+  const result = await guarded("PASSWORD", email, async () => {
+    const { data, error } = await auth.signInWithPassword({ email, password });
+    if (error) return verdictOf(error);
+    const { status } = await fetchAdminMe(data.session.access_token, { apiBaseUrl: getApiBaseUrl() });
+    if (status === "mfa_required" || status === "admin") return "ok";
+    await auth.signOut({ scope: "local" }).catch(() => undefined); // 쓰지 않을 세션
+    return status === "forbidden" ? "wrong" : "undecided";
+  });
+  if (result.kind !== "ok") return { error: failureText(result, GENERIC_FAILURE), email };
+  login.keep();
+  redirect(adminLoginHref(next));
 }
 
 /** 로그아웃: 이 브라우저의 세션만 끝내고 로그인 화면으로. */

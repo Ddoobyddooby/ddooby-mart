@@ -6,6 +6,7 @@ from app.modules.admin.router import admin_api
 from app.modules.category import router as category
 from app.modules.collection import router as collection
 from app.modules.extraction import router as extraction
+from app.modules.login_attempt.router import internal_api
 from app.modules.matching import router as matching
 from app.modules.price import router as price
 from app.modules.price_source import router as price_source
@@ -43,5 +44,7 @@ for module in (
 admin_api.include_router(extraction.usage_router)  # /admin/ai-usage (T14a)
 admin_api.include_router(extraction.attempts_router)  # /admin/extraction-attempts (T19)
 api_router.include_router(admin_api)
+api_router.include_router(internal_api)  # 웹 서버 전용, OpenAPI에 없음 (T05-F)
 
 ADMIN_PREFIX = f"{API_V1_PREFIX}/admin"
+INTERNAL_PREFIX = f"{API_V1_PREFIX}/internal"

@@ -62,6 +62,7 @@ def claims(**overrides: object) -> dict[str, object]:
         "iat": now,
         "exp": now + 600,
         "role": "authenticated",
+        "aal": "aal2",
     }
     values.update(overrides)
     return {k: v for k, v in values.items() if v is not None}
@@ -83,6 +84,19 @@ def unsigned_token(kid: str, payload: dict[str, object] | None = None) -> str:
     header = b64(json.dumps({"alg": "none", "typ": "JWT", "kid": kid}).encode())
     body = b64(json.dumps(payload or claims()).encode())
     return f"{header}.{body}.{b64(b'x')}"
+
+
+def totp_code(secret: str, at: float | None = None) -> str:
+    """RFC 6238 TOTP(SHA-1, 30초, 6자리). 인증 앱 대신 테스트가 숫자를 만든다(T05-F)."""
+    import hashlib
+    import hmac
+
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+    step = int(time.time() if at is None else at) // 30
+    digest = hmac.new(key, step.to_bytes(8), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = int.from_bytes(digest[offset : offset + 4]) & 0x7FFF_FFFF
+    return f"{number % 1_000_000:06d}"
 
 
 def hs256_token(secret: bytes, kid: str, payload: dict[str, object] | None = None) -> str:

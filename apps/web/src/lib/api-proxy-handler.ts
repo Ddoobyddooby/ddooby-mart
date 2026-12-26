@@ -16,6 +16,7 @@ import {
   buildUpstreamHeaders,
   buildUpstreamUrl,
   isAdminPath,
+  isInternalPath,
   isSameOriginRequest,
   newRequestId,
   proxyErrorResponse,
@@ -37,6 +38,10 @@ export async function handleProxyRequest(request: Request, deps: ProxyDeps): Pro
   const requestId = incomingId && /^[A-Za-z0-9._-]{1,64}$/.test(incomingId) ? incomingId : newRequestId();
   const method = request.method.toUpperCase();
 
+  // 어떤 방식으로 불러도 있는지조차 알리지 않는다
+  if (isInternalPath(new URL(request.url).pathname)) {
+    return proxyErrorResponse(404, "NOT_FOUND", "요청한 주소를 찾을 수 없습니다.", { requestId });
+  }
   if (!ALLOWED_METHODS.has(method)) {
     return proxyErrorResponse(405, "METHOD_NOT_ALLOWED", "허용하지 않는 요청 방식입니다.", {
       requestId,
