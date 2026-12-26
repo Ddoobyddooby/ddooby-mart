@@ -59,6 +59,33 @@ describe("표시 기한", () => {
   });
 });
 
+describe("지난 가격", () => {
+  const seen = (id: string, hours: number, until: string | null = null) => ({ ...price(id, "REGULAR", until), observed_at: at(hours) });
+  const page = (current: object[], past: object[]) =>
+    parseProductPrices({
+      as_of: at(0), refresh_at: at(2), base_quantity: "100", base_unit: "mL", unit: none, similar: none, past,
+      groups: [{ bucket: "REGULAR", store_count: current.length, prices: current }],
+    })!;
+  const saved = savedProduct(product("a"), region, page([seen("new", -24), seen("soon", -165), seen("ends", -165, at(5))], [seen("old", -200)]), T0);
+  const names = (now: number) => {
+    const { regular, past } = visibleAt([saved], now).products[0]!;
+    return [regular, past].map((rows) => rows.map((row) => row.price.price_id));
+  };
+
+  it("관측 168시간 정각까지는 일반가, 지나면 숨기지 않고 지난 가격으로 옮긴다(최근 관측순)", () => {
+    expect(names(T0)).toEqual([["new", "soon", "ends"], ["old"]]);
+    expect(names(T0 + 3 * HOUR)).toEqual([["new", "soon", "ends"], ["old"]]);
+    expect(names(T0 + 3 * HOUR + 1)).toEqual([["new"], ["soon", "ends", "old"]]);
+  });
+
+  it("열어 둔 화면이 옮길 때를 알 수 있고, 종료 시각은 지난 가격에서도 지킨다", () => {
+    expect(visibleAt([saved], T0).nextAt).toBe(T0 + 3 * HOUR + 1);
+    expect(visibleAt([saved], T0 + 3 * HOUR + 1).nextAt).toBe(T0 + 5 * HOUR);
+    expect(names(T0 + 5 * HOUR)).toEqual([["new"], ["soon", "old"]]);
+    expect(visibleAt([saved], T0 + KEEP_MS).products).toEqual([]);
+  });
+});
+
 describe("7일과 시계", () => {
   it("7일이 되는 순간부터 보이지 않고 지운다", () => {
     expect(visibleAt([milk()], T0 + KEEP_MS - 1).products).toHaveLength(1);

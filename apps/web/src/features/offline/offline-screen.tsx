@@ -11,7 +11,7 @@ import { formatKstDateTime } from "@/lib/admin/kst";
 import { productText } from "@/lib/consumer/offer-text";
 import { stopwatch } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
-import { askedProduct, visibleAt, type Saved, type SavedHome, type SavedProduct, type Visible } from "@/lib/offline/saved";
+import { askedProduct, visibleAt, type Saved, type SavedHome, type SavedProduct, type Visible, type VisibleProduct } from "@/lib/offline/saved";
 import { readOffline } from "@/lib/offline/store";
 
 const MAX_DELAY_MS = 24 * 60 * 60 * 1000;
@@ -178,8 +178,8 @@ function HomeView({ saved, trimmed, savedIds }: { saved: SavedHome; trimmed: boo
   );
 }
 
-function ProductView({ saved, trimmed }: { saved: SavedProduct; trimmed: boolean }) {
-  const { product, basis, regular, deals } = saved;
+function ProductView({ saved, trimmed }: { saved: VisibleProduct; trimmed: boolean }) {
+  const { product, basis, regular, deals, past } = saved;
   const groups = [
     { id: "saved-regular", title: "마트별 일반가", rows: regular.map(({ price }) => <PriceRow key={price.price_id} regionCode={null} product={product} price={price} basis={basis} />) },
     { id: "saved-product-deals", title: "행사·조건부 가격", rows: deals.map(({ price }) => <PriceRow key={price.price_id} regionCode={null} product={product} price={price} basis={basis} deal={price} />) },
@@ -194,7 +194,18 @@ function ProductView({ saved, trimmed }: { saved: SavedProduct; trimmed: boolean
           <ul className="divide-y border-b">{rows}</ul>
         </section>
       ))}
-      {groups.length === 0 ? <Nothing>보여 줄 수 있는 가격이 없어요.</Nothing> : null}
+      {past.length > 0 ? (
+        <section aria-labelledby="saved-past" className="pt-7">
+          <SectionHead id="saved-past" title="지난 가격 · 재확인 필요" faded />
+          <ul className="divide-y border-b">
+            {past.map(({ price }) => (
+              <PriceRow key={price.price_id} regionCode={null} product={product} price={price} basis={basis} faded />
+            ))}
+          </ul>
+          <p className="mt-2.5 text-[13px] text-muted-foreground">확인한 지 7일이 지난 가격이에요.</p>
+        </section>
+      ) : null}
+      {groups.length + past.length === 0 ? <Nothing>보여 줄 수 있는 가격이 없어요.</Nothing> : null}
       {trimmed ? <Trimmed /> : null}
       <Button asChild variant="outline" size="lg" className="mt-6 w-full">
         <a href={withRegion("/", saved.region.code)}>저장한 목록 보기</a>

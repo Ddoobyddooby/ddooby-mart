@@ -14,11 +14,13 @@ import { isKeyOf, isObj, isPositive, isText, isTime } from "@/lib/consumer/respo
 
 export const SAVED_PRODUCTS = 20;
 export const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** 일반가는 관측 168시간까지 현재 가격이다(정각 포함). 그 뒤는 온라인의 `past`처럼 지난 가격이다(contract 5.4·5.17) */
+const FRESH_MS = 168 * 60 * 60 * 1000;
 
 /** hide_at: 이 기기의 시각(ms)으로 이때부터 보이지 않는다. null이면 사본의 7일만 따른다 */
 export type SavedRow<T> = { price: T; hide_at: number | null };
 type Common = { key: string; /** 이 기기에서 조회를 시작한 때(ms) */ saved_at: number; /** 서버가 확인한 때 */ as_of: string; region: Region };
-export type SavedProduct = Common & { kind: "product"; product: Product; basis: Basis; regular: SavedRow<StorePrice>[]; deals: SavedRow<DealPrice>[] };
+export type SavedProduct = Common & { kind: "product"; product: Product; basis: Basis; /** 지난 가격도 함께 둔다. 어느 쪽인지는 보일 때 visibleAt이 가른다 */ regular: SavedRow<StorePrice>[]; deals: SavedRow<DealPrice>[] };
 export type SavedHome = Common & { kind: "home"; deals: SavedRow<Offer>[] };
 export type Saved = SavedProduct | SavedHome;
 
@@ -49,7 +51,7 @@ export function savedProduct(product: Product, region: Region, { page, ttl }: { 
     region,
     product,
     basis,
-    regular: page.regular.items.map((price) => row(price, Infinity)),
+    regular: [...page.regular.items, ...page.past.items].map((price) => row(price, Infinity)),
     deals: [...page.promotions.items, ...page.conditional.items].map((price) => row(price, price.price_type === "PROMOTION" ? Infinity : ttl)),
   };
 }
@@ -102,13 +104,15 @@ export function staleKeys(values: readonly unknown[], now: number, saving: boole
   return values.flatMap(keyOf).filter((key) => !keep.has(key));
 }
 
+/** past: 관측이 최근인 순서 */
+export type VisibleProduct = SavedProduct & { past: SavedRow<StorePrice>[] };
 export type Visible = {
   home: SavedHome | null;
   /** 최근에 확인한 순서 */
-  products: SavedProduct[];
+  products: VisibleProduct[];
   /** 기한이 지나 뺀 행이 있는 사본 */
   trimmed: ReadonlySet<string>;
-  /** 다음에 무언가를 숨겨야 하는 때. 없으면 Infinity */
+  /** 다음에 무언가를 숨기거나 지난 가격으로 옮겨야 하는 때. 없으면 Infinity */
   nextAt: number;
 };
 
@@ -124,12 +128,25 @@ export function visibleAt(saved: readonly Saved[], now: number): Visible {
       return show;
     });
   let home: SavedHome | null = null;
-  const products: SavedProduct[] = [];
+  const products: VisibleProduct[] = [];
+  const byAge = (s: SavedProduct) => {
+    const [regular, past]: SavedRow<StorePrice>[][] = [[], []];
+    for (const row of live(s.key, s.regular)) {
+      const lastFresh = s.saved_at + Date.parse(row.price.observed_at) + FRESH_MS - Date.parse(s.as_of);
+      if (now > lastFresh) past!.push(row);
+      else {
+        regular!.push(row);
+        nextAt = Math.min(nextAt, lastFresh + 1);
+      }
+    }
+    past!.sort((a, b) => Date.parse(b.price.observed_at) - Date.parse(a.price.observed_at));
+    return { regular: regular!, past: past! };
+  };
   for (const s of [...saved].sort(newestFirst)) {
     if (isOld(s, now) || isAhead(s, now)) continue;
     nextAt = Math.min(nextAt, s.saved_at + KEEP_MS);
     if (s.kind === "home") home = { ...s, deals: live(s.key, s.deals) };
-    else products.push({ ...s, regular: live(s.key, s.regular), deals: live(s.key, s.deals) });
+    else products.push({ ...s, ...byAge(s), deals: live(s.key, s.deals) });
   }
   return { home, products, trimmed, nextAt };
 }
