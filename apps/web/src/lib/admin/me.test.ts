@@ -41,6 +41,8 @@ describe("fetchAdminMe", () => {
   it.each([
     [401, "UNAUTHORIZED", "unauthenticated"],
     [403, "FORBIDDEN", "forbidden"],
+    [403, "MFA_REQUIRED", "mfa_required"],
+    [401, "MFA_REQUIRED", "unauthenticated"],
     [500, "INTERNAL_ERROR", "unavailable"],
     [503, "SERVICE_UNAVAILABLE", "unavailable"],
     [404, "NOT_FOUND", "unavailable"],

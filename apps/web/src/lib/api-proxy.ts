@@ -39,7 +39,7 @@ export const ALLOWED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "
  * pathname은 브라우저가 보낸 그대로(퍼센트 인코딩 유지)의 값이어야 한다.
  */
 export function buildUpstreamUrl(apiBaseUrl: URL, pathname: string, search: string): URL | null {
-  if (!pathname.startsWith(`${API_PREFIX}/`)) return null;
+  if (!pathname.startsWith(`${API_PREFIX}/`) || isInternalPath(pathname)) return null;
   const segments = pathname.slice(API_PREFIX.length + 1).split("/");
   for (const segment of segments) {
     if (segment === "" || segment === "." || segment === "..") return null;
@@ -50,6 +50,20 @@ export function buildUpstreamUrl(apiBaseUrl: URL, pathname: string, search: stri
   if (url.origin !== apiBaseUrl.origin || !url.pathname.startsWith(`${API_PREFIX}/`)) return null;
   url.search = search;
   return url;
+}
+
+/**
+ * 웹 서버만 부르는 내부 경로(/api/v1/internal, contract 5.21). 대소문자·퍼센트 인코딩(겹친 것까지)·겹친 슬래시로
+ * 표기를 바꿔도 같은 경로로 본다.
+ */
+export function isInternalPath(pathname: string): boolean {
+  // ASCII만 한 글자씩 푼다. decodeURIComponent는 %ff 하나만 섞여도 통째로 실패해 검사를 빠져나간다
+  let path = pathname;
+  for (let before = ""; before !== path; ) {
+    before = path;
+    path = path.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  }
+  return /^\/api\/v1\/internal(?![a-z0-9_-])/i.test(path.normalize("NFKC").replace(/[\\/]+/g, "/"));
 }
 
 export function isAdminPath(pathname: string): boolean {

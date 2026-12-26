@@ -4,7 +4,7 @@
  * - 세션 토큰은 프록시가 서버에서 붙인다(브라우저 JS는 토큰을 모른다)
  * - 서명 업로드 URL은 PUT에만 쓰고 오류 문구·로그·주소창에 남기지 않는다
  */
-import { parseErrorBody, type ApiErrorBody } from "@/lib/admin/api";
+import { parseErrorBody, sessionStatus, type ApiErrorBody } from "@/lib/admin/api";
 import { isUuid } from "@/lib/admin/catalog";
 import { parseCancelled, parseCollection, parseCreated, parseImage, parseUpload, type UploadContentType } from "@/lib/admin/collections";
 import type { RedactionPutBody } from "@/lib/admin/redaction";
@@ -52,7 +52,8 @@ export async function call<T>(fetchImpl: FetchLike, method: "GET" | "POST" | "PU
     const data = parse(payload);
     return data === null ? { ok: false, status: null, error: null } : { ok: true, status: response.status, data };
   }
-  return { ok: false, status: response.status, error: parseErrorBody(payload) };
+  const error = parseErrorBody(payload);
+  return { ok: false, status: sessionStatus(response.status, error), error };
 }
 
 export function createCollectionsApi(fetchImpl: FetchLike = (input, init) => fetch(input, init)): CollectionsApi {
