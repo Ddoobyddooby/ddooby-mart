@@ -63,6 +63,9 @@
   - 2026-12-26 PM claude-main · API claude-2 · 화면 claude-1(T29 뒤) · 리뷰 claude-review·codex-review(듀얼). [계약 5.21](api/contract.md). `login_attempts` 표를 추가한다
   - 완료 기준: 비밀번호만 통과한 세션이 모든 관리자 경로에서 거부됨, 등록·확인·예비 앱·초기화, 제한과 동시 시도의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 인증/보안.
+  - [개발 회고](learning/T05-F-admin-mfa.md) · [ADR-0017](adr/0017-admin-mfa-login-limit.md) · [PR #59](https://github.com/Ddoobyddooby/ddooby-mart/pull/59)
+  - 결정 추가(2026-12-26 사용자): 인증 앱 숫자는 접속 위치와 상관없이 계정마다 15분에 30번까지.
+  - QA(2026-12-26): 듀얼 리뷰. [codex-review](../.codex-out/T05-F-review.md) 반영 보류(S2 `client_ip` 형식) → 수정 → 재리뷰 1·2 **통과**. [claude-review](../.claude-out/T05-F-review.md) **통과**(S3만). 미확인은 회고 5절.
 
 - [x] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
   - [개발 회고](learning/T06-catalog.md) · [ADR-0002](adr/0002-price-history.md)
@@ -431,6 +434,8 @@
   - 공개 전 확인(Q01 넘김): 운영 API 로그인 연결의 기본 트랜잭션 격리(READ COMMITTED 전제, 다르면 요청 트랜잭션 고정 + 동시 입력 회귀), 운영 MFA(TOTP·`aal2`)·로그인 시도 제한·가입 비활성·키/발급자·배포 프록시 forwarded-host 신뢰 설정, 이관 전 확인은 운영 대상 데이터에서 실행([Q01](../.codex-out/Q01-review.md) 4절).
   - 공개 전 확인(T11 넘김): 배포 메모리(50MP 디코드 약 0.4~0.6GB)·verify 동시성·대기 시간을 호스팅 시간 제한(웹 프록시 헤더 대기 15초)과 함께 재조정, 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정·오류 응답 형식 재확인, `SUPABASE_STORAGE_PUBLIC_URL`과 웹 `NEXT_PUBLIC_SUPABASE_URL` 출처 일치, httpx2 로거 WARNING, 보안 강화 후보: HEIC 디코드를 자원 제한·환경 변수 비운 별도 프로세스로 격리, pillow-heif GPLv2는 배포 형태(앱·컨테이너 외부 배포)가 바뀌면 재검토.
   - 보안 강화 후보(T12 넘김): display 해시(`display_sha256` 열 + verify 기록)로 전단지·가격표 관문 경로도 해시 대조(지금은 구조 검사만 — 비밀 키로 display를 바꾸거나 스캔 끝 꼬리 바이트를 붙이면 통과, [계약](api/contract.md) 5.6.5 남은 위험). 운영 Storage에서 `redacted/` 경로 권한·upsert 금지 재확인.
+  - 공개 전 확인(T05-F 넘김): 플랫폼이 덮어쓰는 접속 IP 헤더를 `CLIENT_IP_HEADER`에 지정(비우면 모두 한 위치로 세어 누구나 20번 틀려 관리자 로그인을 막을 수 있음), 운영 Supabase의 로그인·숫자 확인 한도(웹 서버 IP 기준), `INTERNAL_API_KEY`(32자 이상)를 웹·API에 같게, 소유자 연결이 `auth.sessions`·`auth.mfa_factors`를 지울 권한, 웹 서버가 여러 대면 마지막 인증 앱의 동시 삭제.
+  - 공개 전 확인(2026-12-26 전체 점검 넘김): Pillow CVE-2026-137940 수정판으로 올리기(지금 코드에서는 닿지 않음), 운영 API의 `/docs`·`/openapi.json` 끄기.
   - 배포 뒤 확인(T27 넘김): 첫 운영 자료를 적재한 뒤 `ANALYZE`를 한 번 실행한다. 통계가 비어 있으면 행사·검색 조회가 느린 실행 계획을 고를 수 있다.
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
