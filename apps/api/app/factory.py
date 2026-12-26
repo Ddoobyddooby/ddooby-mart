@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import health
-from app.api.v1.router import ADMIN_PREFIX, API_V1_PREFIX, api_router
+from app.api.v1.router import ADMIN_PREFIX, API_V1_PREFIX, INTERNAL_PREFIX, api_router
 from app.core.cache_control import NoStoreMiddleware
 from app.core.config import Settings, get_settings
 from app.core.errors import (
@@ -50,7 +50,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 행사 상세(T26 /promotions/{id})는 위 /promotions 접두사에 들어 있다
     app.add_middleware(
         NoStoreMiddleware,
-        prefixes=[ADMIN_PREFIX, f"{API_V1_PREFIX}/promotions", f"{API_V1_PREFIX}/price-check"],
+        prefixes=[
+            ADMIN_PREFIX,
+            INTERNAL_PREFIX,
+            f"{API_V1_PREFIX}/promotions",
+            f"{API_V1_PREFIX}/price-check",
+        ],
         exact=[f"{API_V1_PREFIX}/products"],
         patterns=[
             rf"{API_V1_PREFIX}/products/(?!barcode/)[^/]+/(prices|history)",

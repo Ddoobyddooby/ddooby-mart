@@ -50,6 +50,8 @@ CHAIN = [
     MIGRATIONS / "20261225090000_t16_review.sql",
     # T17은 공개 규칙·COMPLETED 상태·출처의 수집 연결·공개 요청 표를 더한다(기존 가격 행은 그대로)
     MIGRATIONS / "20261226090000_t17_publish.sql",
+    # T05-F는 로그인 시도 표만 새로 만든다
+    MIGRATIONS / "20261227090000_t05f_login_attempts.sql",
 ]
 TABLES = (
     "admin_users",
