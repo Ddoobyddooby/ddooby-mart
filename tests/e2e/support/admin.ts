@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { rememberSecret } from "./redact.ts";
 import { API_DIR, apiCommand, cleanEnv, loadStack, run, sql } from "./stack.ts";
-import { currentCode } from "./totp.ts";
+import { freshCode } from "./totp.ts";
 
 export type Account = { email: string; password: string; name: string };
 /** 인증 앱까지 등록한 관리자 */
@@ -50,8 +50,9 @@ export async function submitPassword(page: Page, { email, password }: Pick<Accou
   await page.getByRole("button", { name: "로그인", exact: true }).click();
 }
 
+/** 맞는 숫자는 `hide(await freshCode(키))`로 넘긴다. 틀린 숫자(000000 등)까지 가리면 출력의 다른 숫자가 지워진다. */
 export async function submitCode(page: Page, code: string, button: "확인" | "등록 마치기" = "확인") {
-  await page.getByLabel("숫자 6자리").fill(hide(code));
+  await page.getByLabel("숫자 6자리").fill(code);
   await page.getByRole("button", { name: button, exact: true }).click();
 }
 
@@ -70,7 +71,7 @@ export async function enroll(page: Page, account: Account): Promise<Admin> {
   const shown = await page.getByText(/^[A-Z2-7]{4}( [A-Z2-7]{1,4})+$/).innerText();
   hide(shown);
   const totpSecret = hide(shown.replaceAll(" ", ""));
-  await submitCode(page, currentCode(totpSecret), "등록 마치기");
+  await submitCode(page, hide(await freshCode(totpSecret)), "등록 마치기");
   await expectSignedIn(page, account);
   return { ...account, totpSecret };
 }
@@ -80,7 +81,7 @@ export async function signIn(page: Page, admin: Admin) {
   await page.goto("/admin/login");
   await submitPassword(page, admin);
   await expect(codeTitle(page)).toBeVisible();
-  await submitCode(page, currentCode(admin.totpSecret));
+  await submitCode(page, hide(await freshCode(admin.totpSecret)));
   await expectSignedIn(page, admin);
 }
 

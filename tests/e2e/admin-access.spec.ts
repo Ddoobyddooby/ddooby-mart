@@ -3,10 +3,10 @@ import { join } from "node:path";
 
 import type { Page } from "@playwright/test";
 
-import { adminMenu, codeTitle, createAdmin, enroll, passwordTitle, revokeAdmin, signOut, submitCode, submitPassword, uniqueId } from "./support/admin.ts";
+import { adminMenu, codeTitle, createAdmin, enroll, hide, passwordTitle, revokeAdmin, signOut, submitCode, submitPassword, uniqueId } from "./support/admin.ts";
 import { expect, test } from "./support/fixtures.ts";
 import { ROOT } from "./support/stack.ts";
-import { currentCode, wrongCode } from "./support/totp.ts";
+import { freshCode, wrongCode } from "./support/totp.ts";
 
 /** 관리자 조회 API 전부. 새 경로가 생기면 저절로 들어온다. */
 const ADMIN_READS = Object.entries((JSON.parse(readFileSync(join(ROOT, "packages/api-client/openapi.json"), "utf8")) as { paths: Record<string, object> }).paths)
@@ -109,7 +109,7 @@ test("숫자를 5번 틀리면 맞는 숫자도 막힌다", async ({ page }) => 
     await expect(page.getByText("숫자가 맞지 않아요.")).toBeVisible();
     await page.goto("/admin/login");
   }
-  await submitCode(page, currentCode(admin.totpSecret));
+  await submitCode(page, hide(await freshCode(admin.totpSecret)));
   await expect(page.getByText(BLOCKED)).toBeVisible();
   await page.goto("/admin");
   await expect(codeTitle(page)).toBeVisible();

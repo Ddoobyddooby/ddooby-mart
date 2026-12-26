@@ -22,8 +22,20 @@ export function totpAt(secret: string, time: number): string {
   return String((digest.readUInt32BE(offset) & 0x7fff_ffff) % 1_000_000).padStart(6, "0");
 }
 
-/** 지금 숫자. Auth가 앞뒤 한 칸(30초)을 받아 주므로 입력하는 사이 숫자가 바뀌어도 통과한다. */
-export const currentCode = (secret: string) => totpAt(secret, Date.now());
+const stepOf = (time: number) => Math.floor(time / STEP_MS);
+const usedStep = new Map<string, number>();
+
+/**
+ * 아직 내지 않은 숫자. 같은 숫자를 두 번 받아 주는 Auth 동작에 기대지 않는다.
+ * 지금 구간을 이미 썼으면 다음 구간의 숫자를 낸다. Auth가 앞뒤 한 칸(30초)을 받아 주므로 기다리지 않아도 되고,
+ * 그 한 칸보다 앞설 때(30초 안의 세 번째 로그인)만 받아 줄 때까지 기다린다.
+ */
+export async function freshCode(secret: string, now = Date.now): Promise<string> {
+  const step = Math.max(stepOf(now()), (usedStep.get(secret) ?? 0) + 1);
+  usedStep.set(secret, step);
+  while (stepOf(now()) < step - 1) await new Promise((done) => setTimeout(done, 100));
+  return totpAt(secret, step * STEP_MS);
+}
 
 /** 앞뒤 몇 분 안에는 맞을 수 없는 숫자. 아무 숫자나 쓰면 드물게 맞아 버린다. */
 export function wrongCode(secret: string, time = Date.now()): string {

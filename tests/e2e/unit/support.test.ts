@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { assertIsolated, assertProject, freePortBase, isolatedConfig, portsFrom } from "../support/isolation.ts";
 import { redact } from "../support/redact.ts";
-import { totpAt, wrongCode } from "../support/totp.ts";
+import { freshCode, totpAt, wrongCode } from "../support/totp.ts";
 
 const RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // RFC 6238 부록 B의 "12345678901234567890"
 const PROJECT = "ddooby-mart-e2e-0a1b2c3d";
@@ -44,6 +44,21 @@ test("TOTP가 RFC 6238 예시와 같다", () => {
   assert.equal(totpAt(RFC_SECRET, 59_000), "287082");
   assert.equal(totpAt(RFC_SECRET, 1_111_111_109_000), "081804");
   assert.equal(totpAt(RFC_SECRET, 20_000_000_000_000), "353130");
+});
+
+test("같은 숫자를 다시 내지 않고, Auth가 받아 주는 한 칸보다 앞서지 않는다", async () => {
+  const start = 1_800_000_000_000;
+  let time = start;
+  const now = () => time;
+  assert.equal(await freshCode(RFC_SECRET, now), totpAt(RFC_SECRET, start));
+  assert.equal(await freshCode(RFC_SECRET, now), totpAt(RFC_SECRET, start + 30_000)); // 기다리지 않는다
+  let done = false;
+  const third = freshCode(RFC_SECRET, now).finally(() => (done = true));
+  time = start + 29_999;
+  await new Promise((next) => setTimeout(next, 250));
+  assert.equal(done, false);
+  time = start + 30_000;
+  assert.equal(await third, totpAt(RFC_SECRET, start + 60_000));
 });
 
 test("틀린 숫자는 30초 경계를 지나도 틀리다", () => {

@@ -242,7 +242,7 @@ pnpm test:e2e admin-price --headed                   # 뒤의 인자는 Playwrig
 `tests/e2e/run.ts`가 실행마다 새 Supabase(프로젝트 `ddooby-mart-e2e-<8자리>`)·API·운영 빌드 웹을 띄우고, 끝나거나 Ctrl+C를 누르면 자기가 띄운 것만 지운다. Docker가 켜져 있어야 한다.
 
 - **공유 DB에 붙지 않는다**: 포트는 20000~29999에서 비어 있는 묶음을 고르고, 주소가 `127.0.0.1`의 이 범위가 아니거나 프로젝트 이름이 다르면 시작하지 않는다. 셸의 `DATABASE_URL`·`SUPABASE_*`와 `apps/api/.env`는 읽지 않는다. `apps/web/.env.local`의 값은 실행기가 정한 값으로 덮는다
-- **`apps/web/.next`를 새로 빌드한다.** 같은 폴더에서 `web:start`를 켜 두었으면 먼저 끈다. 같은 폴더에서 E2E를 둘 이상 동시에 돌리지 않는다
+- **`apps/web/.next`를 새로 빌드한다.** 같은 폴더에서 `web:start`를 켜 두었으면 먼저 끈다. E2E 뒤에 `web:start`를 쓰려면 `pnpm web:build`부터 한다(이미 지운 격리 Supabase 주소로 빌드되어 있다). 같은 폴더에서 E2E를 둘 이상 동시에 돌리지 않는다
 - **실패 자료**: 오류, 실패한 순간의 화면(글자), API·웹 로그를 비밀값을 가려 출력한다. 캡처·영상·trace에는 비밀번호·인증 앱 키·세션이 그대로 담겨 만들지 않는다(`--trace`·`--output`·`--reporter`는 거부). 비밀값을 새로 만들면 화면에 넣거나 읽기 전에 `hide()`로 등록한다
 - 강제 종료(kill -9)로 남았으면 `docker ps --filter name=ddooby-mart-e2e-`에서 이름을 보고 `pnpm exec supabase stop --project-id <이름> --no-backup`
 
@@ -259,6 +259,7 @@ test("수집을 올린다", async ({ adminPage, shop }) => {
 
 - `adminPage`·`shop`은 한 번 만들어 여러 테스트가 함께 쓴다(테스트가 실패하면 새로 만든다). 함께 쓰는 자료를 비활성화하거나 `adminPage`에서 로그아웃하지 않는다. 바꿔야 하면 `registerShop`·`createAdmin`으로 자기 것을 만든다
 - 로그인 실패는 비밀번호·숫자마다 **전체 20번**(15분)이 한도다(IP가 하나로 세어진다). 지금 비밀번호 7번, 숫자 5번을 쓴다
+- 인증 앱 숫자는 `freshCode()`로 만든다. 이미 낸 숫자를 다시 내지 않으며, 같은 관리자가 30초 안에 세 번째 로그인(인증 앱 등록 포함)을 하면 최대 30초 기다린다
 - 고정 시간 대기와 `retries`를 쓰지 않는다. 화면이 막 뜬 직후에는 스크립트가 붙기 전이라 클릭과 입력이 사라질 수 있으니 `shop.ts`의 `open()`처럼 결과가 보일 때까지 기다린다
 - 선택자는 역할과 이름을 쓴다. 제품 코드에 테스트용 속성을 넣지 않는다
 
