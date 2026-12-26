@@ -1,14 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isMissingPage } from "@/lib/consumer/missing-page";
 import { buildAdminCsp, buildConsumerCsp, newNonce } from "@/lib/csp";
 import { getSupabasePublicEnv } from "@/lib/env";
 import { SESSION_COOKIE_OPTIONS } from "@/lib/supabase/cookies";
 
 /**
  * Next.js proxy(구 middleware). 하는 일은 세 가지뿐이다.
- * 0. 소비자 화면 응답에 CSP를 붙이고(T21), 없는 상품·마트의 문서는 404로 답한다. 세션·쿠키는 읽지 않는다.
+ * 0. 소비자 화면 응답에 CSP를 붙인다(T21). 세션·쿠키는 읽지 않는다.
  * 1. 관리자 화면·관리자 API 프록시 요청 전에 Supabase 세션을 갱신해 쿠키에 다시 쓴다(서버 컴포넌트는 쿠키를 못 쓰므로).
  * 2. /admin 화면 응답에 no-store·noindex·CSP(요청마다 nonce, lib/csp.ts)를 붙인다.
  * 관리자 여부 판단은 여기서 하지 않는다: 각 /admin 페이지가 /api/v1/admin/me 결과로 판단한다.
@@ -53,27 +52,17 @@ export async function proxy(request: NextRequest) {
   return response;
 }
 
-/**
- * 화면 안 이동(RSC)인지. 404로 답하면 Next가 문서를 통째로 다시 연다. RSC 헤더는 Next가 proxy에 넘기지 않는다.
- * 서비스 워커를 거친 문서 요청도 sec-fetch-dest가 empty라서 Accept를 함께 본다. 검색 로봇은 sec-fetch-dest가 없다.
- */
-function isInPageMove(headers: Headers): boolean {
-  return headers.get("sec-fetch-dest") === "empty" && !headers.get("accept")?.includes("text/html");
-}
-
-async function consumerPage(request: NextRequest) {
+function consumerPage(request: NextRequest) {
   const csp = buildConsumerCsp({ nonce: newNonce(), dev: process.env.NODE_ENV === "development" });
-  // loading.tsx가 있으면 화면이 조회를 마치기 전에 200이 나가므로 문서의 상태는 여기서 정한다. 화면은 그대로 그린다.
-  const missing = !isInPageMove(request.headers) && (await isMissingPage(request.nextUrl.pathname));
-  const response = nextWithCsp(request, csp, missing ? 404 : 200);
+  const response = nextWithCsp(request, csp);
   response.headers.set("Content-Security-Policy", csp);
   return response;
 }
 
-function nextWithCsp(request: NextRequest, csp: string, status = 200) {
+function nextWithCsp(request: NextRequest, csp: string) {
   const headers = new Headers(request.headers);
   headers.set("content-security-policy", csp);
-  return NextResponse.next({ request: { headers }, status });
+  return NextResponse.next({ request: { headers } });
 }
 
 function isAdminRequest(pathname: string): boolean {
