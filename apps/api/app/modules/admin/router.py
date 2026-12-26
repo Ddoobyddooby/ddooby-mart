@@ -21,7 +21,10 @@ from app.modules.admin.repository import AdminUser
 
 ADMIN_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: {"model": ErrorResponse, "description": "인증 실패 (UNAUTHORIZED)"},
-    403: {"model": ErrorResponse, "description": "관리자 아님·비활성 (FORBIDDEN)"},
+    403: {
+        "model": ErrorResponse,
+        "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)",
+    },
     503: {
         "model": ErrorResponse,
         "description": "인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE)",

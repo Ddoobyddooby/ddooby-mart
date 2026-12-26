@@ -9458,7 +9458,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -9592,7 +9592,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -9672,7 +9672,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -9776,7 +9776,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -9972,7 +9972,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -10062,7 +10062,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -10145,7 +10145,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -10239,7 +10239,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10333,7 +10333,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10447,7 +10447,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10551,7 +10551,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10643,7 +10643,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10757,7 +10757,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10871,7 +10871,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -10975,7 +10975,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11125,7 +11125,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11261,7 +11261,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11383,7 +11383,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11514,7 +11514,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11638,7 +11638,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11772,7 +11772,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -11886,7 +11886,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12010,7 +12010,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12134,7 +12134,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12258,7 +12258,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12382,7 +12382,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12486,7 +12486,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12590,7 +12590,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12736,7 +12736,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -12885,7 +12885,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -12957,7 +12957,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -13128,7 +13128,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -13208,7 +13208,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -13292,7 +13292,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -13537,7 +13537,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -13627,7 +13627,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -13721,7 +13721,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -13835,7 +13835,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -13949,7 +13949,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -14122,7 +14122,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -14202,7 +14202,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -14306,7 +14306,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -14517,7 +14517,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -14597,7 +14597,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -14691,7 +14691,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -14793,7 +14793,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -14907,7 +14907,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15014,7 +15014,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15118,7 +15118,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15225,7 +15225,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15400,7 +15400,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -15480,7 +15480,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -15574,7 +15574,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15676,7 +15676,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15800,7 +15800,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -15977,7 +15977,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -16103,7 +16103,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -16247,7 +16247,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -16327,7 +16327,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -16431,7 +16431,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -16513,7 +16513,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -16651,7 +16651,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -16757,7 +16757,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -16939,7 +16939,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -17019,7 +17019,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -17123,7 +17123,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
@@ -17286,7 +17286,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "422": {
             "content": {
@@ -17366,7 +17366,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "409": {
             "content": {
@@ -17470,7 +17470,7 @@
                 }
               }
             },
-            "description": "관리자 아님·비활성 (FORBIDDEN)"
+            "description": "관리자 아님·비활성 (FORBIDDEN), 2단계 인증 전 세션 (MFA_REQUIRED)"
           },
           "404": {
             "content": {
