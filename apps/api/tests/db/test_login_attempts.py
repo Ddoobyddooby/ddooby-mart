@@ -12,14 +12,17 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from ipaddress import ip_address
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg.rows import dict_row
 from pydantic import SecretStr
 
+from app.db.connection import Conn as DbConn
 from app.main import create_app
 from app.modules.login_attempt import service
+from app.modules.login_attempt.schemas import LoginAttemptAllowed, LoginAttemptIn
 from tests.conftest import make_settings
 from tests.db.conftest import ApiLogin, Connect
 from tests.db.helpers import CHECK, PRIVILEGE, Conn, violates
@@ -151,6 +154,64 @@ def test_window_expires_and_retry_after_is_exact(limiter: Limiter) -> None:
     assert not blocked["allowed"] and 1 <= blocked["retry_after_seconds"] <= 10
     limiter.age(attempts[0], 901)
     assert limiter.start()["allowed"]
+
+
+@pytest.mark.parametrize(("age", "allowed"), [("899.999999", False), ("900", True)])
+def test_window_boundary_is_exactly_15_minutes(
+    migration_connect: Connect, age: str, allowed: bool
+) -> None:
+    # 한 트랜잭션의 now()는 고정이라 정각을 정확히 만들 수 있다. 끝에 롤백한다
+    key = secrets.token_urlsafe(32)
+    body = LoginAttemptIn.model_validate({"purpose": "TOTP", "email": EMAIL, "client_ip": IP})
+    with (
+        migration_connect() as raw,
+        raw.transaction(force_rollback=True),
+    ):
+        conn = cast(DbConn, raw)
+        conn.row_factory = dict_row
+        attempts = [service.start(conn, key, body) for _ in range(5)]
+        first = attempts[0]
+        assert isinstance(first, LoginAttemptAllowed)
+        conn.execute(
+            "update app.login_attempts set created_at = now() - %s::interval where id = %s",
+            (f"{age} seconds", first.attempt_id),
+        )
+        result = service.start(conn, key, body)
+    assert result.allowed is allowed
+    if not isinstance(result, LoginAttemptAllowed):
+        assert result.retry_after_seconds == 1
+
+
+@pytest.mark.parametrize("value", [1, 0, 3405803783, True, False, 1.5, [IP], {"ip": IP}])
+def test_client_ip_must_be_text_or_null(
+    limiter: Limiter, caplog: pytest.LogCaptureFixture, value: object
+) -> None:
+    """codex-review S2: 숫자·불리언이 IP로 바뀌어 기록되지 않는다."""
+    caplog.set_level(logging.DEBUG)
+    with limiter.connect() as conn:
+        email_hash = service._hash(limiter.key, "email", EMAIL)  # pyright: ignore[reportPrivateUsage]
+        response = limiter.client.post(
+            START,
+            json={"purpose": "PASSWORD", "email": EMAIL, "client_ip": value},
+            headers={"X-Internal-Key": limiter.key},
+        )
+        # 어떤 IP로 바뀌었든 이 이메일의 기록이 없어야 한다
+        row = conn.execute(
+            "select count(*) from app.login_attempts where email_hash = %s", (email_hash,)
+        ).fetchone()
+    assert response.status_code == 422, response.text
+    assert row == (0,)
+    detail = response.json()["error"]["details"]
+    assert [d["loc"][:2] for d in detail] == [["body", "client_ip"]]
+    assert "input" not in detail[0]
+    for text in (response.text, caplog.text):
+        assert "limit-person" not in text and IP not in text and "3405803783" not in text
+
+
+@pytest.mark.parametrize("ip", ["203.0.113.7", "2001:db8::1", "::ffff:203.0.113.7", None])
+def test_text_ip_and_null_are_recorded(limiter: Limiter, ip: str | None) -> None:
+    assert limiter.start(ip=ip)["allowed"]
+    assert limiter.count() == 1
 
 
 def test_retry_after_waits_for_the_longer_limit(limiter: Limiter) -> None:
