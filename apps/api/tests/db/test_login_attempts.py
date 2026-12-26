@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from ipaddress import ip_address
+from threading import Barrier
 from typing import Any, cast
 
 import pytest
@@ -282,31 +283,62 @@ def test_totp_email_window_boundary(migration_connect: Connect, age: str, allowe
 def test_totp_retry_after_is_the_longest_limit(limiter: Limiter) -> None:
     here = [limiter.start(purpose="TOTP")["attempt_id"] for _ in range(5)]
     others = [limiter.start(ip=ip, purpose="TOTP")["attempt_id"] for ip in spread(25)]
-    # 이 위치의 5건은 400초 뒤, 이메일 전체 30건은 가장 오래된 것이 빠지는 100초 뒤
+    # 이 위치의 5건은 400초 뒤, 이메일 전체 30건은 가장 오래된 것이 빠지는 100초 뒤.
+    # 다른 위치의 나이는 서로 다르고 오래된 것부터 고쳐 쓴다(집계의 정렬이 빠지면 값이 틀어진다)
     for attempt in here:
         limiter.age(attempt, 500)
-    for attempt in others:
-        limiter.age(attempt, 800)
+    for n, attempt in enumerate(others):
+        limiter.age(attempt, 800 - 8 * n)
     assert 380 <= limiter.start(purpose="TOTP")["retry_after_seconds"] <= 400
     assert 80 <= limiter.start(ip="203.0.113.50", purpose="TOTP")["retry_after_seconds"] <= 100
-    # 반대로 이메일 전체 한도가 더 길 때: 이 위치는 50초 뒤, 다른 위치의 30건은 800초 뒤
+    # 반대로 이메일 전체 한도가 더 길 때: 이 위치는 50초 뒤, 다른 위치 30건은 800초 뒤
     for attempt in here:
         limiter.age(attempt, 1000)
     others += [limiter.start(ip=ip, purpose="TOTP")["attempt_id"] for ip in spread(5)]
-    for attempt in others:
-        limiter.age(attempt, 100)
+    for n, attempt in enumerate(others):
+        limiter.age(attempt, 100 - 3 * n)
     for attempt in here:
         limiter.age(attempt, 850)
     assert 780 <= limiter.start(purpose="TOTP")["retry_after_seconds"] <= 800
 
 
+def test_totp_retry_after_does_not_depend_on_scan_order(migration_connect: Connect) -> None:
+    # 인덱스 순서로 읽으면 정렬이 없어도 우연히 맞는다. 그 계획을 꺼서 집계의 order by를 확인한다
+    key = secrets.token_urlsafe(32)
+
+    def body(ip: str | None) -> LoginAttemptIn:
+        return LoginAttemptIn.model_validate({"purpose": "TOTP", "email": EMAIL, "client_ip": ip})
+
+    with migration_connect() as raw, raw.transaction(force_rollback=True):
+        conn = cast(DbConn, raw)
+        conn.row_factory = dict_row
+        conn.execute("set local enable_indexscan = off")
+        conn.execute("set local enable_indexonlyscan = off")
+        for n, ip in enumerate(spread(30)):
+            attempt = service.start(conn, key, body(ip))
+            assert isinstance(attempt, LoginAttemptAllowed)
+            conn.execute(
+                "update app.login_attempts set created_at = now() - make_interval(secs => %s)"
+                " where id = %s",
+                (800 - 8 * n, attempt.attempt_id),
+            )
+        result = service.start(conn, key, body("203.0.113.50"))
+    assert not isinstance(result, LoginAttemptAllowed)
+    assert result.retry_after_seconds == 100
+
+
 def test_concurrent_totp_from_many_places_never_exceeds_email_limit(limiter: Limiter) -> None:
+    # 한도 직전까지 채우고 한꺼번에 보내야 이메일 잠금이 없을 때 늘 넘친다(claude-review S3-4)
+    assert all(limiter.start(ip=ip, purpose="TOTP")["allowed"] for ip in spread(29))
+    barrier = Barrier(30, timeout=30)
+
     def run(n: int) -> bool:
-        return limiter.start(ip=f"198.51.100.{n}", purpose="TOTP")["allowed"]
+        barrier.wait()
+        return limiter.start(ip=f"203.0.113.{n}", purpose="TOTP")["allowed"]
 
     with ThreadPoolExecutor(30) as pool:
-        results = list(pool.map(run, range(60)))
-    assert sum(results) == 30
+        results = list(pool.map(run, range(30)))
+    assert sum(results) == 1
     assert limiter.count() == 30
 
 
