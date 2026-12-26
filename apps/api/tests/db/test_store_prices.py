@@ -24,6 +24,7 @@ from tests.comparison.factories import N
 from tests.db.helpers import (
     Conn,
     World,
+    check_speed,
     insert,
     insert_many,
     price_values,
@@ -434,15 +435,19 @@ def test_cursor_is_bound_to_store(adb: Conn, aworld: World) -> None:
 # ── 규모 ──
 
 
-def test_thousand_products_speed(adb: Conn, aworld: World) -> None:
-    """마트 1곳 상품 1,000개(상품마다 기록 2건). 쿼리 2번(listing이 확인)."""
-    w = aworld
+def test_thousand_products_speed(mdb: Conn, mworld: World) -> None:
+    """마트 1곳 상품 1,000개(상품마다 기록 2건). 쿼리 2번(listing이 확인).
+
+    빈 테이블에 막 넣은 행은 통계가 없어 느린 계획을 고를 수 있다(3.4초, ANALYZE 뒤 0.14초).
+    그래서 ANALYZE를 할 수 있는 소유자 연결로 넣고 잰다.
+    """
+    w = mworld
     products = [
         {**product_values(w.group, name=f"속도 {i:04d}"), "id": uuid.uuid4()} for i in range(1000)
     ]
-    insert_many(adb, "products", products)
+    insert_many(mdb, "products", products)
     maps = [{"id": uuid.uuid4(), "store_id": w.store_a, "product_id": p["id"]} for p in products]
-    insert_many(adb, "store_products", maps)
+    insert_many(mdb, "store_products", maps)
     rows = [
         price_values(
             w,
@@ -456,18 +461,18 @@ def test_thousand_products_speed(adb: Conn, aworld: World) -> None:
         for i, m in enumerate(maps)
         for j in range(2)
     ]
-    insert_many(adb, "price_records", rows)
+    insert_many(mdb, "price_records", rows)
+    mdb.execute("analyze app.products, app.store_products, app.price_records, app.stores")
     started = time.perf_counter()
-    first, cursor = listing(adb, w.store_a, limit=100)
+    first, cursor = listing(mdb, w.store_a, limit=100)
     elapsed_ms = (time.perf_counter() - started) * 1000
     assert len(first) == 100 and cursor is not None
     total = len(first)
     while cursor is not None:
-        page, cursor = listing(adb, w.store_a, limit=100, cursor=cursor)
+        page, cursor = listing(mdb, w.store_a, limit=100, cursor=cursor)
         total += len(page)
     assert total == 1000
-    print(f"store prices: 1000 products, {len(rows)} records, first page {elapsed_ms:.1f}ms")
-    assert elapsed_ms < 2000
+    check_speed(2000, store_prices=elapsed_ms)
 
 
 # ── HTTP ──

@@ -23,6 +23,7 @@ from tests.comparison.factories import N
 from tests.db.helpers import (
     Conn,
     World,
+    check_speed,
     insert,
     insert_many,
     price_values,
@@ -490,10 +491,7 @@ def test_promotion_with_500_products_speed(adb: Conn, aworld: World) -> None:
     store_rows, _ = store_list(adb, w, w.store_a, limit=100)
     store_ms = (time.perf_counter() - started) * 1000
     assert len(store_rows) == 100
-    print(
-        f"promotion detail: 500 items first page {elapsed_ms:.1f}ms, store filter {store_ms:.1f}ms"
-    )
-    assert elapsed_ms < 2000 and store_ms < 2000
+    check_speed(2000, promotion_detail=elapsed_ms, store_filter=store_ms)
 
 
 # ── HTTP ──

@@ -212,6 +212,7 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 | `contract` | `pnpm contract:check` | `pnpm api:generate` 후 diff 검토·커밋 |
 | `api-db` | 로컬 Supabase를 띄워(realtime·imgproxy·mailpit·postgres-meta·studio·edge-runtime·logflare·vector·supavisor 제외, migration·seed 자동 적용) DB·Auth 포함 pytest 전체. 키는 `supabase status -o env`에서 읽어 `::add-mask::` 뒤 TEST_* 변수로 넘기고, 시작 출력(키가 찍힌다)은 로그에 남기지 않는다. `CI_FORBID_SKIPS=1`이라 **건너뛴 테스트가 1건이라도 있으면 실패** | 아래 "DB 테스트"처럼 TEST_* 변수 4개를 주고 `CI_FORBID_SKIPS=1 pnpm api:test` |
 
+- 속도 테스트의 시간 상한은 `CI=true`(GitHub Actions 기본값)일 때만 강제한다(`tests/db/helpers.py`의 `check_speed`). 로컬은 시간을 출력만 하고 쿼리 수와 결과를 본다(2026-12-26 점검 S3-6). 로컬에서도 강제하려면 `CI=true`를 준다
 - `CI_FORBID_SKIPS=1`은 `apps/api/tests/conftest.py` 훅이 본다. 건너뛴 테스트(수집 단계 skip 포함, xfail 제외)가 있으면 종료 코드를 실패로 바꾸고 이유를 출력한다. 변수가 없으면(로컬 기본) 지금처럼 건너뛰고 통과한다
 - CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
 - Playwright E2E(`pnpm test:e2e`)는 아직 없다(T10 이후)

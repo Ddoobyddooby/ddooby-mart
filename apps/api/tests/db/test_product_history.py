@@ -17,7 +17,16 @@ from app.modules.comparison.engine import KST
 from app.modules.product.history import HistoryRecord, Period, ProductHistory
 from app.modules.product.history_service import get_history
 from tests.comparison.factories import N
-from tests.db.helpers import Conn, World, insert, insert_many, price_values, product_values, revoke
+from tests.db.helpers import (
+    Conn,
+    World,
+    check_speed,
+    insert,
+    insert_many,
+    price_values,
+    product_values,
+    revoke,
+)
 from tests.db.test_price_api import Api, api, price_admin
 from tests.db.test_product_prices import loose_product, prices
 from tests.db.test_product_search_prices import (
@@ -441,8 +450,7 @@ def test_year_of_twenty_stores_speed(adb: Conn, aworld: World) -> None:
         assert len(body.records) == 500 and body.truncated
         assert all(r.on_chart for r in body.records)
         assert (body.latest_before is None) == (period == "1y")
-    print(f"history: {len(rows)} records, 3m {took['3m']:.1f}ms, 1y {took['1y']:.1f}ms")
-    assert max(took.values()) < 2000
+    check_speed(2000, history_3m=took["3m"], history_1y=took["1y"])
 
 
 # ── HTTP ──

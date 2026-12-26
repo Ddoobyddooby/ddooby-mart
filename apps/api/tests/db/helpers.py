@@ -1,6 +1,7 @@
 """DB 테스트 도우미: 기준 행 만들기와 제약 위반 단언."""
 
 import itertools
+import os
 import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -177,6 +178,17 @@ def revoke(conn: Conn, w: World, price_id: uuid.UUID, reason: str = "오입력")
         " where id = %s",
         (w.admin, reason, price_id),
     )
+
+
+def check_speed(limit_ms: float, **took_ms: float) -> None:
+    """시간 상한은 CI에서만 강제한다. 로컬은 다른 탭의 부하로 흔들려 재기만 한다(점검 S3-6).
+
+    로컬에서도 지키는 것은 쿼리 수(CountingConn)와 결과다. CI=true는 GitHub Actions가 넣는다.
+    """
+    print(", ".join(f"{name} {ms:.1f}ms" for name, ms in took_ms.items()))
+    if os.environ.get("CI") == "true":
+        slow = {name: ms for name, ms in took_ms.items() if ms >= limit_ms}
+        assert not slow, f"{limit_ms}ms를 넘었다"
 
 
 def insert_many(conn: Conn, table: str, rows: list[dict[str, object]]) -> None:

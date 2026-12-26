@@ -112,7 +112,8 @@ def clean_stats(migration_connect: Connect) -> None:
             (["products", "store_products", "price_records", "stores"],),
         ).fetchall()
     # 다른 세션이 테이블을 잡고 있으면 VACUUM이 빈 쪽을 못 자른다. 속도 실패로 보이기 전에 알린다
-    assert not left, f"다른 DB 세션 때문에 죽은 쪽이 남았다(혼자 다시 실행): {left}"
+    if os.environ.get("CI") == "true":  # 시간 상한도 CI에서만 강제한다(helpers.check_speed)
+        assert not left, f"다른 DB 세션 때문에 죽은 쪽이 남았다(혼자 다시 실행): {left}"
 
 
 @pytest.fixture
