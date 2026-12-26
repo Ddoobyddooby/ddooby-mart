@@ -432,20 +432,23 @@ def test_truncation_boundary(adb: Conn, aworld: World) -> None:
     assert charted(history(adb, w)) == charted(cut) and cut.latest_before is None
 
 
-@pytest.mark.usefixtures("clean_stats")
-def test_year_of_twenty_stores_speed(adb: Conn, aworld: World) -> None:
-    """마트 20곳 x 365일. 쿼리 2번(history가 확인)."""
-    w = aworld
-    stores = [store(adb, w.region, f"이력{i:02d}") for i in range(20)]
-    maps = [(s, mapping(adb, s, w.product)) for s in stores]
+def test_year_of_twenty_stores_speed(mdb: Conn, mworld: World) -> None:
+    """마트 20곳 x 365일. 쿼리 2번(history가 확인).
+
+    통계를 만들고 잰다. 소유자 연결인 이유와 한계는 `test_thousand_products_speed`와 같다.
+    """
+    w = mworld
+    stores = [store(mdb, w.region, f"이력{i:02d}") for i in range(20)]
+    maps = [(s, mapping(mdb, s, w.product)) for s in stores]
     rows = [(s, sp, 1000 + (i * 7 + d) % 90, N - DAY * d) for i, (s, sp) in enumerate(maps)
             for d in range(365)]  # fmt: skip
     for i in range(0, len(rows), 3650):
-        bulk(adb, w, rows[i : i + 3650])
+        bulk(mdb, w, rows[i : i + 3650])
+    mdb.execute("analyze app.products, app.store_products, app.price_records, app.promotions")
     took: dict[str, float] = {}
     for period in ("3m", "1y"):
         started = time.perf_counter()
-        body = history(adb, w, period=period)
+        body = history(mdb, w, period=period)
         took[period] = (time.perf_counter() - started) * 1000
         assert len(body.records) == 500 and body.truncated
         assert all(r.on_chart for r in body.records)

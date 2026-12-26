@@ -12,7 +12,6 @@
 
 import os
 import secrets
-import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -90,38 +89,6 @@ def api_connect(api_login: ApiLogin) -> Connect:
         return psycopg.connect(api_login.url, connect_timeout=5)
 
     return connect
-
-
-@pytest.fixture
-def clean_stats(migration_connect: Connect) -> None:
-    """가격 조회 테이블에서 앞 테스트가 남긴 죽은 쪽과 통계를 치운다(속도 테스트용).
-
-    롤백된 행의 쪽만 남은 테이블이 ANALYZE되면(autovacuum) reltuples=0, relpages>0이 되어 새로 넣은
-    행도 1행으로 추정하고 느린 중첩 루프를 고른다(PR #56 CI에서 8초). VACUUM은 빈 쪽을 잘라 낸다.
-    테스트 연결이 트랜잭션을 열기 전에 끝나야 하므로 인자가 아니라 `usefixtures`로 쓴다.
-    """
-    with migration_connect() as conn:
-        conn.autocommit = True
-        # autovacuum 등이 잠깐 잡고 있으면 VACUUM이 빈 쪽을 못 자른다(PR #60 CI). 몇 번 더 한다
-        left: list[tuple[object, ...]] = []
-        for attempt in range(5):
-            if attempt:
-                time.sleep(1)
-            conn.execute(
-                "vacuum (analyze) app.regions, app.stores, app.categories, app.product_groups,"
-                " app.products, app.store_products, app.price_sources, app.promotions,"
-                " app.price_records"
-            )
-            left = conn.execute(
-                "select relname from pg_class where relnamespace = 'app'::regnamespace"
-                " and relkind = 'r' and reltuples = 0 and relpages > 0 and relname = any(%s)",
-                (["products", "store_products", "price_records", "stores"],),
-            ).fetchall()
-            if not left:
-                break
-    # 계속 잡혀 있으면 빈 쪽이 남는다. 속도 실패로 보이기 전에 알린다
-    if os.environ.get("CI") == "true":  # 시간 상한도 CI에서만 강제한다(helpers.check_speed)
-        assert not left, f"다른 DB 세션 때문에 죽은 쪽이 남았다(혼자 다시 실행): {left}"
 
 
 @pytest.fixture
