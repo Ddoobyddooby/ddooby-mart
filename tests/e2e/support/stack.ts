@@ -16,6 +16,8 @@ export type Stack = {
   /** 표 소유자 연결. 관리자 생성 명령에만 쓴다 */
   ownerDatabaseUrl: string;
   secretKey: string;
+  /** 브라우저에 나가도 되는 키. 이 키만 가진 사람에게 무엇이 막히는지 볼 때 쓴다 */
+  publishableKey: string;
   dbContainer: string;
   runDir: string;
   secretsFile: string;
