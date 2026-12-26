@@ -57,7 +57,7 @@
   - QA(2026-12-11): claude-review 보안 리뷰 대행(WORKFLOW 8.8 보안 필터 대비) → 지적 있음, 반영 보류 아님(S2 2·S3 7) → 수정 06c89cb(API)·9d15a9b(웹), claude-main diff·재검사 확인. 원문 [T05-review](../.claude-out/T05-review.md).
   - 공개 전 필수(R01 전): 관리자 2단계 인증(TOTP, aal2 검사), 로그인 시도 제한(웹 서버 경유라 Supabase IP 제한이 서버 IP에 걸림 — 앱 수준 IP·이메일 제한/CAPTCHA, 리뷰 S2-2).
 
-- [ ] **T05-F** claude-1/2 — 관리자 2단계 인증, 로그인 시도 제한
+- [x] **T05-F** claude-1/2 — 관리자 2단계 인증, 로그인 시도 제한
   - 선행: T05; 담당 경로 후보: `api/core/security, api/modules/admin, web/admin/login`
   - 결정(2026-12-26 사용자, 추천대로): 인증 숫자는 로그인할 때마다 묻는다. 예비 인증 앱을 하나 더 등록하고, 둘 다 없으면 서버 명령으로 초기화한다. 같은 이메일과 접속 위치에서 15분에 5번 틀리면 막는다.
   - 2026-12-26 PM claude-main · API claude-2 · 화면 claude-1(T29 뒤) · 리뷰 claude-review·codex-review(듀얼). [계약 5.21](api/contract.md). `login_attempts` 표를 추가한다
@@ -65,7 +65,7 @@
   - QA: 독립 리뷰: 인증/보안.
   - [개발 회고](learning/T05-F-admin-mfa.md) · [ADR-0017](adr/0017-admin-mfa-login-limit.md) · [PR #59](https://github.com/Ddoobyddooby/ddooby-mart/pull/59)
   - 결정 추가(2026-12-26 사용자): 인증 앱 숫자는 접속 위치와 상관없이 계정마다 15분에 30번까지.
-  - QA(2026-12-26): 듀얼 리뷰. [codex-review](../.codex-out/T05-F-review.md) 반영 보류(S2 `client_ip` 형식) → 수정 → 재리뷰 1·2 **통과**. [claude-review](../.claude-out/T05-F-review.md) **통과**(S3만). 미확인은 회고 5절.
+  - QA(2026-12-26): 듀얼 리뷰. [codex-review](../.codex-out/T05-F-review.md) 반영 보류(S2 `client_ip` 형식) → 수정 → 재리뷰 1·2 **통과**. [claude-review](../.claude-out/T05-F-review.md) **통과**(S3만). 실기기: 사용자가 Google Authenticator로 QR 등록과 재로그인을 확인(2026-12-26, 격리 환경). 미확인은 회고 5절.
 
 - [x] **T06** claude-1/2 — 지역·마트·카테고리 CRUD 및 비활성화 검증
   - [개발 회고](learning/T06-catalog.md) · [ADR-0002](adr/0002-price-history.md)
@@ -397,7 +397,7 @@
   - 2026-12-26 PM claude-main · 아이콘 시안 codex-design · 구현 claude-1 · 리뷰 claude-review. API·DB 변경과 새 의존성 없음
   - claude-main 확정: 서비스 워커는 API 응답과 관리자 화면을 저장하지 않는다. 가격은 화면이 응답을 검사한 뒤 IndexedDB에 따로 저장한 사본만 오프라인 화면에서 보인다. 끝난 행사는 숨기고, 그사이 가격이 바뀌거나 취소됐을 수 있다고 알린다. 가격 비교는 온라인에서만 된다.
   - [개발 회고](learning/T29-pwa-offline.md) · 새 ADR 없음 · [PR #58](https://github.com/Ddoobyddooby/ddooby-mart/pull/58)
-  - QA · [claude-review](../.claude-out/T29-review.md) **통과**(S3 3건). 반영 보류 없음. 웹 1,092건 통과. 실기기 확인은 병합 뒤에 한다(2026-12-26 사용자: 리뷰 통과 뒤 병합).
+  - QA · [claude-review](../.claude-out/T29-review.md) **통과**(S3 3건). 반영 보류 없음. 웹 1,092건 통과. 실기기 확인은 병합 뒤에 한다(2026-12-26 사용자: 리뷰 통과 뒤 병합). → 병합 뒤 확인(2026-12-26, Galaxy A16): 설치, 비행기 모드에서 저장한 우유 가격과 마지막 확인 시각 표시. T29-F 수정은 들어 있지 않은 빌드다.
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 독립 리뷰: 캐시.
 

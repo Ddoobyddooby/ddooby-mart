@@ -32,5 +32,6 @@
 
 - API 3,184건(claude-review 실행), 웹 1,159건 통과.
 - [codex-review](../../.codex-out/T05-F-review.md), [claude-review](../../.claude-out/T05-F-review.md) 모두 **통과**. 반영 보류 없음.
-- 미확인: 실제 휴대폰 인증 앱(병합 전 사용자와 확인), iPhone, 운영 Supabase 한도와 접속 IP 헤더, 서버가 여러 대일 때 마지막 앱의 동시 삭제. 운영 항목은 R01로 넘겼다.
+- 실기기: 2026-12-26 사용자가 Google Authenticator(Galaxy A16)로 QR 등록, 로그아웃 뒤 비밀번호와 숫자로 재로그인을 확인했다. 중간에 멈춘 등록은 다시 시작할 때 지워졌다.
+- 미확인: iPhone, 운영 Supabase 한도와 접속 IP 헤더, 서버가 여러 대일 때 마지막 앱의 동시 삭제. 운영 항목은 R01로 넘겼다.
 - 이미 옛 migration을 적용한 격리 DB에는 새 인덱스가 없다. 공유 DB에는 병합 뒤 처음 적용한다.
