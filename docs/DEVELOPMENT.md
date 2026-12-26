@@ -130,7 +130,7 @@ pnpm api:check
 
 ### 관리자 인증 (T05, 2026-12-11 macOS arm64 확인)
 
-규칙은 [API 계약 5절](api/contract.md). 로컬 Supabase 설정(`supabase/config.jsonc`): 공개 가입 끔(`auth.enable_signup = false`), 비밀번호 최소 12자.
+규칙은 [API 계약 5절](api/contract.md). 로컬 Supabase 설정(`supabase/config.jsonc`): 공개 가입 끔(`auth.enable_signup = false`), 비밀번호 최소 12자, TOTP 등록·확인 켬, access token 900초(T05-F).
 
 **Auth 설정을 바꿨을 때 — 로컬 Supabase 재시작** (공유 DB라 다른 탭도 끊긴다. 직전·직후 claude-main에 알린다)
 
@@ -138,7 +138,7 @@ pnpm api:check
 pnpm db:stop     # 기본으로 데이터 볼륨을 보존한다(--no-backup 쓰지 않는다)
 pnpm db:start
 ```
-확인: `curl -s http://127.0.0.1:54321/auth/v1/settings -H "apikey: <PUBLISHABLE_KEY>"`의 `disable_signup`이 `true`. 2026-12-11 재시작 뒤 migration·`app_api` 역할·데이터 유지 확인.
+확인: `curl -s http://127.0.0.1:54321/auth/v1/settings -H "apikey: <PUBLISHABLE_KEY>"`의 `disable_signup`이 `true`. TOTP·토큰 수명은 `docker exec supabase_auth_ddooby-mart printenv GOTRUE_MFA_TOTP_ENROLL_ENABLED GOTRUE_MFA_TOTP_VERIFY_ENABLED GOTRUE_JWT_EXP`가 `true`·`true`·`900`. 2026-12-11 재시작 뒤 migration·`app_api` 역할·데이터 유지 확인.
 
 **첫 관리자 만들기** (서버 전용. 공개 가입이 꺼져 있어 이 방법뿐이다)
 
@@ -151,15 +151,27 @@ pnpm admin:create --email admin@example.com --display-name "운영자"
 - Admin API로 이메일 확인된 Auth 사용자를 만들고 `app.admin_users`에 넣는다. 표 추가가 실패하면 만든 Auth 사용자를 지운다
 - 비밀번호는 인자로 받지 않는다. 자동화에서는 `--password-stdin`(표준 입력 첫 줄)
 - `ADMIN_SETUP_DATABASE_URL`은 이 스크립트만 쓴다. **운영 API 서버 환경변수에는 넣지 않는다**(API 실행 역할은 `admin_users` 쓰기 권한이 없다)
-- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크). **계정 즉시 차단은 이 방법뿐이다** — 로그아웃해도 이미 발급된 access token은 만료(최대 1시간)까지 유효하지만, 비활성화는 다음 요청부터 403이다
+- 관리자 비활성화는 아직 명령이 없다. 소유자 연결로 `update app.admin_users set active = false where user_id = …`(관리자 관리 화면은 후속 태스크). **계정 즉시 차단은 이 방법뿐이다** — 로그아웃해도 이미 발급된 access token은 만료(최대 15분)까지 유효하지만, 비활성화는 다음 요청부터 403이다
 - 스크립트가 `admin_users` 추가에 실패하고 Auth 사용자 삭제까지 실패하면, 남은 `user_id`와 정리 방법을 출력하고 종료 코드 1로 끝난다(T05 리뷰 S3-4)
+
+**2단계 인증 초기화** (T05-F, 인증 앱을 모두 잃어버렸을 때. 서버 전용)
+
+```bash
+pnpm admin:reset-mfa --email admin@example.com
+```
+- `ADMIN_SETUP_DATABASE_URL`(소유자 연결)만 쓴다. 관리자 한 명의 인증 앱과 세션을 **한 트랜잭션**에서 지운다. 실패하면 아무것도 바뀌지 않고 종료 코드 1이다. 여러 번 실행해도 안전하다
+- Supabase Admin API를 쓰지 않는 이유: 사용자 id로 세션을 끝내는 호출이 없고, 인증 앱만 지우면 기존 세션이 `aal1`로 계속 갱신된다(2026-12-26 로컬 실측). 대신 Supabase가 관리하는 `auth.mfa_factors`·`auth.sessions`에 기댄다. Supabase를 올린 뒤에는 `tests/db/test_admin_auth.py`로 확인한다
+- 초기화한 계정은 **비밀번호만으로 새 인증 앱을 등록할 수 있다**. 비밀번호 유출이 의심되면 비밀번호도 바꾼다. 이미 발급된 access token은 최대 15분 유효하므로 즉시 막으려면 `admin_users.active = false`
+
+**로그인 시도 제한** (T05-F, [계약 5.21절](api/contract.md)): `INTERNAL_API_KEY`를 `apps/api/.env`와 `apps/web/.env.local`에 같은 값으로 둔다(32자 이상, `openssl rand -hex 32`). 없거나 짧으면 API 내부 경로가 503이고 웹 로그인이 진행되지 않는다. 키를 바꾸면 저장된 해시와 이어지지 않아 시도 횟수가 처음부터 다시 센다. 로컬 잠금을 풀려면 소유자 연결로 `delete from app.login_attempts`.
 
 **인증 테스트**
 
 | 테스트 | 필요 변수 | 내용 |
 |---|---|---|
 | `tests/test_security.py`, `tests/test_admin_me.py`, `tests/test_create_admin.py` | 없음 | 로컬 생성 키로 JWT·JWKS 캐시·`/admin/me` 401/403/503 |
-| `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인 → 200, 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
+| `tests/db/test_admin_auth.py` | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_PUBLISHABLE_KEY`, **`TEST_SUPABASE_SECRET_KEY`**(`db:status`의 `SECRET_KEY`) | 실제 Auth로 사용자 생성·로그인·TOTP 등록과 확인 → 200, 비밀번호만 통과한 세션 403 `MFA_REQUIRED`, 갱신 뒤 aal2 유지, aal1에서 앱 등록·삭제 거부, 예비 앱, 초기화와 실패 시 되돌리기(T05-F). TOTP가 켜진 스택이 필요하다. 비관리자·비활성 403, 변조·API 키 401, 가입 거부, 생성 스크립트 실패 시 되돌리기. 만든 사용자·행은 끝에 지운다 |
+| `tests/test_login_attempt_api.py`, `tests/test_reset_admin_mfa.py`, `tests/db/test_login_attempts.py` (T05-F) | DB 테스트만 `TEST_DATABASE_URL` | 내부 키 401·503, 422에 입력값 미포함, 이메일·IP 묶기, 한도·대기 시간·해제·동시 요청·교착·정리, 해시만 저장 |
 | `tests/db/test_collection_api.py`, `tests/db/test_collection_storage_privacy.py` (T11) | `TEST_DATABASE_URL`, `TEST_SUPABASE_URL`, `TEST_SUPABASE_SECRET_KEY`(권한 테스트는 `TEST_SUPABASE_PUBLISHABLE_KEY`도) | 실제 로컬 Storage로 서명 업로드·검증·확정·취소·바이트 조회, 형식 위장·잘림·압축 폭탄·HEIC·회전·GPS·15MiB·10장·중복·Storage 장애·실패 순서별 잔여물. 버킷 비공개(키 없음·publishable·로그인 사용자 거부). 만든 수집 행·Storage 객체는 끝에 지운다 |
 | `tests/test_collection_storage_stream.py` (T11 리뷰 1차) | 없음 | Storage 응답·클라이언트 소유권: 정상 끝·클라이언트 끊김·Storage 중간 끊김·오류 본문 읽기 실패에서 닫힘과 503 매핑(MockTransport) |
 
@@ -181,10 +193,13 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | JWT 서명 키 | 비대칭(ES256 또는 RS256), JWKS에 `kid`·`alg` 있음 | 레거시 HS256이면 모든 관리자 요청 401(안전한 쪽 실패) |
 | `SUPABASE_JWT_ISSUER` | 운영 토큰의 `iss`와 정확히 같음(`https://<project>.supabase.co/auth/v1`) | 모든 관리자 요청 401 |
 | `SUPABASE_JWT_AUDIENCE` | `authenticated` | 모든 관리자 요청 401 |
-| access token 수명 | 기본 3600초. 줄일지(예: 10~15분)는 2단계 인증 작업과 함께 결정 | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
-| 로그인 시도 제한 | 웹 서버 IP 하나에 걸리지 않게 앱 수준 제한·CAPTCHA·2단계 인증 중 하나 이상(리뷰 S2-2, 웹 담당) | 무차별 대입 억제 약함, 한 사람이 관리자 로그인 전체를 429로 막을 수 있음 |
+| access token 수명 | 900초(T05-F) | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
+| 로그인 시도 제한 | `INTERNAL_API_KEY`가 웹·API 서버에 같은 값(32자 이상, 로컬과 다른 값) | 503으로 관리자 로그인 불가(안전한 쪽 실패) |
+| `CLIENT_IP_HEADER` | 배포 플랫폼이 **덮어쓰는** 헤더 하나(웹 서버) | 비우면 모두 한 위치로 세어 20번 실패로 전체 로그인이 막힘. 사용자가 보낸 값이 통과하는 헤더면 한도 우회 |
+| Supabase 로그인·MFA 한도 | 대시보드 값 확인. MFA 등록·확인은 공식 문서상 IP당 분당 15회(버스트 30, 변경 불가). 웹 서버가 부르므로 서버 IP 하나로 센다. 로컬에는 IP 제한이 걸리지 않아 실측하지 못했다 | 한 사람이 웹 서버의 한도를 소진. 비밀번호가 유출되면 공개 키로 Auth를 직접 불러 숫자를 추측할 수 있음 |
 | `ADMIN_SETUP_DATABASE_URL` | 운영 API 서버 환경변수에 **없음** | API 프로세스가 소유자 연결 정보를 가짐 |
-| 2단계 인증 | 공개 전 별도 작업. 붙이면 API가 `aal` claim(`aal2`)을 검사해야 한다 | — |
+| 2단계 인증 | TOTP 등록·확인 켜짐. 새 로그인 토큰의 `aal`이 `aal1`, 숫자 확인 뒤 `aal2` | 꺼져 있으면 관리자 전원 403 `MFA_REQUIRED`(안전한 쪽 실패) |
+| `pnpm admin:reset-mfa` | 운영 소유자 연결로 `auth.sessions`·`auth.mfa_factors` 삭제 권한 확인(로컬만 확인함) | 인증 앱을 잃었을 때 초기화 실패 |
 
 ### 계약·CI (T10, 2026-12-13)
 
