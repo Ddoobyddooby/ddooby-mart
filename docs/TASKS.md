@@ -414,6 +414,13 @@
   - 2026-12-26 PM claude-main · 구현 claude-1 · 점검·리뷰 claude-review. [개발 회고](learning/A01-code-audit.md) · 새 ADR 없음 · [PR #62](https://github.com/Ddoobyddooby/ddooby-mart/pull/62)
   - QA · [claude-review](../.claude-out/audit-fix-review.md) **통과**(S3 이상 없음, nit 1~3 반영). 반영 보류 없음. 남은 것과 미확인은 회고 5절.
 
+- [x] **A02** claude-TF — 저장소 공개 전환과 사전 보안 점검
+  - 선행: 없음; 담당 경로: 저장소 설정, `README·AGENTS·CLAUDE`, 문서의 개인 경로와 외부 서비스 분석 자료
+  - 결정(2026-12-27 사용자): 기존 저장소를 공개로 전환한다. 커밋의 이메일·계정명과 과거 이력에 남는 분석 자료를 수용한다. QA 기록도 공개하고, 라이선스는 "모든 권리 보유"로 둔다. 외부 PR은 받지 않는다(협업자만 PR 생성).
+  - [개발 회고](learning/A02-public-repository.md) · 새 ADR 없음 · [PR #64](https://github.com/Ddoobyddooby/ddooby-mart/pull/64)
+  - QA(2026-12-27): codex-main·claude-review 듀얼 검증, 둘 다 **조건부 가능**(S0·S1 0건). 상세 보고서는 저장소 밖에 둔다.
+  - 완료 기준: 공개 후 main 보호·비밀 스캔·외부 기여자 Actions 승인을 설정하고 다시 조회해 확인, PR #63과 정리 PR의 CI 통과·병합.
+
 - [ ] **T30** 사용자/개발팀 — 권한 확보된 실제 3~5개 마트 가격·행사 등록, 출처 확인
   - 선행: Q02; 담당 경로 후보: `관리자 운영 절차`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
