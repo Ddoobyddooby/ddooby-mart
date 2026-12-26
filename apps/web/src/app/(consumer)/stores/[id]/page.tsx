@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { NoIndex } from "@/components/state/no-index";
 import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ export default async function Page({ params, searchParams }: PageProps<"/stores/
         <StoreScreen key={`${id} ${region.region.code}`} store={result.store} region={region.region} />
       ) : (
         <section className="px-5 pt-20 pb-12 text-center">
+          <NoIndex />
           <h1 className="text-[22px] font-bold">마트를 찾을 수 없어요</h1>
           <p className="mt-2 mb-6 text-sm text-muted-foreground">주소가 잘못됐거나 {region.region.name}에서 볼 수 없는 마트예요.</p>
           <Button asChild size="lg">

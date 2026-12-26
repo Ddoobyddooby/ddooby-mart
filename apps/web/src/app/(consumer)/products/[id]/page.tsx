@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { cache } from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { NoIndex } from "@/components/state/no-index";
 import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,7 @@ export default async function Page({ params, searchParams }: PageProps<"/product
         <ProductScreen key={`${id} ${region.region.code}`} product={result.product} regionCode={region.region.code} regionName={region.region.name} />
       ) : result.kind === "missing" ? (
         <section className="px-5 pt-20 pb-12 text-center">
+          <NoIndex />
           <ForgetSaved productId={id} />
           <h1 className="text-[22px] font-bold">상품을 찾을 수 없어요</h1>
           <p className="mt-2 mb-6 text-sm text-muted-foreground">주소가 잘못됐거나 더 이상 보여 주지 않는 상품이에요.</p>
