@@ -45,5 +45,6 @@
 | T29 | [저장한 가격은 언제부터 "지난 가격"일까?](T29-pwa-offline.md) | 없음(PLAN의 캐시 방침) |
 | T05-F | [비밀번호가 맞았는데 왜 실패로 셀까?](T05-F-admin-mfa.md) | [ADR-0017](../adr/0017-admin-mfa-login-limit.md) |
 | T31-A | [통과한 테스트는 정말 무언가를 확인했을까?](T31-A-admin-e2e.md) | 없음(테스트 도구) |
+| A01 | [꺼 둔 행사가 왜 공개할 때 되살아났을까?](A01-code-audit.md) | 없음(기존 규칙 적용) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.

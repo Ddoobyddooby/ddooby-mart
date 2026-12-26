@@ -408,6 +408,12 @@
   - 2026-12-26 PM claude-main · 구현 claude-1 · 리뷰 claude-review. [회고 6절](learning/T29-pwa-offline.md) · 새 ADR 없음 · [PR #60](https://github.com/Ddoobyddooby/ddooby-mart/pull/60)
   - QA · [claude-review](../.claude-out/T29-F-review.md) **통과**(S3 2건, 80d9ebf에서 반영). 반영 보류 없음. 실기기 설치와 오프라인은 T29 빌드로 확인했다. 이 수정분(사본 지우기, 비상용 워커)은 휴대폰에서 미확인.
 
+- [x] **A01** claude-1 — 2026-12-26 전체 코드 점검에서 나온 문제 수정
+  - 선행: T29-F, T05-F; [점검 결과](../.claude-out/audit-2026-12-26.md) S3-3~S3-6과 사소한 정리. S3-1·S3-2는 R01
+  - 결정(2026-12-26 사용자): 네 건과 정리를 지금 고친다.
+  - 2026-12-26 PM claude-main · 구현 claude-1 · 점검·리뷰 claude-review. [개발 회고](learning/A01-code-audit.md) · 새 ADR 없음 · [PR #62](https://github.com/Ddoobyddooby/ddooby-mart/pull/62)
+  - QA · [claude-review](../.claude-out/audit-fix-review.md) **통과**(S3 이상 없음, nit 1~3 반영). 반영 보류 없음. 남은 것과 미확인은 회고 5절.
+
 - [ ] **T30** 사용자/개발팀 — 권한 확보된 실제 3~5개 마트 가격·행사 등록, 출처 확인
   - 선행: Q02; 담당 경로 후보: `관리자 운영 절차`
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
