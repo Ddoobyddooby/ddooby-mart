@@ -210,7 +210,7 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | `pnpm api:openapi` | `create_app().openapi()`를 키 정렬·2칸 들여쓰기 JSON으로 `packages/api-client/openapi.json`에 쓴다. 환경변수·`.env`를 열지도 않아(`Settings.model_construct()`, 기본값만) 비밀값·호스트 주소가 들어가지 않고 어디서 돌려도 같다. UTF-8·LF 바이트로 쓴다 | 직접 부를 일은 드물다(아래 api:generate가 부른다) |
 | `pnpm api:generate` | api:openapi + `src/schema.ts` 생성 | **API의 경로·요청·응답 모델을 바꿨으면 같은 커밋에서** |
 | `pnpm contract:check` | api:generate 뒤 `packages/api-client`의 작업 트리나 스테이징이 **커밋(HEAD)**과 다르면(수정·새 파일·스테이징만 한 것) 실패하고 고치는 법을 출력 | API 변경을 커밋한 뒤·push 전, CI `contract` |
-| `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |
+| `pnpm check` | 루트 lint·typecheck·test·build(JS workspace) + e2e:typecheck + api:lint + api:typecheck + contract:check | push 전에 CI의 정적 검사를 한 번에. DB 테스트는 포함하지 않는다 |
 
 **커밋 전에는 contract:check가 실패하는 게 정상이다** — HEAD와 비교하기 때문이다. 생성 결과를 커밋한 뒤 다시 확인한다.
 
@@ -225,11 +225,42 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 | `web` | `pnpm install --frozen-lockfile` → 루트 lint·typecheck·test·build | `pnpm lint` 등 같은 명령. lockfile 오류면 `pnpm install` 후 `pnpm-lock.yaml` 커밋 |
 | `api-static` | `uv sync --locked` → ruff check·ruff format --check·pyright | `pnpm api:lint`·`pnpm api:format`·`pnpm api:typecheck` |
 | `contract` | `pnpm contract:check` | `pnpm api:generate` 후 diff 검토·커밋 |
+| `e2e` | `pnpm e2e:typecheck` → Chromium 설치 → `pnpm test:e2e`(아래 "브라우저 자동 테스트") | 같은 명령 |
 | `api-db` | 로컬 Supabase를 띄워(realtime·imgproxy·mailpit·postgres-meta·studio·edge-runtime·logflare·vector·supavisor 제외, migration·seed 자동 적용) DB·Auth 포함 pytest 전체. 키는 `supabase status -o env`에서 읽어 `::add-mask::` 뒤 TEST_* 변수로 넘기고, 시작 출력(키가 찍힌다)은 로그에 남기지 않는다. `CI_FORBID_SKIPS=1`이라 **건너뛴 테스트가 1건이라도 있으면 실패** | 아래 "DB 테스트"처럼 TEST_* 변수 4개를 주고 `CI_FORBID_SKIPS=1 pnpm api:test` |
 
 - `CI_FORBID_SKIPS=1`은 `apps/api/tests/conftest.py` 훅이 본다. 건너뛴 테스트(수집 단계 skip 포함, xfail 제외)가 있으면 종료 코드를 실패로 바꾸고 이유를 출력한다. 변수가 없으면(로컬 기본) 지금처럼 건너뛰고 통과한다
 - CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
-- Playwright E2E(`pnpm test:e2e`)는 아직 없다(T10 이후)
+
+### 브라우저 자동 테스트 (T31-A, 2026-12-26 macOS arm64 확인)
+
+```bash
+pnpm exec playwright install --only-shell chromium   # 처음 한 번. --headed·--debug를 쓰려면 --only-shell을 뺀다
+pnpm test:e2e                                        # 전체
+pnpm test:e2e admin-price --headed                   # 뒤의 인자는 Playwright에 넘긴다(파일 이름, -g 제목 등)
+```
+
+`tests/e2e/run.ts`가 실행마다 새 Supabase(프로젝트 `ddooby-mart-e2e-<8자리>`)·API·운영 빌드 웹을 띄우고, 끝나거나 Ctrl+C를 누르면 자기가 띄운 것만 지운다. Docker가 켜져 있어야 한다.
+
+- **공유 DB에 붙지 않는다**: 포트는 20000~29999에서 비어 있는 묶음을 고르고, 주소가 `127.0.0.1`의 이 범위가 아니거나 프로젝트 이름이 다르면 시작하지 않는다. 셸의 `DATABASE_URL`·`SUPABASE_*`와 `apps/api/.env`는 읽지 않는다. `apps/web/.env.local`의 값은 실행기가 정한 값으로 덮는다
+- **`apps/web/.next`를 새로 빌드한다.** 같은 폴더에서 `web:start`를 켜 두었으면 먼저 끈다. 같은 폴더에서 E2E를 둘 이상 동시에 돌리지 않는다
+- **실패 자료**: 오류, 실패한 순간의 화면(글자), API·웹 로그를 비밀값을 가려 출력한다. 캡처·영상·trace에는 비밀번호·인증 앱 키·세션이 그대로 담겨 만들지 않는다(`--trace`·`--output`·`--reporter`는 거부). 비밀값을 새로 만들면 화면에 넣거나 읽기 전에 `hide()`로 등록한다
+- 강제 종료(kill -9)로 남았으면 `docker ps --filter name=ddooby-mart-e2e-`에서 이름을 보고 `pnpm exec supabase stop --project-id <이름> --no-backup`
+
+**테스트 더하기**: `tests/e2e/<이름>.spec.ts`에서 `support/fixtures.ts`의 `test`를 쓴다.
+
+```ts
+import { expect, test } from "./support/fixtures.ts";
+
+test("수집을 올린다", async ({ adminPage, shop }) => {
+  await adminPage.goto("/admin/collections/new"); // 2단계 로그인까지 마친 관리자
+  // shop.region · shop.store · shop.product: 연결된 지역·마트·상품(가격 없음)
+});
+```
+
+- `adminPage`·`shop`은 한 번 만들어 여러 테스트가 함께 쓴다(테스트가 실패하면 새로 만든다). 함께 쓰는 자료를 비활성화하거나 `adminPage`에서 로그아웃하지 않는다. 바꿔야 하면 `registerShop`·`createAdmin`으로 자기 것을 만든다
+- 로그인 실패는 비밀번호·숫자마다 **전체 20번**(15분)이 한도다(IP가 하나로 세어진다). 지금 비밀번호 7번, 숫자 5번을 쓴다
+- 고정 시간 대기와 `retries`를 쓰지 않는다. 화면이 막 뜬 직후에는 스크립트가 붙기 전이라 클릭과 입력이 사라질 수 있으니 `shop.ts`의 `open()`처럼 결과가 보일 때까지 기다린다
+- 선택자는 역할과 이름을 쓴다. 제품 코드에 테스트용 속성을 넣지 않는다
 
 ### 추출 평가 (T20, 2026-12-22)
 
