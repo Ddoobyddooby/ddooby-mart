@@ -331,6 +331,8 @@ describe("공개", () => {
     expect(mapReviewFailure(conflict({ loc: ["path", "item_id"], type: "published" }))).toMatchObject({ reload: "items", message: expect.stringContaining("이미 공개한") });
     const invalid = mapReviewFailure({ status: 422, error: { code: "VALIDATION_ERROR", details: [{ loc: ["body", "observed_at"], message: "", type: "range" }] } });
     expect(invalid.fieldErrors.observed_at).toContain("2020년");
+    const hidden = mapReviewFailure({ status: 422, error: { code: "VALIDATION_ERROR", details: [{ loc: ["body", "promotion_title"], message: "", type: "inactive" }] } });
+    expect(hidden.fieldErrors.promotion_title).toContain("행사 관리에서 다시 활성화");
   });
 });
 

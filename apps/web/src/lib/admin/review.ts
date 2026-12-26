@@ -119,6 +119,7 @@ const ERROR_TEXT: Record<string, string> = {
 /** 같은 type이라도 칸에 따라 뜻이 다른 것 */
 const FIELD_ERROR_TEXT: Record<string, string> = {
   "matched_product_id:missing": "확정할 상품을 골라 주세요",
+  "promotion_title:inactive": "이 수집에서 만든 같은 이름·기간의 행사가 비활성이에요. 행사 관리에서 다시 활성화하거나 이름과 기간을 확인해 주세요",
   "observed_at:range": "2020년 1월 1일 이후로 입력해 주세요",
   "quantity:value_error": "소수 셋째 자리까지만 쓸 수 있어요",
   "condition_description:value_error": "저장할 수 없는 글자가 있거나 200자를 넘어요",

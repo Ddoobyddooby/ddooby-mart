@@ -147,22 +147,31 @@ def lock_store_products(
 
 def collection_promotion(
     conn: Conn, source: Row, title: str, valid_from: datetime, valid_until: datetime
-) -> uuid.UUID:
-    """이 수집의 같은 제목·기간 행사를 다시 쓴다(나눠 공개해도 행사가 늘지 않게). 없으면 만든다."""
+) -> uuid.UUID | None:
+    """이 수집의 같은 제목·기간 행사를 다시 쓴다(나눠 공개해도 행사가 늘지 않게). 없으면 만든다.
+
+    꺼 둔 행사만 있으면 None(관리자가 숨긴 행사를 새 행사로 되살리지 않는다). 비활성화·이름 변경과
+    겹치면 그 커밋을 기다린 뒤 바뀐 값으로 판정하고, 공개가 끝날 때까지 바뀌지 않게 잠근다.
+    """
     values = (source["id"], title, valid_from, valid_until)
-    row = conn.execute(
-        "select id from app.promotions where source_id = %s and title = %s and valid_from = %s"
-        " and valid_until = %s and active order by created_at, id limit 1",
+    found = conn.execute(
+        "select id, active, created_at from app.promotions where source_id = %s and title = %s"
+        " and valid_from = %s and valid_until = %s order by id for share",
         values,
-    ).fetchone()
-    if row is None:
+    ).fetchall()
+    active = [row for row in found if row["active"]]
+    if active:
+        new_id = min(active, key=lambda row: (row["created_at"], row["id"]))["id"]
+    elif found:
+        return None
+    else:
         row = conn.execute(
             "insert into app.promotions (source_id, title, valid_from, valid_until, store_id)"
             " values (%s, %s, %s, %s, %s) returning id",
             (*values, source["store_id"]),
         ).fetchone()
-    assert row is not None
-    new_id = row["id"]
+        assert row is not None
+        new_id = row["id"]
     assert isinstance(new_id, uuid.UUID)
     return new_id
 
