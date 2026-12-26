@@ -9,7 +9,7 @@ import { adminGate, fetchFailureScreen } from "@/components/admin/products/admin
 import { isUuid } from "@/lib/admin/catalog";
 import { listAll } from "@/lib/admin/catalog-server";
 import { storageOriginOf } from "@/lib/admin/collections";
-import { getSupabasePublicEnv } from "@/lib/env";
+import { getSupabaseEnv } from "@/lib/env";
 
 export const metadata: Metadata = { title: "사진 올리기" };
 
@@ -43,7 +43,7 @@ export default async function NewCollectionPage({ searchParams }: PageProps<"/ad
           </p>
         </div>
         {stores.ok ? (
-          <NewCollectionForm stores={items} storageOrigin={storageOriginOf(getSupabasePublicEnv()?.url)} initialStoreId={initialStoreId} />
+          <NewCollectionForm stores={items} storageOrigin={storageOriginOf(getSupabaseEnv()?.url)} initialStoreId={initialStoreId} />
         ) : (
           <ListUnavailable retryHref={path} title="마트 목록을 불러오지 못했어요" />
         )}

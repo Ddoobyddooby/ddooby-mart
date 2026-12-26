@@ -1,7 +1,9 @@
-"""관리자 인증 의존성. 순서: Bearer 토큰 검증(401) → 관리자 조회(403) → 통과.
+"""관리자 인증 의존성. 순서: Bearer 토큰 검증(401) → 관리자 조회(403) → 2단계 인증(403) → 통과.
 
 - 401 `UNAUTHORIZED`: 토큰 없음·형식 오류·서명/발급자/대상/만료 실패. `WWW-Authenticate: Bearer`
 - 403 `FORBIDDEN`: 유효한 토큰이지만 `app.admin_users`에 없거나 `active = false`
+- 403 `MFA_REQUIRED`: 활성 관리자지만 비밀번호만 통과한 세션(`aal`이 `aal2`가 아님, T05-F).
+  예외 경로도 끄는 설정도 없다
 - 503: 서명 키(JWKS)를 받을 수 없거나 인증 설정이 없음(`SERVICE_UNAVAILABLE`), DB 실패
   (`DATABASE_UNAVAILABLE`). 토큰 잘못이 아니므로 401로 바꾸지 않는다
 실패 이유는 응답에 쓰지 않는다(docs/api/contract.md 5절).
@@ -82,4 +84,7 @@ def require_admin(
     if admin is None:
         logger.info("admin_forbidden request_id=%s", get_request_id(request))
         raise AppError(403, "FORBIDDEN", DEFAULT_MESSAGES[403])
+    if not principal.mfa:
+        logger.info("admin_mfa_required request_id=%s", get_request_id(request))
+        raise AppError(403, "MFA_REQUIRED", "2단계 인증이 필요합니다.")
     return admin

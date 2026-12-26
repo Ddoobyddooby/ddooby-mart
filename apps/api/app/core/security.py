@@ -41,9 +41,9 @@ LEEWAY_SECONDS = 30
 JWKS_TTL_SECONDS = 600.0
 JWKS_MIN_REFETCH_SECONDS = 30.0
 # 갱신 실패 시 오래된 키를 쓰는 상한.
-# access token 수명(config.jsonc auth.jwt_expiry = 3600초)과 같게 둔다.
+# access token 수명(config.jsonc auth.jwt_expiry = 900초, T05-F)과 같게 둔다.
 # 그보다 오래 쓰면 얻는 것(장애 중 이미 발급된 토큰 통과)은 거의 없고 폐기 키 수용 위험만 늘어난다.
-JWKS_MAX_STALE_SECONDS = 3600.0
+JWKS_MAX_STALE_SECONDS = 900.0
 JWKS_FETCH_TIMEOUT_SECONDS = 3.0
 JWKS_MAX_BYTES = 64 * 1024
 MAX_TOKEN_LENGTH = 8 * 1024
@@ -70,6 +70,7 @@ class AuthUnavailableError(Exception):
 @dataclass(frozen=True)
 class Principal:
     user_id: uuid.UUID
+    mfa: bool  # 2단계 인증까지 마친 세션(`aal` claim이 문자열 aal2, T05-F)
 
 
 Fetcher = Callable[[str], bytes]
@@ -229,4 +230,4 @@ def verify_access_token(token: str, cache: JWKSCache, issuer: str, audience: str
         user_id = None
     if user_id is None:
         raise InvalidTokenError("subject")
-    return Principal(user_id=user_id)
+    return Principal(user_id=user_id, mfa=claims.get("aal") == "aal2")

@@ -1,10 +1,12 @@
 """JWT 검증·JWKS 캐시 단위 테스트 (T05). 키는 로컬 생성, 네트워크 없음."""
 
+import re
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
+from pathlib import Path
 
 import jwt.api_jwt
 import pytest
@@ -273,6 +275,14 @@ def test_stale_keys_have_an_upper_bound() -> None:
     fetcher.body = jwks_body(key)
     clock.now += JWKS_MIN_REFETCH_SECONDS
     assert verify(sign(key), cache)
+
+
+def test_stale_limit_equals_access_token_lifetime() -> None:
+    # 계약 5.21절: 둘 다 900초. 한쪽만 바꾸면 실패한다
+    config = Path(__file__).parents[3] / "supabase" / "config.jsonc"
+    found = re.findall(r'^\s*"jwt_expiry":\s*(\d+)', config.read_text("utf-8"), re.MULTILINE)
+    assert found == ["900"]
+    assert JWKS_MAX_STALE_SECONDS == 900
 
 
 def test_parse_jwks_keeps_only_asymmetric_signing_keys() -> None:

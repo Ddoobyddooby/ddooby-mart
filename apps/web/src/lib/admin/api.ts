@@ -89,8 +89,17 @@ export async function callAdminApi(request: AdminApiRequest, deps: AdminApiDeps)
   const payload: unknown = await response.json().catch(() => null);
   if (response.status >= 200 && response.status < 300) return { ok: true, status: response.status, data: payload };
   if (response.status >= 300 && response.status < 400) return { ok: false, status: null, error: null };
-  return { ok: false, status: response.status, error: parseErrorBody(payload) };
+  const error = parseErrorBody(payload);
+  return { ok: false, status: sessionStatus(response.status, error), error };
 }
+
+export const MFA_REQUIRED = "MFA_REQUIRED";
+
+/**
+ * 2단계 인증이 빠진 세션(403 MFA_REQUIRED, contract 5.21)은 권한 없음이 아니라 로그인을 마치지 않은 것이다.
+ * 여기서 401로 바꿔 모든 화면과 액션이 이미 있는 로그인 이동을 그대로 쓴다. 로그인 주소가 숫자 확인을 보여 준다.
+ */
+export const sessionStatus = (status: number, error: ApiErrorBody | null) => (status === 403 && error?.code === MFA_REQUIRED ? 401 : status);
 
 /** 공통 오류 모양 {"error":{code,message,details,request_id}}에서 분기에 필요한 것만. message는 화면에 쓰지 않는다. */
 export function parseErrorBody(payload: unknown): ApiErrorBody | null {
