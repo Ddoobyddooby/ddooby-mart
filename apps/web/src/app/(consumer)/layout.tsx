@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { BottomNav } from "@/components/layout/bottom-nav";
+import { PwaSetup } from "@/features/settings/pwa-setup";
 
 /**
  * 소비자 화면: 모바일은 가운데 480px, 800px부터 넓게(T21). 관리자 화면(/admin)은 이 레이아웃을 쓰지 않는다.
@@ -13,6 +14,7 @@ export default async function ConsumerLayout({ children }: Readonly<{ children: 
         {children}
       </div>
       <BottomNav />
+      <PwaSetup />
     </div>
   );
 }
