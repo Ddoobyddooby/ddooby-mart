@@ -89,7 +89,7 @@ class Exact:
     regular: ComparisonResult
 
 
-def _exact(
+def exact_prices(
     snapshot: PublicInput, base: ProductInfo, now: datetime, deadlines: list[datetime | None]
 ) -> Exact:
     groups: list[PriceGroup] = []
@@ -269,7 +269,7 @@ def _value_basis(base: ProductInfo) -> dict[str, object]:
 def get_prices(conn: Conn, product_id: UUID, region: str, now: datetime) -> ProductPrices:
     snapshot, base = _load(conn, product_id, region, now)
     deadlines: list[datetime | None] = []
-    exact = _exact(snapshot, base, now, deadlines)
+    exact = exact_prices(snapshot, base, now, deadlines)
     unit, similar = _related(snapshot, base, now, deadlines)
     return ProductPrices.model_validate(
         dict(
@@ -300,7 +300,7 @@ def check(conn: Conn, body: PriceCheckRequest, now: datetime) -> PriceCheck:
     """
     snapshot, base = _load(conn, body.product_id, body.region, now)
     deadlines: list[datetime | None] = []
-    exact = _exact(snapshot, base, now, deadlines)
+    exact = exact_prices(snapshot, base, now, deadlines)
     try:
         result = price_check.check_price(
             exact.regular, int(body.amount), body.quantity, body.quantity_unit

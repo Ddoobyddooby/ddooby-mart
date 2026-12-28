@@ -195,6 +195,12 @@ def value_kind(base: ProductInfo) -> ValueKind:
     return ValueKind.UNIT_PRICE
 
 
+def same_spec(record: PriceRecord, product: ProductInfo) -> bool:
+    """기록의 환산 규격이 상품 규격과 같은가(1kg = 1000g). 수량이 있는 상품에만 쓴다."""
+    own = _spec(record.quantity, record.quantity_unit, record.pack_count)
+    return own == _spec(product.quantity, product.quantity_unit, product.pack_count)
+
+
 def comparison_value(
     record: PriceRecord, product: ProductInfo, kind: ComparisonType, base: ProductInfo
 ) -> Fraction | None:
@@ -207,8 +213,7 @@ def comparison_value(
     - 그 밖에는 단위가격(기록 단위가 P의 기준 차원, 수량 없는 기록은 기준이 ea일 때만, 보완 2)
     """
     if kind == ComparisonType.EXACT and base.quantity is not None:
-        own = _spec(record.quantity, record.quantity_unit, record.pack_count)
-        if own != _spec(base.quantity, base.quantity_unit, base.pack_count):
+        if not same_spec(record, base):
             return None
         if value_kind(base) == ValueKind.PER_UNIT:
             return Fraction(record.sale_price) / received_raw(record)

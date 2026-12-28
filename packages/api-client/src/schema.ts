@@ -1553,12 +1553,8 @@ export interface components {
              * Format: uuid
              */
             price_id: string;
-            /**
-             * Price Type
-             * @description PROMOTION은 담은 수량이 구매 수량 제한을 넘어 합계에 쓰지 않은 행사가
-             * @enum {string}
-             */
-            price_type: "PROMOTION" | "MEMBER" | "CARD" | "BULK" | "MULTIBUY" | "CLEARANCE";
+            /** @description REGULAR·PROMOTION은 구매 수량 제한(purchase_limit)을 넘거나 조건 설명(description)이 있어 합계에 쓰지 않은 가격 */
+            price_type: components["schemas"]["PriceType"];
             /**
              * Sale Price
              * @description BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값
