@@ -956,6 +956,23 @@ export interface paths {
         patch: operations["admin_update_store_api_v1_admin_stores__store_id__patch"];
         trace?: never;
     };
+    "/api/v1/basket-comparison": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 담은 상품을 한 마트에서 모두 살 때의 마트별 총액(저장하지 않음) */
+        post: operations["basket_comparison_api_v1_basket_comparison_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/categories": {
         parameters: {
             query?: never;
@@ -1458,6 +1475,248 @@ export interface components {
             id: string;
             /** Raw Code */
             raw_code: string;
+        };
+        /** BasketComparison */
+        BasketComparison: {
+            /**
+             * As Of
+             * Format: date-time
+             */
+            as_of: string;
+            /** Item Count */
+            item_count: number;
+            /**
+             * Items
+             * @description 요청 순서
+             */
+            items: components["schemas"]["BasketItem"][];
+            /**
+             * Refresh At
+             * @description price·offers 중 가장 먼저 쓸 수 없게 되는 시각
+             */
+            refresh_at: string | null;
+            /**
+             * Stores
+             * @description complete인 마트(total 낮은 순), 그다음 priced_count가 많은 순
+             */
+            stores: components["schemas"]["BasketStore"][];
+            /**
+             * Stores Without Prices
+             * @description price·past·offers가 하나도 없는 활성 마트 수(stores에 없다)
+             */
+            stores_without_prices: number;
+        };
+        /** BasketItem */
+        BasketItem: {
+            /** @description UNAVAILABLE이면 null */
+            product: components["schemas"]["BasketProduct"] | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * Status
+             * @description UNAVAILABLE: 없거나 비활성인 상품, NO_QUANTITY: 규격이 없는 상품. OK가 아니면 모든 마트에서 가격 없음
+             * @enum {string}
+             */
+            status: "OK" | "UNAVAILABLE" | "NO_QUANTITY";
+        };
+        /** BasketLine */
+        BasketLine: {
+            /**
+             * Offers
+             * @description 합계에 넣지 않은 현재 가격
+             */
+            offers: components["schemas"]["BasketOffer"][];
+            /** @description price가 null일 때만. 7일이 넘은 일반가(참고용) */
+            past: components["schemas"]["BasketPast"] | null;
+            /** @description 합계에 쓴 가격. 없으면 null(0원이 아니다) */
+            price: components["schemas"]["BasketPrice"] | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** BasketOffer */
+        BasketOffer: {
+            /** Buy Count */
+            buy_count: number | null;
+            conditions: components["schemas"]["OfferConditions"];
+            /** Free Count */
+            free_count: number | null;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            /**
+             * Price Type
+             * @description PROMOTION은 담은 수량이 구매 수량 제한을 넘어 합계에 쓰지 않은 행사가
+             * @enum {string}
+             */
+            price_type: "PROMOTION" | "MEMBER" | "CARD" | "BULK" | "MULTIBUY" | "CLEARANCE";
+            /**
+             * Sale Price
+             * @description BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Valid Until
+             * @description 종료(제외)
+             */
+            valid_until: string | null;
+        };
+        /** BasketPast */
+        BasketPast: {
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            /**
+             * Sale Price
+             * @example 1290
+             */
+            sale_price: string;
+        };
+        /** BasketPrice */
+        BasketPrice: {
+            freshness: components["schemas"]["Freshness"];
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Price Id
+             * Format: uuid
+             */
+            price_id: string;
+            /**
+             * Price Type
+             * @enum {string}
+             */
+            price_type: "REGULAR" | "PROMOTION";
+            /**
+             * Sale Price
+             * @description 1개 값
+             * @example 1290
+             */
+            sale_price: string;
+            /**
+             * Source Type
+             * @enum {string}
+             */
+            source_type: "MANUAL" | "BULK_IMPORT" | "FLYER" | "RECEIPT" | "PRICE_TAG";
+            /**
+             * Subtotal
+             * @description sale_price x 수량
+             * @example 1290
+             */
+            subtotal: string;
+            /**
+             * Valid Until
+             * @description 종료(제외)
+             */
+            valid_until: string | null;
+        };
+        /** BasketProduct */
+        BasketProduct: {
+            /** Brand */
+            brand: string | null;
+            /** Category Code */
+            category_code: string;
+            /** Name */
+            name: string;
+            /** Origin */
+            origin: string | null;
+            /** Pack Count */
+            pack_count: number;
+            /**
+             * Quantity
+             * @description NO_QUANTITY면 null
+             */
+            quantity: string | null;
+            /** Quantity Unit */
+            quantity_unit: ("g" | "kg" | "mL" | "L" | "ea" | "bunch" | "net" | "pack") | null;
+        };
+        /** BasketRequest */
+        BasketRequest: {
+            /**
+             * Items
+             * @description 같은 상품은 한 번만
+             */
+            items: components["schemas"]["BasketRequestItem"][];
+            /**
+             * Region
+             * @description 지역 코드
+             */
+            region: string;
+        };
+        /** BasketRequestItem */
+        BasketRequestItem: {
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * Quantity
+             * @description 담은 수량
+             */
+            quantity: number;
+        };
+        /** BasketStore */
+        BasketStore: {
+            /**
+             * Complete
+             * @description 담은 상품 모두에 price가 있다
+             */
+            complete: boolean;
+            /**
+             * Difference
+             * @description 가장 낮은 total과의 차이. complete가 아니거나 1곳뿐이면 null
+             */
+            difference: string | null;
+            /**
+             * Lines
+             * @description 요청한 상품 전부, 요청 순서
+             */
+            lines: components["schemas"]["BasketLine"][];
+            /**
+             * Lowest
+             * @description complete인 마트가 2곳 이상일 때 가장 낮은 total(동률 모두)
+             */
+            lowest: boolean;
+            /**
+             * Oldest Observed At
+             * @description 합계에 쓴 가격의 가장 이른 관측 시각
+             */
+            oldest_observed_at: string | null;
+            /** Priced Count */
+            priced_count: number;
+            /**
+             * Store Id
+             * Format: uuid
+             */
+            store_id: string;
+            /** Store Name */
+            store_name: string;
+            /**
+             * Total
+             * @description price가 있는 상품의 subtotal 합. complete가 아니면 부분 합계, 0개면 null
+             */
+            total: string | null;
         };
         /** CancelledCollection */
         CancelledCollection: {
@@ -10710,6 +10969,57 @@ export interface operations {
             };
             /** @description 인증 키·DB를 사용할 수 없음 (SERVICE_UNAVAILABLE, DATABASE_UNAVAILABLE) */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    basket_comparison_api_v1_basket_comparison_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BasketRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BasketComparison"];
+                };
+            };
+            /** @description 없거나 비활성인 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };
