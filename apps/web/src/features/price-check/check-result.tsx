@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
+import { BasketActions } from "@/features/basket/basket-actions";
 import { ProductLink } from "@/features/home/product-link";
 import { RowsNote, SectionHead } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
@@ -78,18 +79,17 @@ export function CheckResult({
     <div className="px-5 pt-5 min-[800px]:grid min-[800px]:grid-cols-[2fr_3fr] min-[800px]:gap-x-[7%] min-[800px]:pt-10">
       <div className="min-w-0">
         <ProductHead product={product} />
-        <div className="mt-5 flex items-center justify-between gap-x-3 border-t py-3">
-          <div className="min-w-0">
-            <p className="text-sm text-muted-foreground">
-              입력한 가격{measure ? ` · ${formatDecimal(draft.quantity.normalize("NFKC")) ?? draft.quantity}${UNIT_LABELS[draft.unit]}` : ""}
-            </p>
-            <WonAmount value={draft.amount} className="text-[30px] leading-tight font-extrabold tracking-tight" unitClassName="text-lg font-bold" />
-            {per && check ? <p className="text-sm text-muted-foreground tabular-nums">{`${per}당 ${wonText(check.input)}`}</p> : null}
-          </div>
-          <button type="button" onClick={onEdit} className={cn(LINK, "shrink-0")}>
+        <BasketActions product={product} regionCode={regionCode} className="mt-4">
+          <Button type="button" variant="outline" size="lg" className="h-12 min-w-0 border-[#a5beb3] px-2 text-primary" onClick={onEdit}>
             가격 수정
-            <ChevronRight aria-hidden="true" className="size-5" />
-          </button>
+          </Button>
+        </BasketActions>
+        <div className="py-4">
+          <p className="text-sm text-muted-foreground">
+            입력한 가격{measure ? ` · ${formatDecimal(draft.quantity.normalize("NFKC")) ?? draft.quantity}${UNIT_LABELS[draft.unit]}` : ""}
+          </p>
+          <WonAmount value={draft.amount} className="text-[30px] leading-tight font-extrabold tracking-tight" unitClassName="text-lg font-bold" />
+          {per && check ? <p className="text-sm text-muted-foreground tabular-nums">{`${per}당 ${wonText(check.input)}`}</p> : null}
         </div>
         <p role="status" className="sr-only">
           {state.kind === "loading" ? "가격을 비교하고 있어요." : ""}
