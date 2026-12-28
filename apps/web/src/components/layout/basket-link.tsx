@@ -4,6 +4,7 @@ import { ShoppingBasket } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { BASKET_PATH, basketHref } from "@/lib/consumer/basket-place";
+import { countOf } from "@/lib/consumer/basket-store";
 import { openDetail } from "@/lib/consumer/events";
 import { useBasket } from "@/lib/consumer/use-basket";
 
@@ -11,7 +12,7 @@ import { useBasket } from "@/lib/consumer/use-basket";
 export function BasketLink({ regionCode }: { regionCode: string }) {
   const state = useBasket();
   const here = usePathname() === BASKET_PATH;
-  const count = state.kind === "ready" ? state.items.length : null;
+  const count = countOf(state);
   const href = basketHref(regionCode);
   return (
     <Link

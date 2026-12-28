@@ -60,7 +60,7 @@ export function BasketTotals({ items, regionCode, onLoaded }: { items: BasketIte
     const box = boxRef.current;
     if (!box) return;
     box.style.minHeight = page ? "" : `${height.current}px`;
-    if (page) height.current = box.offsetHeight;
+    if (page) height.current = box.getBoundingClientRect().height;
   });
 
   const head = page && headline(page);

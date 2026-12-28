@@ -22,6 +22,9 @@ type Signal = { send: () => void; listen: (onChange: () => void) => () => void }
 
 export const LOADING: BasketState = { kind: "loading" };
 
+/** 상단 아이콘의 종류 수. 읽기 전이거나 읽지 못했으면 null(0종이라고 말하지 않는다) */
+export const countOf = (state: BasketState): number | null => (state.kind === "ready" ? state.items.length : null);
+
 export function createBasket(run: Run, signal: Signal) {
   let state: BasketState = LOADING;
   /** 저장된 목록. null이면 아직 읽지 못했다 */

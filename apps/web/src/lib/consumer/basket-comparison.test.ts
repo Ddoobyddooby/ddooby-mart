@@ -119,7 +119,7 @@ describe("문구", () => {
     expect(head({ stores: [single] }).title).toBe("전체 가격 확인 · 1곳");
     expect(head({ stores: [single] }).note).not.toContain("최저");
     expect(head({ stores: [partial("다")] })).toEqual({ title: "전체 가격을 확인한 마트가 없어요", note: null });
-    expect(head({ stores: [partial("다")], items: [{ product_id: id(1), status: "UNAVAILABLE", product: null }] }).note).toContain("빼면");
+    expect(head({ stores: [partial("다")], items: [{ product_id: id(1), status: "UNAVAILABLE", product: null }] }).note).toContain("빼야");
     expect(head({ stores: [] }).note).toContain("이 지역");
   });
   it("부분 합계는 몇 종인지와 함께 적고, 없으면 금액을 적지 않는다", () => {

@@ -14,11 +14,11 @@ import { formatDateLabel } from "@/lib/date";
 import { kstDateOf } from "@/lib/kst";
 import { formatWon } from "@/lib/money";
 
-/** REGULAR: 담은 수량이 구매 수량 제한을 넘은 일반가. PROMOTION: 제한을 넘었거나 조건 설명이 붙은 행사가 */
-export type LineOffer = Omit<Schema<"BasketOffer">, "price_type"> & { price_type: Schema<"BasketOffer">["price_type"] | "REGULAR" };
-export type Line = Omit<Schema<"BasketLine">, "offers"> & { offers: LineOffer[] };
-export type Store = Omit<Schema<"BasketStore">, "lines"> & { lines: Line[] };
-export type Comparison = Omit<Schema<"BasketComparison">, "stores"> & { stores: Store[] };
+/** 합계에 넣지 않은 가격. REGULAR는 수량 제한을 넘은 일반가, PROMOTION은 제한을 넘었거나 조건 설명이 붙은 행사가 */
+export type LineOffer = Schema<"BasketOffer">;
+export type Line = Schema<"BasketLine">;
+export type Store = Schema<"BasketStore">;
+export type Comparison = Schema<"BasketComparison">;
 export type ItemStatus = Schema<"BasketItem">["status"];
 
 export type Asked = Pick<BasketItem, "product_id" | "quantity">[];
@@ -131,7 +131,7 @@ export function headline({ item_count: n, items, stores }: Pick<Comparison, "ite
   if (complete > 1) return { title: `${n}종${n > 1 ? " 모두" : ""} 비교 · ${complete}곳`, note: complete === 2 ? "확인된 두 곳만 비교했어요." : null };
   if (complete === 1) return { title: "전체 가격 확인 · 1곳", note: "한 곳만 확인돼 가격 순위를 매길 수 없어요." };
   const title = "전체 가격을 확인한 마트가 없어요";
-  if (items.some((i) => i.status !== "OK")) return { title, note: "합계를 낼 수 없는 상품이 있어요. 담은 상품에서 빼면 나머지를 모두 비교할 수 있어요." };
+  if (items.some((i) => i.status !== "OK")) return { title, note: "합계를 낼 수 없는 상품이 있어요. 담은 상품에서 빼야 전체 비교를 할 수 있어요." };
   return { title, note: stores.length === 0 ? "이 지역 마트에서 가격이 확인되면 합계를 보여 드려요." : null };
 }
 

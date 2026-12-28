@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { StoreResult } from "@/lib/consumer/idb";
 import type { BasketItem } from "./basket";
-import { createBasket, type BasketState } from "./basket-store";
+import { countOf, createBasket, type BasketState } from "./basket-store";
 
 const id = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const info = (n: number) => ({ product_id: id(n), name: `상품${n}`, spec: "1L", category_code: "milk" });
@@ -54,8 +54,13 @@ it("읽기 전에는 0종이 아니라 읽는 중이다", async () => {
   expect(a.getState()).toEqual({ kind: "loading" });
   a.subscribe(() => undefined);
   expect(a.getState()).toEqual({ kind: "loading" });
+  expect(countOf(a.getState())).toBeNull();
   await settled();
   expect(quantities(a.getState())).toEqual([2]);
+  expect(countOf(a.getState())).toBe(1);
+  expect(countOf({ kind: "failed" })).toBeNull();
+  await a.dispatch({ type: "clear" });
+  expect(countOf(a.getState())).toBe(0);
 });
 
 it("빠르게 여러 번 눌러도 화면은 바로, 저장은 정확히 그만큼 바뀐다", async () => {
