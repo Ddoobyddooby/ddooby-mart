@@ -491,6 +491,575 @@
         "title": "BarcodeItem",
         "type": "object"
       },
+      "BasketComparison": {
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "items": {
+            "description": "요청 순서",
+            "items": {
+              "$ref": "#/components/schemas/BasketItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "refresh_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "price·offers 중 가장 먼저 쓸 수 없게 되는 시각",
+            "title": "Refresh At"
+          },
+          "stores": {
+            "description": "complete인 마트(total 낮은 순), 그다음 priced_count가 많은 순",
+            "items": {
+              "$ref": "#/components/schemas/BasketStore"
+            },
+            "title": "Stores",
+            "type": "array"
+          },
+          "stores_without_prices": {
+            "description": "price·past·offers가 하나도 없는 활성 마트 수(stores에 없다)",
+            "title": "Stores Without Prices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "as_of",
+          "refresh_at",
+          "item_count",
+          "items",
+          "stores",
+          "stores_without_prices"
+        ],
+        "title": "BasketComparison",
+        "type": "object"
+      },
+      "BasketItem": {
+        "properties": {
+          "product": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BasketProduct"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "UNAVAILABLE이면 null"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "UNAVAILABLE: 없거나 비활성인 상품, NO_QUANTITY: 규격이 없는 상품. OK가 아니면 모든 마트에서 가격 없음",
+            "enum": [
+              "OK",
+              "UNAVAILABLE",
+              "NO_QUANTITY"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "status",
+          "product"
+        ],
+        "title": "BasketItem",
+        "type": "object"
+      },
+      "BasketLine": {
+        "properties": {
+          "offers": {
+            "description": "합계에 넣지 않은 현재 가격",
+            "items": {
+              "$ref": "#/components/schemas/BasketOffer"
+            },
+            "title": "Offers",
+            "type": "array"
+          },
+          "past": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BasketPast"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "price가 null일 때만. 7일이 넘은 일반가(참고용)"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BasketPrice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "합계에 쓴 가격. 없으면 null(0원이 아니다)"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity",
+          "price",
+          "past",
+          "offers"
+        ],
+        "title": "BasketLine",
+        "type": "object"
+      },
+      "BasketOffer": {
+        "properties": {
+          "buy_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Count"
+          },
+          "conditions": {
+            "$ref": "#/components/schemas/OfferConditions"
+          },
+          "free_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Free Count"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "price_type": {
+            "description": "PROMOTION은 담은 수량이 구매 수량 제한을 넘어 합계에 쓰지 않은 행사가",
+            "enum": [
+              "PROMOTION",
+              "MEMBER",
+              "CARD",
+              "BULK",
+              "MULTIBUY",
+              "CLEARANCE"
+            ],
+            "title": "Price Type",
+            "type": "string"
+          },
+          "sale_price": {
+            "description": "BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "종료(제외)",
+            "title": "Valid Until"
+          }
+        },
+        "required": [
+          "price_id",
+          "price_type",
+          "sale_price",
+          "buy_count",
+          "free_count",
+          "conditions",
+          "valid_until"
+        ],
+        "title": "BasketOffer",
+        "type": "object"
+      },
+      "BasketPast": {
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "sale_price": {
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "price_id",
+          "sale_price",
+          "observed_at"
+        ],
+        "title": "BasketPast",
+        "type": "object"
+      },
+      "BasketPrice": {
+        "properties": {
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "price_id": {
+            "format": "uuid",
+            "title": "Price Id",
+            "type": "string"
+          },
+          "price_type": {
+            "enum": [
+              "REGULAR",
+              "PROMOTION"
+            ],
+            "title": "Price Type",
+            "type": "string"
+          },
+          "sale_price": {
+            "description": "1개 값",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Sale Price",
+            "type": "string"
+          },
+          "source_type": {
+            "enum": [
+              "MANUAL",
+              "BULK_IMPORT",
+              "FLYER",
+              "RECEIPT",
+              "PRICE_TAG"
+            ],
+            "title": "Source Type",
+            "type": "string"
+          },
+          "subtotal": {
+            "description": "sale_price x 수량",
+            "examples": [
+              "1290"
+            ],
+            "maxLength": 40,
+            "pattern": "^-?[0-9]+$",
+            "title": "Subtotal",
+            "type": "string"
+          },
+          "valid_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "종료(제외)",
+            "title": "Valid Until"
+          }
+        },
+        "required": [
+          "price_id",
+          "price_type",
+          "sale_price",
+          "subtotal",
+          "observed_at",
+          "freshness",
+          "valid_until",
+          "source_type"
+        ],
+        "title": "BasketPrice",
+        "type": "object"
+      },
+      "BasketProduct": {
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "category_code": {
+            "title": "Category Code",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin"
+          },
+          "pack_count": {
+            "title": "Pack Count",
+            "type": "integer"
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "examples": [
+                  "100"
+                ],
+                "pattern": "^[0-9]+(\\.[0-9]+)?$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NO_QUANTITY면 null",
+            "title": "Quantity"
+          },
+          "quantity_unit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "g",
+                  "kg",
+                  "mL",
+                  "L",
+                  "ea",
+                  "bunch",
+                  "net",
+                  "pack"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantity Unit"
+          }
+        },
+        "required": [
+          "name",
+          "brand",
+          "origin",
+          "category_code",
+          "quantity",
+          "quantity_unit",
+          "pack_count"
+        ],
+        "title": "BasketProduct",
+        "type": "object"
+      },
+      "BasketRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "description": "같은 상품은 한 번만",
+            "items": {
+              "$ref": "#/components/schemas/BasketRequestItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "region": {
+            "description": "지역 코드",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "region",
+          "items"
+        ],
+        "title": "BasketRequest",
+        "type": "object"
+      },
+      "BasketRequestItem": {
+        "additionalProperties": false,
+        "properties": {
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "담은 수량",
+            "maximum": 99.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity"
+        ],
+        "title": "BasketRequestItem",
+        "type": "object"
+      },
+      "BasketStore": {
+        "properties": {
+          "complete": {
+            "description": "담은 상품 모두에 price가 있다",
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "difference": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1290"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "가장 낮은 total과의 차이. complete가 아니거나 1곳뿐이면 null",
+            "title": "Difference"
+          },
+          "lines": {
+            "description": "요청한 상품 전부, 요청 순서",
+            "items": {
+              "$ref": "#/components/schemas/BasketLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "lowest": {
+            "description": "complete인 마트가 2곳 이상일 때 가장 낮은 total(동률 모두)",
+            "title": "Lowest",
+            "type": "boolean"
+          },
+          "oldest_observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "합계에 쓴 가격의 가장 이른 관측 시각",
+            "title": "Oldest Observed At"
+          },
+          "priced_count": {
+            "title": "Priced Count",
+            "type": "integer"
+          },
+          "store_id": {
+            "format": "uuid",
+            "title": "Store Id",
+            "type": "string"
+          },
+          "store_name": {
+            "title": "Store Name",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "examples": [
+                  "1290"
+                ],
+                "maxLength": 40,
+                "pattern": "^-?[0-9]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "price가 있는 상품의 subtotal 합. complete가 아니면 부분 합계, 0개면 null",
+            "title": "Total"
+          }
+        },
+        "required": [
+          "store_id",
+          "store_name",
+          "complete",
+          "priced_count",
+          "total",
+          "lowest",
+          "difference",
+          "oldest_observed_at",
+          "lines"
+        ],
+        "title": "BasketStore",
+        "type": "object"
+      },
       "CancelledCollection": {
         "properties": {
           "ai_ready": {
@@ -17527,6 +18096,68 @@
         "tags": [
           "admin",
           "admin-stores"
+        ]
+      }
+    },
+    "/api/v1/basket-comparison": {
+      "post": {
+        "operationId": "basket_comparison_api_v1_basket_comparison_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BasketRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketComparison"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 지역 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "담은 상품을 한 마트에서 모두 살 때의 마트별 총액(저장하지 않음)",
+        "tags": [
+          "products",
+          "basket"
         ]
       }
     },
