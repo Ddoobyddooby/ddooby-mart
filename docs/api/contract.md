@@ -1658,16 +1658,18 @@ PROCESSING ──10분 초과──▶ FAILED expired
 ```
 
 - **items**: 요청 순서. `status`는 `OK` · `UNAVAILABLE`(없거나 비활성인 상품. 둘을 구분하지 않고 404로 만들지 않는다) · `NO_QUANTITY`(규격이 없는 상품. 마트마다 양이 달라 개수로 곱할 수 없다). `UNAVAILABLE`이면 `product`는 null이다. `OK`가 아닌 상품은 모든 마트에서 가격 없음으로 센다. 그래서 하나라도 있으면 `complete`인 마트가 없다
-- **price**(합계에 쓰는 가격): 이 상품 자신(EXACT)이고 기록의 규격이 상품과 같은 것만 본다. 5.4에서 통계에 들어가는 `PROMOTION` 중 `purchase_limit`이 없거나 `quantity` 이상인 것의 최저가, 없으면 통계에 들어가는 `REGULAR`의 최저가, 그것도 없으면 null. 같은 금액이면 가격 id 순. 일반가가 더 싸도 진행 중인 행사가를 쓴다. 기간이 확정된 진행 중 행사가는 관측 나이를 보지 않는다(5.4 D2). `subtotal` = `sale_price` × `quantity`
-- **past**: `price`가 null일 때만. 5.17 `past`와 같은 규칙의 지난 일반가 `{price_id, sale_price, observed_at}` 1건 또는 null
-- **offers**: 합계에 넣지 않은 현재 가격. `MEMBER`·`CARD`·`BULK`·`MULTIBUY`·`CLEARANCE`와, 수량 제한 때문에 쓰지 않은 `PROMOTION`. 표시 가능 여부·중복 제거·공개 조건은 5.14·5.17과 같다. 유형은 5.17 `groups` 순서, 그 안에서 `sale_price` → 가격 id 순
+- **price**(합계에 쓰는 가격): 이 상품 자신(EXACT)의, 누구나 담은 수량만큼 살 수 있는 가격 1건. 고르는 순서는 다음과 같다. (a) `REGULAR`·`PROMOTION` 중 5.4에서 통계에 들어가고, 기록의 규격이 상품과 같고, 조건 설명(`conditions.description`)이 없고, `purchase_limit`이 없거나 `quantity` 이상인 것만 남긴다. (b) `PROMOTION`이 있으면 그중 대표가, (c) 없으면 `REGULAR`의 대표가, (d) 그것도 없으면 null. 대표가는 5.4의 규칙(최근 KST 관측일 → 낮은 값 → 가격 id)이다. 일반가가 더 싸도 진행 중인 행사가를 쓴다. 기간이 확정된 진행 중 행사가는 관측 나이를 보지 않는다(5.4 D2). `subtotal` = `sale_price` × `quantity`
+- **past**: `price`가 null일 때만. 5.17 `past`와 같은 규칙의 지난 일반가 `{price_id, sale_price, observed_at}` 1건 또는 null. 현재 일반가가 수량 제한 때문에 `offers`에 있으면 5.17처럼 null이다
+- **offers**: 합계에 넣지 않은 현재 가격. `MEMBER`·`CARD`·`BULK`·`MULTIBUY`·`CLEARANCE`와, 수량 제한을 넘거나 조건 설명이 있어 쓰지 않은 `REGULAR`·`PROMOTION`. 표시 가능 여부·중복 제거·공개 조건은 5.14·5.17과 같다(`REGULAR`는 5.17처럼 대표가 1건). `REGULAR`·`PROMOTION`은 그렇게 남은 1건을 합계에 쓸 수 없을 때만 싣고, `price`로 쓴 기록은 싣지 않는다. 유형은 5.17 `groups` 순서(`REGULAR` → `PROMOTION` → 나머지), 그 안에서 `sale_price` → 가격 id 순
+- **규격이 다른 기록**: 기록의 규격이 상품과 다른 가격은 유형과 관계없이 `price`·`past`·`offers` 어디에도 싣지 않는다. 5.17과 다른 점이다. 이 응답에는 가격마다의 규격이 없어 화면이 다른 양임을 알릴 수 없기 때문이다
+- **NO_QUANTITY·UNAVAILABLE 상품의 줄**: `price`·`past`는 null, `offers`는 빈 배열
 - **stores**: 요청 지역의 활성 마트 중 `price`·`past`·`offers`가 하나라도 있는 곳. 하나도 없는 활성 마트의 수는 `stores_without_prices`다. `lines`는 항상 요청한 상품 전부를 요청 순서로 싣는다
 - **complete·total**: 모든 상품에 `price`가 있으면 `complete`. `total`은 `price`가 있는 상품의 `subtotal` 합이고 `priced_count`가 0이면 null이다. 0원으로 채우지 않는다(BR-006). `oldest_observed_at`은 합계에 쓴 가격의 가장 이른 관측 시각
 - **lowest·difference**: `complete`인 마트가 2곳 이상일 때만 계산한다. `difference`는 가장 낮은 `total`과의 차이, `lowest`는 그 값과 같은 모든 마트가 true다. `complete`가 아니거나 1곳뿐이면 `lowest`는 false, `difference`는 null
 - **순서**: `complete`인 마트가 먼저이고 `total`이 낮은 순 → 이름 → id. 나머지는 `priced_count`가 많은 순 → 이름 → id이며 부분 합계로 순위를 매기지 않는다
 - **refresh_at**: 응답에 실은 `price`·`offers` 중 가장 먼저 쓸 수 없게 되는 시각(5.17과 같은 규칙). 없으면 null
-- **오류**: 형식·개수·중복·수량 범위 422, 없거나 비활성인 지역 404, 503. 가격이 하나도 없으면 200과 빈 `stores`
-- 쿼리 수는 상품·마트·기록 수와 무관하게 일정하다. 같은 기준 시각의 5.17과 어긋나면 안 된다: `price`가 `REGULAR`면 그 마트의 `REGULAR` 대표가와 같은 금액이다
+- **오류**: 형식·개수·중복·수량 범위 422(중복은 `["body","items"]`, `duplicate_product`), 없거나 비활성인 지역 404, 503. 가격이 하나도 없으면 200과 빈 `stores`
+- 쿼리 수는 상품·마트·기록 수와 무관하게 일정하다. 같은 기준 시각의 5.17과 어긋나면 안 된다: `price`가 `REGULAR`이고 수량 제한에 걸린 일반가가 없으면 그 마트의 `REGULAR` 대표가와 같은 금액이다
 
 ## 6. 상태 확인
 

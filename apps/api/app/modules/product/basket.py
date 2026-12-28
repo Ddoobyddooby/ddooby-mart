@@ -8,10 +8,10 @@ from pydantic_core import PydanticCustomError
 
 from app.core.fields import CODE_PATTERN, QuantityOut, UtcTimestamp
 from app.core.money import Won
-from app.modules.comparison.model import Freshness
+from app.modules.comparison.model import Freshness, PriceType
 from app.modules.price_source.schemas import SourceType
 from app.modules.product.schemas import QuantityUnit
-from app.modules.promotion.schemas import OfferConditions, OfferType
+from app.modules.promotion.schemas import OfferConditions
 
 ITEMS_MAX = 50
 QUANTITY_MAX = 99
@@ -82,8 +82,9 @@ class BasketPast(BaseModel):
 
 class BasketOffer(BaseModel):
     price_id: UUID
-    price_type: OfferType = Field(
-        description="PROMOTION은 담은 수량이 구매 수량 제한을 넘어 합계에 쓰지 않은 행사가"
+    price_type: PriceType = Field(
+        description="REGULAR·PROMOTION은 구매 수량 제한(purchase_limit)을 넘거나"
+        " 조건 설명(description)이 있어 합계에 쓰지 않은 가격"
     )
     sale_price: Won = Field(
         description="BULK는 묶음 전체, MULTIBUY는 buy_count개 값, 그 밖에는 1개 값"
