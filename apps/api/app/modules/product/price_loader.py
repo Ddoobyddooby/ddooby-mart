@@ -1,5 +1,6 @@
-"""5.17 공개 조회. T09 로더의 상품·기록 어댑터와 동일한 입력을 한 번에 읽는다."""
+"""5.17·5.22 공개 조회. T09 로더의 상품·기록 어댑터와 동일한 입력을 한 번에 읽는다."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -14,10 +15,10 @@ from app.modules.comparison.model import ComparisonInput
 # 호환성은 엔진이 판정하므로 다른 규격의 최신 기록이 유효한 후보를 가리지 않는다.
 # 통계가 비어 있으면 가격 전체를 매핑마다 재탐색할 수 있다. LATERAL 안의 OFFSET 0은
 # 하위 쿼리 병합을 막아 매핑·행사·기록 키로 먼저 찾게 한다(T23 S3-1).
-_PUBLIC_QUERY = """
-with base as (
-  select p.group_id from app.products p where p.id = %(product_id)s
-), prods as (
+#
+# 5.17(상품 1개와 그 상품군)과 5.22(담은 상품들)는 읽을 상품과 지난 일반가를 찾을 상품만 다르다.
+# 기록을 고르는 조건이 갈라지지 않게 나머지 조각을 함께 쓴다.
+_PRODUCTS = """prods as (
   select p.id, p.group_id, p.product_type, p.name, p.brand, p.origin,
          g.name as group_name, c.code as category_code,
          (p.active and g.active and c.active) as active,
@@ -32,7 +33,9 @@ with base as (
     from app.products p
     join app.product_groups g on g.id = p.group_id
     join app.categories c on c.id = g.category_id
-   where p.group_id = (select group_id from base)
+   where """
+
+_RECORDS = """
 ), maps as (
   select sp.id, sp.store_id, sp.product_id,
          (sp.active and s.active and r.active and pp.active) as mapping_active
@@ -74,7 +77,9 @@ with base as (
          and (pr.valid_until is null or pr.valid_until > %(now)s)
        order by pr.quantity, pr.quantity_unit, pr.pack_count, pr.observed_at desc, pr.id
     ) past
-   where m.mapping_active and m.product_id = %(product_id)s
+   where m.mapping_active"""
+
+_RESULT = """
 
 ), recs as (
   select pr.id, pr.store_id, picked.product_id, picked.mapping_active,
@@ -97,6 +102,32 @@ select (select json_agg(p) from prods p where p.active) as products,
        ) o) as records
 """
 
+_PUBLIC_QUERY = (
+    """
+with base as (
+  select p.group_id from app.products p where p.id = %(product_id)s
+), """
+    + _PRODUCTS
+    + "p.group_id = (select group_id from base)"
+    + _RECORDS
+    + " and m.product_id = %(product_id)s"
+    + _RESULT
+)
+
+# 마트 이름은 가격이 없는 마트도 세어야 해서 지역의 활성 마트를 따로 싣는다(같은 스냅숏)
+_BASKET_QUERY = (
+    "\nwith "
+    + _PRODUCTS
+    + "p.id = any(%(product_ids)s)"
+    + _RECORDS
+    + _RESULT
+    + """,
+       (select json_agg(json_build_object('id', s.id, 'name', s.name))
+          from app.stores s join app.regions r on r.id = s.region_id
+         where s.region_id = %(region_id)s and s.active and r.active) as stores
+"""
+)
+
 
 @dataclass(frozen=True)
 class PublicInput:
@@ -116,8 +147,12 @@ def load_public(conn: Conn, product_id: UUID, region_id: UUID, now: datetime) ->
         dict(product_id=product_id, region_id=region_id, now=now, since=now - STALE_AFTER),
     ).fetchone()
     assert row is not None
-    products: list[dict[str, Any]] = row["products"] or []
-    records: list[dict[str, Any]] = row["records"] or []
+    return _public_input(product_id, row["products"] or [], row["records"] or [])
+
+
+def _public_input(
+    product_id: UUID, products: list[dict[str, Any]], records: list[dict[str, Any]]
+) -> PublicInput:
     return PublicInput(
         ComparisonInput(
             product_id, tuple(map(product_from_row, products)), tuple(map(record_from_row, records))
@@ -125,4 +160,36 @@ def load_public(conn: Conn, product_id: UUID, region_id: UUID, now: datetime) ->
         {UUID(p["id"]): p for p in products},
         {UUID(r["store_id"]): r["store_name"] for r in records},
         {UUID(r["id"]): r["source_type"] for r in records},
+    )
+
+
+@dataclass(frozen=True)
+class BasketInput:
+    """담은 상품마다 5.17과 같은 입력. 없거나 비활성인 상품은 빠진다."""
+
+    products: dict[UUID, PublicInput]
+    stores: dict[UUID, str]  # 요청 지역의 활성 마트 전부
+
+
+def load_basket(
+    conn: Conn, product_ids: Sequence[UUID], region_id: UUID, now: datetime
+) -> BasketInput:
+    """담은 상품들의 기록과 지역의 마트를 한 문장으로 읽는다. now는 시간대 필수."""
+    if now.utcoffset() is None:
+        raise ValueError("now는 시간대가 있는 시각이어야 합니다")
+    now = now.astimezone(UTC)
+    row = conn.execute(
+        _BASKET_QUERY,
+        dict(product_ids=list(product_ids), region_id=region_id, now=now, since=now - STALE_AFTER),
+    ).fetchone()
+    assert row is not None
+    products: list[dict[str, Any]] = row["products"] or []
+    records: list[dict[str, Any]] = row["records"] or []
+    stores: list[dict[str, Any]] = row["stores"] or []
+    grouped: dict[str, list[dict[str, Any]]] = {p["id"]: [] for p in products}
+    for record in records:
+        grouped[record["product_id"]].append(record)
+    return BasketInput(
+        {UUID(p["id"]): _public_input(UUID(p["id"]), [p], grouped[p["id"]]) for p in products},
+        {UUID(s["id"]): s["name"] for s in stores},
     )

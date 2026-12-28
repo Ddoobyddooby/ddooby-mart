@@ -4,6 +4,7 @@
 공개 검색: GET /api/v1/products(T22, contract 5.16절).
 공개 가격 이력: GET /api/v1/products/{id}/history(T27, contract 5.20절).
 공개 가격 체크: POST /api/v1/price-check(T25, contract 5.18절).
+공개 장바구니 총액: POST /api/v1/basket-comparison(T33, contract 5.22절).
 관리자: /api/v1/admin/products(+ 바코드·별칭 하위 자원).
 """
 
@@ -17,7 +18,8 @@ from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_
 from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
 from app.db.connection import DB
-from app.modules.product import history_service, price_service, service
+from app.modules.product import basket_service, history_service, price_service, service
+from app.modules.product.basket import BasketComparison, BasketRequest
 from app.modules.product.checks import PriceCheck, PriceCheckRequest
 from app.modules.product.history import Period, ProductHistory
 from app.modules.product.prices import ProductPrices
@@ -250,3 +252,14 @@ def product_history(
 )
 def price_check(db: DB, body: PriceCheckRequest) -> PriceCheck:
     return price_service.check(db, body, datetime.now(UTC))
+
+
+@public_router.post(
+    "/basket-comparison",
+    response_model=BasketComparison,
+    tags=["basket"],
+    summary="담은 상품을 한 마트에서 모두 살 때의 마트별 총액(저장하지 않음)",
+    responses=error_responses({404: "없거나 비활성인 지역 (NOT_FOUND)"}),
+)
+def basket_comparison(db: DB, body: BasketRequest) -> BasketComparison:
+    return basket_service.compare_basket(db, body, datetime.now(UTC))

@@ -1,19 +1,24 @@
 "use client";
 
-import { ChevronRight, WifiOff } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ChevronRight, ShoppingBasket, WifiOff } from "lucide-react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { CategoryArt } from "@/components/icons";
 import { Button } from "@/components/ui/button";
+import { BasketList } from "@/features/basket/basket-list";
+import { BasketBody, BasketTitle } from "@/features/basket/basket-screen";
 import { OfferBody } from "@/features/deals/price-rows";
 import { PriceRow, SectionHead } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
 import { formatKstDateTime } from "@/lib/kst";
+import { BASKET_PATH, basketHref } from "@/lib/consumer/basket-place";
 import { productText } from "@/lib/consumer/offer-text";
 import { stopwatch } from "@/lib/consumer/price-feed";
-import { withRegion } from "@/lib/consumer/region";
+import { REGION_PARAM, requestedRegion, withRegion } from "@/lib/consumer/region";
+import { useBasket } from "@/lib/consumer/use-basket";
 import { askedProduct, visibleAt, type Saved, type SavedHome, type SavedProduct, type Visible, type VisibleProduct } from "@/lib/offline/saved";
 import { readOffline } from "@/lib/offline/store";
 
+const noChange = () => () => {};
 const MAX_DELAY_MS = 24 * 60 * 60 * 1000;
 /** 이 문서의 라우터는 /offline을 그렸다고 알고 있어 화면 전환(Link)을 쓰지 않는다. 모든 이동은 문서를 새로 연다. */
 const productHref = (s: SavedProduct) => withRegion(`/products/${s.product.id}`, s.region.code);
@@ -68,6 +73,8 @@ export function OfflineScreen() {
     };
   }, []);
   // 주소는 그대로이므로 새로 열면 보려던 화면이 나온다
+  // 서버가 그린 화면에는 주소가 없으므로 붙은 뒤에 읽는다
+  const basketAsked = useSyncExternalStore(noChange, () => location.pathname === BASKET_PATH, () => false);
   const retry = useCallback(() => (location.pathname === "/offline" ? location.replace("/") : location.reload()), []);
 
   return (
@@ -79,17 +86,53 @@ export function OfflineScreen() {
             <span role="status">{online ? "인터넷에 다시 연결됐어요" : "인터넷에 연결할 수 없어요"}</span>
           </p>
           <p className="mt-1.5 text-sm">
-            {online ? "보려던 화면을 열어 지금 가격을 확인해 주세요." : "저장해 둔 가격만 볼 수 있어요. 가격 비교·검색·바코드 스캔은 인터넷이 필요해요."}
+            {online ? "보려던 화면을 열어 지금 가격을 확인해 주세요." : basketAsked
+                ? "담은 상품은 볼 수 있어요. 마트별 합계는 연결되면 다시 계산해요."
+                : "저장해 둔 가격만 볼 수 있어요. 가격 비교·검색·바코드 스캔은 인터넷이 필요해요."}
           </p>
           <Button type="button" variant={online ? "default" : "outline"} size="lg" className="mt-4 w-full" onClick={retry}>
             {online ? "보려던 화면 열기" : "다시 연결하기"}
           </Button>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-[680px] px-5">{view ? <SavedBody {...view} /> : <p className="py-10 text-center text-sm text-muted-foreground">저장한 가격을 찾고 있어요.</p>}</main>
+      <main className="mx-auto w-full max-w-[680px] px-5">
+        {basketAsked ? <BasketView /> : view ? <SavedBody {...view} /> : <p className="py-10 text-center text-sm text-muted-foreground">저장한 가격을 찾고 있어요.</p>}
+      </main>
     </>
   );
 }
+
+/** 담은 상품. 가격은 저장하지 않으므로 합계 자리가 없다. */
+function BasketView() {
+  const state = useBasket();
+  return (
+    <div className="pt-6">
+      <BasketTitle state={state} />
+      <BasketBody state={state}>
+        <div className="mt-6">
+          <BasketList items={state.kind === "ready" ? state.items : []} />
+        </div>
+      </BasketBody>
+      <Button asChild variant="outline" size="lg" className="mt-6 w-full">
+        <a href={withRegion("/", askedRegion())}>저장한 가격 보기</a>
+      </Button>
+    </div>
+  );
+}
+
+/** 다른 화면에서 끊겼을 때 장바구니로 가는 길. 담은 것이 없으면 두지 않는다. */
+function BasketEntry() {
+  const state = useBasket();
+  if (state.kind !== "ready" || state.items.length === 0) return null;
+  return (
+    <a href={basketHref(askedRegion())} className="mt-6 flex min-h-14 items-center gap-2.5 rounded-lg border px-4 font-bold hover:bg-muted">
+      <ShoppingBasket aria-hidden="true" className="size-6 shrink-0 text-primary" />
+      장바구니 {state.items.length}종 보기
+      <ChevronRight aria-hidden="true" className="ml-auto size-4 shrink-0 text-primary" />
+    </a>
+  );
+}
+const askedRegion = () => requestedRegion(new URLSearchParams(location.search).get(REGION_PARAM));
 
 /** 읽은 뒤에만 그리므로 주소를 바로 읽어도 서버가 그린 화면과 어긋나지 않는다. */
 function SavedBody({ visible, readable }: { visible: Visible; readable: boolean }) {
@@ -101,6 +144,7 @@ function SavedBody({ visible, readable }: { visible: Visible; readable: boolean 
     <>
       <h1 className="sr-only">저장한 가격</h1>
       {asked ? <p className="mt-6 rounded-lg bg-muted px-4 py-3.5 text-[15px] font-semibold">이 상품은 저장한 가격이 없어요.</p> : null}
+      <BasketEntry />
       {home ? <HomeView saved={home} trimmed={visible.trimmed.has(home.key)} savedIds={new Set(products.map(productHref))} /> : null}
       {products.length > 0 ? (
         <section aria-labelledby="saved-products" className="pt-8">

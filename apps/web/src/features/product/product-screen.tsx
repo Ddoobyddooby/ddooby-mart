@@ -7,6 +7,7 @@ import { Tabs } from "radix-ui";
 import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
+import { BasketActions } from "@/features/basket/basket-actions";
 import { HistoryPanel } from "@/features/product/history-panel";
 import { DealsPanel, RegularPanel } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
@@ -114,12 +115,14 @@ export function ProductScreen({ product, regionCode, regionName }: { product: Pr
     <div className="px-5 pt-6">
       <div className="lg:flex lg:items-center lg:justify-between lg:gap-x-10">
         <ProductHead product={product} />
-        <Button asChild variant="outline" size="lg" className="mt-4 w-full border-[#a5beb3] text-primary lg:mt-0 lg:w-40">
-          <Link href={checkHref(id, regionCode)}>
-            <ScanBarcode aria-hidden="true" className="size-5" />
-            가격 체크
-          </Link>
-        </Button>
+        <BasketActions product={product} regionCode={regionCode} className="mt-4 lg:mt-0 lg:w-[340px] lg:shrink-0">
+          <Button asChild variant="outline" size="lg" className="h-12 min-w-0 border-[#a5beb3] px-2 text-primary">
+            <Link href={checkHref(id, regionCode)}>
+              <ScanBarcode aria-hidden="true" className="size-5" />
+              가격 체크
+            </Link>
+          </Button>
+        </BasketActions>
       </div>
       {wide ? null : summary}
       <p className="sr-only" role="status">

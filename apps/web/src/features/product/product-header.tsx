@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { useEffect } from "react";
-import { RegionLink } from "@/components/layout/app-header";
+import { HeaderTools } from "@/components/layout/app-header";
 import { readProductPlace, saveProductPlace } from "@/lib/consumer/product-place";
 import { regionCodeOf, withRegion, type RegionState } from "@/lib/consumer/region";
 
@@ -27,7 +27,7 @@ export function ProductHeader({ productId, region }: { productId: string; region
           <ChevronLeft aria-hidden="true" className="size-6 text-primary" />
           뒤로
         </Link>
-        <RegionLink region={region} className="-mr-1 text-[17px] min-[800px]:text-[19px]" />
+        <HeaderTools region={region} />
       </div>
     </header>
   );
