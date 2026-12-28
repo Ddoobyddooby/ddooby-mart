@@ -1,6 +1,6 @@
 import { ChevronLeft } from "lucide-react";
 import Link from "next/link";
-import { RegionLink } from "@/components/layout/app-header";
+import { HeaderTools } from "@/components/layout/app-header";
 import { CHECK_PATH } from "@/lib/consumer/price-check-place";
 import { regionCodeOf, withRegion, type RegionState } from "@/lib/consumer/region";
 
@@ -23,7 +23,7 @@ export function CheckHeader({ region, onEdit }: { region: RegionState; onEdit?: 
             가격 체크
           </Link>
         )}
-        <RegionLink region={region} className="-mr-1 text-[17px] min-[800px]:text-[19px]" />
+        <HeaderTools region={region} />
       </div>
     </header>
   );

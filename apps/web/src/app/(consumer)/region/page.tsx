@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
 import { Check, ChevronLeft } from "lucide-react";
+import { BasketLink } from "@/components/layout/basket-link";
 import { RegionErrorState } from "@/components/state/region-states";
 import { Button } from "@/components/ui/button";
 import { DEFAULT_REGION_CODE, REGION_PARAM, regionCodeOf, withRegion } from "@/lib/consumer/region";
@@ -20,7 +21,8 @@ export default async function Page({ searchParams }: PageProps<"/region">) {
           <Link href={withRegion("/", current)} aria-label="홈으로 돌아가기" className="-ml-2 grid size-11 place-items-center rounded-lg text-primary">
             <ChevronLeft aria-hidden="true" className="size-6" />
           </Link>
-          <h1 className="text-[21px] font-bold tracking-tight">지역 선택</h1>
+          <h1 className="mr-auto text-[21px] font-bold tracking-tight">지역 선택</h1>
+          <BasketLink regionCode={current} />
         </div>
       </header>
       <main className="mx-auto w-full max-w-[480px] flex-1 px-5 pt-6 pb-[calc(var(--tab-bar-offset)+1rem)]">

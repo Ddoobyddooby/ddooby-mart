@@ -1,7 +1,7 @@
 import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { RegionLink } from "@/components/layout/app-header";
+import { HeaderTools } from "@/components/layout/app-header";
 import { PageShell } from "@/components/layout/page-shell";
 import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
 import { ScanScreen } from "@/features/scan/scan-screen";
@@ -24,7 +24,7 @@ export default async function ScanPage({ searchParams }: PageProps<"/price-check
           <ChevronLeft aria-hidden="true" className="size-6 text-primary" />
           가격 체크
         </Link>
-        <RegionLink region={region} className="-mr-1 text-[17px] min-[800px]:text-[19px]" />
+        <HeaderTools region={region} />
       </div>
     </header>
   );
