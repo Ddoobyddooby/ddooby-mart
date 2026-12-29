@@ -9,6 +9,7 @@ import { UNIT_LABELS } from "@/lib/consumer/offer-text";
 import type { FeedResult } from "@/lib/consumer/price-feed";
 import type { Product } from "@/lib/consumer/product";
 import { CONDITIONAL, isTimeOrNull, parsePrice, rowsOf, type Basis, type DealPrice, type Rows, type StorePrice } from "@/lib/consumer/product-prices";
+import { calculationLimit, type RateLimit } from "@/lib/consumer/rate-limit";
 import { isCount, isKeyOf, isObj, isPositive, isTime, isUnitValue, isWon, type Obj } from "@/lib/consumer/response-check";
 import { formatDecimal, formatWon } from "@/lib/money";
 
@@ -169,8 +170,10 @@ export async function loadPriceCheck(
   productId: string,
   regionCode: string,
   input: CheckInput,
-  { signal, fetcher = fetch }: { signal?: AbortSignal; fetcher?: typeof fetch } = {},
+  { signal, fetcher = fetch, limit = calculationLimit }: { signal?: AbortSignal; fetcher?: typeof fetch; limit?: RateLimit } = {},
 ): Promise<FeedResult<PriceCheck>> {
+  const wait = limit.current();
+  if (wait) return { kind: "busy", wait };
   const response = await fetcher("/api/v1/price-check", {
     method: "POST",
     cache: "no-store",
@@ -181,6 +184,7 @@ export async function loadPriceCheck(
   });
   if (response.status === 404) return { kind: "region-gone" };
   if (response.status === 422) return { kind: "rejected" };
+  if (response.status === 429) return { kind: "busy", wait: limit.block(response) };
   const parsed = response.ok ? parsePriceCheck(await response.json(), input) : null;
   return parsed ? { kind: "ok", ...parsed } : { kind: "error" };
 }

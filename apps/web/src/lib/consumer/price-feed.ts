@@ -3,23 +3,27 @@
  * 다시 읽기 시작하면 앞 가격을 먼저 지우므로 응답이 늦거나 실패해도 기한이 지난 가격이 남지 않는다.
  * 언제까지 보여 줄지는 서버가 정하고, 부르는 쪽이 그 값을 `ttl`로 바꿔 넘긴다.
  */
+import type { Wait } from "@/lib/consumer/rate-limit";
 
 /**
  * - ok: `ttl`은 **요청을 시작한 때부터** 가격을 보여 줄 수 있는 시간(ms). 서버 판정 시각은 그보다 뒤라 늦게 숨기는 일이 없다
  * - rejected: 서버가 조건을 거부했다(422). 같은 요청을 다시 보내도 소용없다
+ * - busy: 요청이 많아 막혔다(429). 기다릴 시간이 남은 동안 저절로 다시 부르지 않는다
  * - restart: 이어 읽을 수 없어 처음부터 다시 읽어야 한다(더 보기에서만)
  */
 export type FeedResult<P> =
   | { kind: "ok"; page: P; ttl: number }
   | { kind: "error" }
   | { kind: "rejected" }
+  | { kind: "busy"; wait: Wait }
   | { kind: "region-gone" }
   | { kind: "restart" };
 
 export type FeedState<P, O = null> =
   /** outline: 앞서 보여 준 목록에서 가격을 뺀 것. 처음 읽는 중이면 null */
   | { kind: "loading"; outline: O | null }
-  | { kind: "error"; rejected: boolean }
+  /** wait: 요청이 많아 막혔을 때만 */
+  | { kind: "error"; rejected: boolean; wait?: Wait }
   | { kind: "ok"; page: P; more: "idle" | "loading" | "error" };
 
 export type FeedOptions<P, O = null> = {
@@ -68,6 +72,7 @@ export function createPriceFeed<P, O = null>({ load, loadMore, outlineOf, onStat
   let deadline = Infinity;
   let page: P | null = null;
   let outline: O | null = null;
+  let wait: Wait | undefined;
 
   const emit = (state: FeedState<P, O>) => {
     kind = state.kind;
@@ -85,7 +90,8 @@ export function createPriceFeed<P, O = null>({ load, loadMore, outlineOf, onStat
   };
   const fail = (result: Exclude<FeedResult<P>, { kind: "ok" }>) => {
     page = outline = null;
-    emit({ kind: "error", rejected: result.kind === "rejected" });
+    wait = result.kind === "busy" ? result.wait : undefined;
+    emit({ kind: "error", rejected: result.kind === "rejected", ...(wait && { wait }) });
     if (result.kind === "region-gone") onRegionGone?.();
   };
 
@@ -144,8 +150,9 @@ export function createPriceFeed<P, O = null>({ load, loadMore, outlineOf, onStat
   return {
     start: () => void start(),
     more: () => void more(),
-    /** 화면으로 돌아옴. 보관됐던 화면·실패·오래된 결과·기한이 지난 결과면 다시 읽는다. */
+    /** 화면으로 돌아옴. 보관됐던 화면·실패·오래된 결과·기한이 지난 결과면 다시 읽는다. 막혀서 기다리는 중이면 그대로 둔다. */
     resume() {
+      if (kind === "error" && wait && wait.left() > 0) return;
       if (kind === "suspended" || kind === "error" || (kind === "ok" && elapsed() >= Math.min(deadline, RECHECK_AFTER_MS))) void start();
     },
     /** 화면이 보관될 수 있음. 가격을 지우고 멈춘다. */

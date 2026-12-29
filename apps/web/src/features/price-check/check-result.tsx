@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { WonAmount } from "@/components/money/won";
+import { BusyNotice } from "@/components/state/busy-notice";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
 import { BasketActions } from "@/features/basket/basket-actions";
@@ -104,6 +105,8 @@ export function CheckResult({
           <p role="alert" className="border-y py-8 text-center text-sm">
             입력한 값으로는 비교할 수 없어요. 가격 수정을 눌러 다시 확인해 주세요.
           </p>
+        ) : state.kind === "error" && state.wait ? (
+          <BusyNotice wait={state.wait} onRetry={start} />
         ) : (
           <SectionError message="가격을 비교하지 못했어요." onRetry={start} />
         )}

@@ -81,15 +81,13 @@ export function conditionText(offer: Pick<Offer, "price_type" | "buy_count" | "f
 
 const dotted = (date: string, withYear: boolean) => (withYear ? date : date.slice(5)).replaceAll("-", ".");
 
-/** KST 벽시계 시각. 초가 있으면 초까지. 초 아래는 버린다(종료는 더 이르게 보이는 쪽이라 안전하다). */
-function clockOf(iso: string): string {
-  const time = new Date(Date.parse(iso) + 9 * 60 * 60 * 1000).toISOString().slice(11, 19);
-  return time.endsWith(":00") ? time.slice(0, 5) : time;
-}
+/** KST 벽시계 시각. 초부터는 버린다(종료는 더 이르게 보이는 쪽이라 안전하다). */
+const clockOf = (iso: string) => new Date(Date.parse(iso) + 9 * 60 * 60 * 1000).toISOString().slice(11, 16);
 
 /**
  * 행사 기간(KST). 시작·종료가 모두 자정이면 날짜만("12.21–12.24", 종료는 마지막 날),
- * 하나라도 자정이 아니면 양쪽 시각을 적는다("12.22 18:00–24:00"). 해가 바뀌면 연도를 붙인다.
+ * 하나라도 자정이 아니면 양쪽 시각을 분까지 적는다("12.22 18:00–24:00"). 같은 분 안에서 끝나면
+ * "10:00–10:00" 대신 "12.22 10:00 1분 미만"으로 적는다. 해가 바뀌면 연도를 붙인다.
  * 읽을 수 없으면 null
  */
 export function periodText(from: string, until: string): string | null {
@@ -100,6 +98,7 @@ export function periodText(from: string, until: string): string | null {
   const [a, b] = [dotted(start, withYear), dotted(end, withYear)];
   if (firstDay && lastDay) return start === end ? `${a} 하루` : `${a}–${b}`;
   const [opens, closes] = [clockOf(from), lastDay ? "24:00" : clockOf(until)];
+  if (start === end && opens === closes) return `${a} ${opens} 1분 미만`;
   return start === end ? `${a} ${opens}–${closes}` : `${a} ${opens}–${b} ${closes}`;
 }
 

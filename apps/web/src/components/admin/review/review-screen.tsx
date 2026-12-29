@@ -336,7 +336,7 @@ export function ReviewScreen({ collection, extraction, initialMatches }: { colle
 
       <div className="grid flex-1 items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,9fr)]">
         <EvidenceViewer collection={collection} position={position} evidence={active?.evidence_images ?? []} onPosition={setPosition} />
-        <section aria-label="품목" onKeyDown={onKeyDown} className="overflow-x-auto rounded-xl border bg-surface">
+        <section aria-label="품목" onKeyDown={onKeyDown} className="@container relative overflow-x-auto rounded-xl border bg-surface">
           <table className="w-full text-left text-sm">
             <thead className="border-b text-xs text-muted-foreground">
               <tr>
@@ -547,7 +547,8 @@ const ItemRows = memo(function ItemRows({ item, match, dirty, selectable, checke
       {expanded ? (
         <tr id={editorId} className="border-b">
           <td colSpan={7} className="p-0">
-            {children}
+            {/* 좁은 화면에서 표가 옆으로 밀려도 수정 칸은 보이는 너비에 맞춰 제자리에 둔다 */}
+            <div className="sticky left-0 w-[100cqw]">{children}</div>
           </td>
         </tr>
       ) : null}

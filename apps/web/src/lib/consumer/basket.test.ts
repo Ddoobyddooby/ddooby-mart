@@ -52,6 +52,40 @@ it("지운 상품은 원래 자리와 수량으로 되돌린다", () => {
   expect(applyOp(many(50), { type: "restore", item: item(77) }).outcome).toBe("full");
 });
 
+describe("자리(position)", () => {
+  const ids = (items: BasketItem[]) => items.map((i) => i.product_id);
+  const distinct = (items: BasketItem[]) => new Set(items.map((i) => i.position)).size === items.length;
+
+  it("마지막 상품을 지우고 새로 담은 뒤 되돌리면 새 상품 앞으로 간다", () => {
+    // 새 상품의 id가 앞서도, 뒤서도 같다
+    for (const [removed, added] of [[5, 3], [3, 5]] as const) {
+      const start = [item(1), item(2), item(removed, { position: 3, quantity: 4 })];
+      const without = applyOp(start, { type: "remove", product_id: id(removed) }).items;
+      const grown = applyOp(without, { type: "add", info: info(added) }).items;
+      const { items, outcome } = applyOp(grown, { type: "restore", item: start[2]! });
+      expect(outcome).toBe("done");
+      expect(ids(items)).toEqual([id(1), id(2), id(removed), id(added)]);
+      expect(items[2]).toEqual(start[2]);
+      expect(distinct(items)).toBe(true);
+      expect(parseBasket([...items].reverse())).toEqual(items); // 저장했다 읽어도 같다
+    }
+  });
+  it("여러 상품을 담았어도 나머지 순서는 그대로고, 자리가 남으면 다른 상품을 건드리지 않는다", () => {
+    const back = applyOp([item(1), item(9, { position: 2 }), item(8, { position: 3 }), item(7, { position: 9 })], { type: "restore", item: item(2) }).items;
+    expect(ids(back)).toEqual([id(1), id(2), id(9), id(8), id(7)]);
+    expect(back.map((i) => i.position)).toEqual([1, 2, 3, 4, 9]);
+  });
+  it("이미 저장된 같은 자리는 늘 같은 순서로 읽고 서로 다르게 맞춘다", () => {
+    const stored = [item(5, { position: 2 }), item(4, { position: 3 }), item(3, { position: 2 }), item(1)];
+    const read = parseBasket(stored);
+    expect(ids(read)).toEqual([id(1), id(3), id(5), id(4)]);
+    expect(distinct(read)).toBe(true);
+    expect(parseBasket([...stored].reverse())).toEqual(read);
+    const without = applyOp(read, { type: "remove", product_id: id(3) }).items;
+    expect(ids(applyOp(without, { type: "restore", item: read[1]! }).items)).toEqual(ids(read));
+  });
+});
+
 it("이름·규격만 새로 맞추고 수량과 자리는 둔다. 없는 상품을 새로 담지 않는다", () => {
   const items = [item(1, { quantity: 3 })];
   expect(applyOp(items, { type: "describe", infos: [info(1), info(2)] })).toEqual({ items, outcome: "same" });

@@ -14,6 +14,7 @@ import {
   wonText,
   type CheckInput,
 } from "./price-check";
+import { createRateLimit } from "./rate-limit";
 
 const AS_OF = "2026-12-24T03:00:00Z";
 const LATER = "2026-12-24T04:00:00Z";
@@ -240,4 +241,12 @@ it("입력한 가격은 본문에만 싣고, 404·422·장애·이상한 응답�
   expect(await load(new Response(null, { status: 422 }))).toEqual({ kind: "rejected" });
   expect(await load(new Response(null, { status: 503 }))).toEqual({ kind: "error" });
   expect(await load(Response.json({}))).toEqual({ kind: "error" });
+});
+
+it("429면 기다릴 때를 알리고 그때까지 다시 부르지 않는다", async () => {
+  const limit = createRateLimit();
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({}, { status: 429, headers: { "retry-after": "12" } }));
+  expect(await loadPriceCheck("p1", "dasan", AMOUNT, { fetcher, limit })).toMatchObject({ kind: "busy", wait: { seconds: 12 } });
+  expect((await loadPriceCheck("p2", "dasan", { amount: "1" }, { fetcher, limit })).kind).toBe("busy");
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

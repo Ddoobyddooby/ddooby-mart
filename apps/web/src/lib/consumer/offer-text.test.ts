@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { cautionText, conditionText, periodText, productText, sourceText, specText, unitPriceText } from "./offer-text";
+import { cautionText, conditionText, openPeriodText, periodText, productText, sourceText, specText, unitPriceText } from "./offer-text";
 import type { Offer } from "./deals";
 
 const NONE = { description: null, card_issuer: null, bundle_quantity: null, purchase_limit: null };
@@ -57,13 +57,27 @@ describe("행사 기간", () => {
     expect(periodText("2026-12-22T09:00:00Z", "2026-12-22T15:00:00Z")).toBe("12.22 18:00–24:00");
     expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T09:00:00Z")).toBe("12.22 00:00–18:00");
     expect(periodText("2026-12-20T15:00:00Z", "2026-12-24T09:00:00Z")).toBe("12.21 00:00–12.24 18:00");
-    expect(periodText("2026-12-22T09:30:15Z", "2026-12-24T15:00:00Z")).toBe("12.22 18:30:15–12.24 24:00");
+    expect(periodText("2026-12-22T09:30:15Z", "2026-12-24T15:00:00Z")).toBe("12.22 18:30–12.24 24:00");
   });
 
   it("초·마이크로초만 어긋나도 하루라고 하지 않는다", () => {
-    expect(periodText("2026-12-21T15:00:01Z", "2026-12-22T15:00:00Z")).toBe("12.22 00:00:01–24:00");
+    expect(periodText("2026-12-21T15:00:01Z", "2026-12-22T15:00:00Z")).toBe("12.22 00:00–24:00");
     expect(periodText("2026-12-21T15:00:00.000001Z", "2026-12-22T15:00:00Z")).toBe("12.22 00:00–24:00");
-    expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T14:59:59Z")).toBe("12.22 00:00–23:59:59");
+    expect(periodText("2026-12-21T15:00:00Z", "2026-12-22T14:59:59Z")).toBe("12.22 00:00–23:59");
+  });
+
+  it("초는 보이지 않는다. 종료는 이르게 보이는 쪽으로 버린다", () => {
+    expect(periodText("2026-12-21T15:00:00Z", "2026-12-24T13:59:01Z")).toBe("12.22 00:00–12.24 22:59");
+    expect(openPeriodText(null, "2026-12-24T13:59:01Z")).toBe("2026.12.24 22:59까지");
+    expect(openPeriodText("2026-12-24T13:59:59.999Z", null)).toBe("2026.12.24 22:59부터");
+    expect(openPeriodText(null, "2026-12-24T15:00:01Z")).toBe("2026.12.25 00:00까지"); // 자정을 넘겼으면 전날까지가 아니다
+  });
+
+  it("같은 분 안에서 끝나면 같은 시각을 두 번 적지 않는다", () => {
+    expect(periodText("2026-12-22T01:00:05Z", "2026-12-22T01:00:50Z")).toBe("12.22 10:00 1분 미만");
+    expect(periodText("2026-12-21T15:00:00Z", "2026-12-21T15:00:30Z")).toBe("12.22 00:00 1분 미만");
+    expect(periodText("2026-12-22T01:00:50Z", "2026-12-22T01:01:05Z")).toBe("12.22 10:00–10:01");
+    expect(periodText("2026-12-22T01:00:00Z", "2026-12-23T01:00:00Z")).toBe("12.22 10:00–12.23 10:00");
   });
 
   it("해가 바뀌면 연도", () => {

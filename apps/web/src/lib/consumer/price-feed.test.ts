@@ -142,3 +142,38 @@ it("서버가 거부한 조건은 실패와 구분하고, 실패 뒤에는 보�
   feed.start();
   expect(last()).toEqual({ kind: "loading", outline: null });
 });
+
+describe("요청이 많아 막힘(429)", () => {
+  const busy = (ms: number): FeedResult<Page> => {
+    const until = Date.now() + ms;
+    return { kind: "busy", wait: { seconds: ms / 1000, left: () => Math.max(0, until - Date.now()) } };
+  };
+  it("일반 실패와 구분하고 저절로 다시 부르지 않는다", async () => {
+    const { feed, loads, last } = setup();
+    feed.start();
+    await loads[0]!.reply(busy(12_000));
+    expect(last()).toMatchObject({ kind: "error", rejected: false, wait: { seconds: 12 } });
+    await pass(200_000);
+    expect(loads).toHaveLength(1);
+  });
+  it("기다릴 시간이 남았으면 화면으로 돌아와도 부르지 않고, 지났으면 부른다", async () => {
+    const { feed, loads, last } = setup();
+    feed.start();
+    await loads[0]!.reply(busy(12_000));
+    await pass(11_999);
+    feed.resume();
+    expect(loads).toHaveLength(1);
+    expect(last().kind).toBe("error"); // 안내를 지우지 않는다
+    await pass(1);
+    feed.resume();
+    expect(loads).toHaveLength(2);
+  });
+  it("보이던 가격을 갱신하다 막히면 앞 가격을 남기지 않는다", async () => {
+    const { feed, loads, last } = setup();
+    feed.start();
+    await loads[0]!.reply(ok(["a"], 1_000));
+    await pass(1_000);
+    await loads[1]!.reply(busy(12_000));
+    expect(last()).toMatchObject({ kind: "error" });
+  });
+});
