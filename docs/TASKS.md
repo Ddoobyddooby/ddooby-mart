@@ -447,7 +447,7 @@
   - 완료 기준: 위 동작 및 관련 SPEC/BR의 성공·실패 검증 기록, 미확인 항목 명시.
   - QA: 필수 출시 게이트.
 
-- [ ] **R01-A** claude-1/2 — 배포 전 보강: 공개 계산 경로 빈도 제한, API 문서 페이지 끄기, 작은 화면 개선
+- [x] **R01-A** claude-1/2 — 배포 전 보강: 공개 계산 경로 빈도 제한, API 문서 페이지 끄기, 작은 화면 개선
   - 선행: T33; 담당 경로 후보: `core/rate limit, web proxy, basket, admin review`
   - 결정(2026-12-29 사용자): 전단지를 구하는 동안 R01의 보안 준비와 작은 개선을 먼저 한다.
   - 2026-12-29 PM claude-main · API와 웹 프록시 claude-2 · 화면 claude-1 · 리뷰 claude-review. [계약 5.23](api/contract.md), 5.22 `refresh_at`. DB 변경 없음
@@ -455,6 +455,9 @@
   - Pillow CVE-2026-137940: 2026-12-29 기준 최신 13.0.0에도 수정판이 없다. 문제의 `ImageMath`를 쓰지 않고 여는 형식도 허용 목록으로 제한해 지금은 닿지 않는다. R01에서 수정판을 다시 확인한다
   - 완료 기준: 계약 5.23의 한도·위치 구분·헤더 위조 차단이 테스트로 확인되고, 화면 개선 4건이 390px·1280px에서 확인됨.
   - QA: 독립 리뷰: 보안(헤더 신뢰·우회)과 회귀.
+  - **완료(2026-12-29)** · [개발 회고](learning/R01A-hardening.md) · 새 ADR 없음 · [PR #66](https://github.com/Ddoobyddooby/ddooby-mart/pull/66)
+  - QA · [claude-review](../.claude-out/R01A-review.md) **지적 없음**, 반영 보류 없음. 실제 API와 화면 통합 확인 통과. 미확인: 로그인한 실제 검수 화면 390px, 실기기, 스크린리더
+  - 넘김 · R01에서 `CLIENT_IP_HEADER`·`INTERNAL_API_KEY` 확인. 후속 후보: 좁은 검수 표에서 판매가 숫자가 줄 중간에서 나뉨
 
 - [ ] **R01** claude-main — 사용자 승인, 배포/health/smoke 및 복구 기록
   - 선행: Q03; 담당 경로 후보: `승인된 배포 설정`
@@ -468,8 +471,8 @@
   - 공개 전 확인(T11 넘김): 배포 메모리(50MP 디코드 약 0.4~0.6GB)·verify 동시성·대기 시간을 호스팅 시간 제한(웹 프록시 헤더 대기 15초)과 함께 재조정, 호스팅 Storage에서 서명 토큰 범위·upsert 금지·경로 고정·오류 응답 형식 재확인, `SUPABASE_STORAGE_PUBLIC_URL`과 웹 `NEXT_PUBLIC_SUPABASE_URL` 출처 일치, httpx2 로거 WARNING, 보안 강화 후보: HEIC 디코드를 자원 제한·환경 변수 비운 별도 프로세스로 격리, pillow-heif GPLv2는 배포 형태(앱·컨테이너 외부 배포)가 바뀌면 재검토.
   - 보안 강화 후보(T12 넘김): display 해시(`display_sha256` 열 + verify 기록)로 전단지·가격표 관문 경로도 해시 대조(지금은 구조 검사만 — 비밀 키로 display를 바꾸거나 스캔 끝 꼬리 바이트를 붙이면 통과, [계약](api/contract.md) 5.6.5 남은 위험). 운영 Storage에서 `redacted/` 경로 권한·upsert 금지 재확인.
   - 공개 전 확인(T05-F 넘김): 플랫폼이 덮어쓰는 접속 IP 헤더를 `CLIENT_IP_HEADER`에 지정(비우면 모두 한 위치로 세어 누구나 20번 틀려 관리자 로그인을 막을 수 있음), 운영 Supabase의 로그인·숫자 확인 한도(웹 서버 IP 기준), `INTERNAL_API_KEY`(32자 이상)를 웹·API에 같게, 소유자 연결이 `auth.sessions`·`auth.mfa_factors`를 지울 권한, 웹 서버가 여러 대면 마지막 인증 앱의 동시 삭제.
-  - 공개 전 확인(2026-12-26 전체 점검 넘김): Pillow CVE-2026-137940 수정판으로 올리기(지금 코드에서는 닿지 않음), 운영 API의 `/docs`·`/openapi.json` 끄기.
-  - 공개 전 확인(T33 넘김): 공개 POST(`/price-check`·`/basket-comparison`)의 요청 빈도 제한. 상품 50종·마트 20곳 요청 1번이 로컬에서 약 0.55초다.
+  - 공개 전 확인(2026-12-26 전체 점검 넘김): Pillow CVE-2026-137940 수정판이 나왔는지 확인하고 올리기(지금 코드에서는 닿지 않음), 운영 API에 `API_DOCS_ENABLED`가 없는지 확인(R01-A에서 기본 꺼짐).
+  - 공개 전 확인(T33 넘김): 공개 POST의 요청 빈도 제한은 R01-A에서 넣었다. 운영에서 접속 위치가 사람마다 나뉘는지, 플랫폼의 대량 요청 방어가 있는지 확인한다.
   - 배포 뒤 확인(T27 넘김): 첫 운영 자료를 적재한 뒤 `ANALYZE`를 한 번 실행한다. 통계가 비어 있으면 행사·검색 조회가 느린 실행 계획을 고를 수 있다.
   - 배포 환경 확정 때(T10 넘김): API 요청·DB 쿼리·외부 API timeout 값과 readiness 확인 작업의 강제 정리 기한을 정한다([계약](api/contract.md) 6·7절).
 
