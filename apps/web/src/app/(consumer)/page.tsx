@@ -3,6 +3,7 @@ import { PageShell } from "@/components/layout/page-shell";
 import { RegionErrorState, UnsupportedRegionState } from "@/components/state/region-states";
 import { SectionLoading } from "@/components/state/section-states";
 import { CategorySection } from "@/features/home/category-grid";
+import { FavoriteItems } from "@/features/home/favorite-items";
 import { RecentItems } from "@/features/home/recent-items";
 import { TodaysDeals } from "@/features/home/todays-deals";
 import { loadRegionState } from "@/lib/consumer/region-server";
@@ -34,6 +35,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           <TodaysDeals key={code} regionCode={code} regionName={name} />
         </div>
         <div className="min-[800px]:col-start-2">
+          <FavoriteItems key={code} regionCode={code} />
           <RecentItems regionCode={code} />
         </div>
       </div>

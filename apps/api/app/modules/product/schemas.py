@@ -8,10 +8,12 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictBool, StrictInt
+from pydantic_core import PydanticCustomError
 
 from app.core.barcode import Barcode
 from app.core.fields import (
+    CODE_PATTERN,
     AttributeText,
     BaseQuantityIn,
     BaseUnit,
@@ -200,3 +202,44 @@ class ProductSearchPage(CursorPage[ProductSearchItem]):
     barcode_issue: Literal["invalid", "restricted"] | None = Field(
         description="바코드 형식·체크 숫자 오류(invalid) 또는 매장 내·쿠폰 범위(restricted)"
     )
+
+
+# ───────────────────────────── 관심 상품 조회(T34, contract 5.24절) ─────────────────────────────
+
+LOOKUP_MAX = 50
+
+
+def _unique_products(ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    # 오류 문구에 상품 id를 넣지 않는다(저장한 상품은 응답 오류·로그에 남기지 않는다)
+    if len(set(ids)) != len(ids):
+        raise PydanticCustomError("duplicate_product", "같은 상품은 한 번만 요청할 수 있습니다")
+    return ids
+
+
+class ProductLookupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    region: Annotated[str, Field(pattern=CODE_PATTERN, description="지역 코드")]
+    product_ids: Annotated[
+        list[uuid.UUID],
+        Field(min_length=1, max_length=LOOKUP_MAX, description="같은 상품은 한 번만"),
+        AfterValidator(_unique_products),
+    ]
+
+
+class ProductLookupItem(BaseModel):
+    product_id: uuid.UUID
+    status: Literal["OK", "UNAVAILABLE"] = Field(
+        description="UNAVAILABLE: 없거나 비활성인 상품(둘을 구분하지 않는다)"
+    )
+    product: ProductSearchItem | None = Field(
+        description="상품 검색 항목과 같은 모양·값. UNAVAILABLE이면 null"
+    )
+
+
+class ProductLookup(BaseModel):
+    as_of: UtcTimestamp = Field(description="가격 유효 여부를 판정한 서버 시각")
+    refresh_at: UtcTimestamp | None = Field(
+        description="이 응답의 가격 중 가장 먼저 표시할 수 없게 되는 시각(제외 경계). 없으면 null"
+    )
+    items: list[ProductLookupItem] = Field(description="요청 순서, 요청한 상품 전부")

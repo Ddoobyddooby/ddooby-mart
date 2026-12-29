@@ -88,3 +88,10 @@
     display: none;
   }
 }
+
+/* 지연(animation-delay) 동안만 숨긴다. 스크립트가 없어도 끝나면 보이고, animation을 꺼도 처음부터 보인다 */
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}

@@ -1687,6 +1687,25 @@ PROCESSING ──10분 초과──▶ FAILED expired
 
 **API 문서 페이지**: `/docs`와 `/openapi.json`은 API 환경변수 `API_DOCS_ENABLED=true`일 때만 연다. 기본값은 꺼짐이고 꺼지면 다른 없는 경로처럼 404다. 저장소의 `openapi.json` 내보내기와 `contract:check`는 이 설정과 무관하다.
 
+## 5.24 관심 상품 조회 (T34, 2026-12-29 사용자 결정 + claude-main 계약)
+
+`POST /api/v1/products/lookup` · 공개 · 성공과 오류 모두 `no-store`. 기기에 저장한 상품들의 지금 이름과 일반가 요약을 한 번에 읽는다. 저장하지 않고, 요청한 상품 id를 로그에 남기지 않는다. 주소에 넣으면 접속 기록에 남으므로 GET 대신 POST를 쓴다. 가격 규칙과 DB 변경은 없다.
+
+**요청** `{region, product_ids: ["..."]}` — 1~50개, 같은 상품은 한 번만. 모르는 필드는 거부한다.
+
+```json
+{ "as_of": "...", "refresh_at": "...",
+  "items": [ { "product_id": "...", "status": "OK", "product": { } }, { "product_id": "...", "status": "UNAVAILABLE", "product": null } ] }
+```
+
+- **items**: 요청 순서, 요청한 상품 전부. `product`는 5.16 검색 항목과 같은 모양이고 같은 기준 시각의 검색 결과와 값이 같다(`regular`·`on_deal` 포함). 같은 함수로 계산한다
+- **status**: `OK` · `UNAVAILABLE`(없거나 실효 비활성. 둘을 구분하지 않고 404로 만들지 않는다). 가격이 없는 상품은 `OK`에 `regular: null`이다
+- **refresh_at**: 5.16과 같은 규칙. 없으면 null
+- **오류**: 형식·개수·중복 422(중복은 `["body","product_ids"]`, `duplicate_product`), 없거나 비활성인 지역 404, 503
+- 쿼리 수는 상품·기록 수와 무관하게 일정하다. 5.23의 한도에는 넣지 않는다. 한 요청의 계산이 한도가 없는 5.16보다 무겁지 않아야 한다
+
+관심 마트는 새 API 없이 기존 `GET /stores`로 확인한다. 관심 목록은 브라우저에만 있다.
+
 ## 6. 상태 확인
 
 | 경로 | 성공 | 실패 | 확인 범위 |

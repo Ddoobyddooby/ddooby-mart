@@ -2,6 +2,7 @@
 
 공개: GET /api/v1/products/{id}, /products/barcode/{code}(실효 활성 상품만).
 공개 검색: GET /api/v1/products(T22, contract 5.16절).
+관심 상품 조회: POST /api/v1/products/lookup(T34, contract 5.24절).
 공개 가격 이력: GET /api/v1/products/{id}/history(T27, contract 5.20절).
 공개 가격 체크: POST /api/v1/price-check(T25, contract 5.18절).
 공개 장바구니 총액: POST /api/v1/basket-comparison(T33, contract 5.22절).
@@ -32,6 +33,8 @@ from app.modules.product.schemas import (
     ProductAdmin,
     ProductAdminDetail,
     ProductCreate,
+    ProductLookup,
+    ProductLookupRequest,
     ProductPublic,
     ProductSearchItem,
     ProductSearchPage,
@@ -105,6 +108,19 @@ def search_products(
     body = service.search_public(db, region, filters, now, paging.cursor, paging.limit)
     return ProductSearchPage.model_validate(
         {**body, "items": [ProductSearchItem.model_validate(r) for r in body["items"]]}
+    )
+
+
+# 주소에 상품 id가 남지 않게 조회지만 POST다
+@public_router.post(
+    "/products/lookup",
+    response_model=ProductLookup,
+    summary="저장한 상품들의 지금 이름과 일반가 요약(저장하지 않음)",
+    responses=error_responses({404: "없거나 비활성인 지역 (NOT_FOUND)"}),
+)
+def lookup_products(db: DB, body: ProductLookupRequest) -> ProductLookup:
+    return ProductLookup.model_validate(
+        service.lookup_public(db, body.region, body.product_ids, datetime.now(UTC))
     )
 
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { LOADING, basket, type BasketState } from "@/lib/consumer/basket-store";
+import { basket, type BasketState } from "@/lib/consumer/basket-store";
+import { LOADING } from "@/lib/consumer/list-store";
 
 /** 서버와 첫 화면은 늘 "읽는 중"이라 서로 어긋나지 않는다. */
 export const useBasket = (): BasketState => useSyncExternalStore(basket.subscribe, basket.getState, () => LOADING);

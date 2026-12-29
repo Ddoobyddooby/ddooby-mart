@@ -8,11 +8,14 @@ import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
 import { BasketActions } from "@/features/basket/basket-actions";
+import { FavoriteHeading } from "@/features/favorites/favorite-heading";
 import { HistoryPanel } from "@/features/product/history-panel";
 import { DealsPanel, RegularPanel } from "@/features/product/price-panels";
 import { ProductHead } from "@/features/product/product-head";
 import { RelatedPanel } from "@/features/product/related-panel";
 import { kstDateOf } from "@/lib/kst";
+import { favoriteProducts } from "@/lib/consumer/favorite-store";
+import { toFavoriteProduct } from "@/lib/consumer/favorites";
 import { specText } from "@/lib/consumer/offer-text";
 import { checkHref } from "@/lib/consumer/price-check-place";
 import { createPriceFeed, type FeedOptions } from "@/lib/consumer/price-feed";
@@ -114,7 +117,9 @@ export function ProductScreen({ product, regionCode, regionName }: { product: Pr
   return (
     <div className="px-5 pt-6">
       <div className="lg:flex lg:items-center lg:justify-between lg:gap-x-10">
-        <ProductHead product={product} />
+        <FavoriteHeading store={favoriteProducts} info={toFavoriteProduct(product)} what="관심 상품" regionCode={regionCode}>
+          <ProductHead product={product} />
+        </FavoriteHeading>
         <BasketActions product={product} regionCode={regionCode} className="mt-4 lg:mt-0 lg:w-[340px] lg:shrink-0">
           <Button asChild variant="outline" size="lg" className="h-12 min-w-0 border-[#a5beb3] px-2 text-primary">
             <Link href={checkHref(id, regionCode)}>

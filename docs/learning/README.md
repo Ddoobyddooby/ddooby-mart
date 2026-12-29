@@ -49,5 +49,6 @@
 | A02 | [비밀값 0건은 정말 안전하다는 뜻일까?](A02-public-repository.md) | 없음(저장소 설정) |
 | T32·T33 | [가장 싼 가격을 더하면 가장 싼 장보기일까?](T32-basket.md) | [0015](../adr/0015-product-price-comparison.md)(기존 규칙 적용) |
 | R01-A | [접속 주소로 세는데, 그 주소는 누가 알려 줄까?](R01A-hardening.md) | 없음(계약 5.23) |
+| T34 | [하트를 눌렀을 뿐인데, 왜 목록이 사라졌을까?](T34-favorites.md) | 없음(계약 5.24) |
 
 Q01의 조건부 통과와 Q01-F 후속 판정은 [통합 QA](../../.codex-out/Q01-review.md)와 [후속 검증](../../.codex-out/Q01F-review.md)에서 확인한다. 이후 태스크는 TASKS에 연결할 때 이 목록도 갱신한다.
