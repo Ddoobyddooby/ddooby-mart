@@ -8,6 +8,7 @@ import type { BasketItem } from "@/lib/consumer/basket";
 import { validTerms } from "@/lib/consumer/deals";
 import { SOURCE_LABELS, conditionText, openPeriodText } from "@/lib/consumer/offer-text";
 import type { FeedResult } from "@/lib/consumer/price-feed";
+import { calculationLimit, type RateLimit } from "@/lib/consumer/rate-limit";
 import { isTimeOrNull } from "@/lib/consumer/product-prices";
 import { hasSpec, isCount, isKeyOf, isObj, isText, isTextOrNull, isTime, isWon, type Obj } from "@/lib/consumer/response-check";
 import { formatDateLabel } from "@/lib/date";
@@ -93,9 +94,11 @@ export function parseComparison(data: unknown, asked: Asked): { page: Comparison
 export async function loadComparison(
   regionCode: string,
   asked: Asked,
-  { signal, fetcher = fetch }: { signal?: AbortSignal; fetcher?: typeof fetch } = {},
+  { signal, fetcher = fetch, limit = calculationLimit }: { signal?: AbortSignal; fetcher?: typeof fetch; limit?: RateLimit } = {},
 ): Promise<FeedResult<Comparison>> {
   const items = asked.map(({ product_id, quantity }) => ({ product_id, quantity }));
+  const wait = limit.current();
+  if (wait) return { kind: "busy", wait };
   const response = await fetcher("/api/v1/basket-comparison", {
     method: "POST",
     cache: "no-store",
@@ -106,6 +109,7 @@ export async function loadComparison(
   });
   if (response.status === 404) return { kind: "region-gone" };
   if (response.status === 422) return { kind: "rejected" };
+  if (response.status === 429) return { kind: "busy", wait: limit.block(response) };
   const parsed = response.ok ? parseComparison(await response.json(), items) : null;
   return parsed ? { kind: "ok", ...parsed } : { kind: "error" };
 }

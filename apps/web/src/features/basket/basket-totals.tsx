@@ -3,6 +3,7 @@
 import { ChevronDown, Clock } from "lucide-react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { WonAmount } from "@/components/money/won";
+import { BusyNotice } from "@/components/state/busy-notice";
 import { SectionError } from "@/components/state/section-states";
 import type { BasketItem } from "@/lib/consumer/basket";
 import {
@@ -22,6 +23,7 @@ import {
 } from "@/lib/consumer/basket-comparison";
 import { specText } from "@/lib/consumer/offer-text";
 import { createPriceFeed, type FeedOptions } from "@/lib/consumer/price-feed";
+import { calculationLimit } from "@/lib/consumer/rate-limit";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
 import { formatKstDay, kstDateOf } from "@/lib/kst";
 import { cn } from "@/lib/utils";
@@ -41,7 +43,7 @@ export function BasketTotals({ items, regionCode, onLoaded }: { items: BasketIte
         load: async (signal) => {
           const changed = lastKey.current !== null && lastKey.current !== key;
           lastKey.current = key;
-          if (changed) await settle(SETTLE_MS, signal);
+          if (changed && !calculationLimit.current()) await settle(SETTLE_MS, signal);
           const result = await loadComparison(regionCode, JSON.parse(key) as Asked, { signal });
           if (result.kind === "ok" && !signal.aborted) onLoaded(result.page);
           return result;
@@ -78,6 +80,8 @@ export function BasketTotals({ items, regionCode, onLoaded }: { items: BasketIte
         <p aria-hidden="true" className="py-10 text-center text-sm text-muted-foreground">
           마트별 합계를 확인하고 있어요.
         </p>
+      ) : state.kind === "error" && state.wait ? (
+        <BusyNotice wait={state.wait} onRetry={start} />
       ) : (
         <SectionError message={state.kind === "error" && state.rejected ? "담은 목록으로 합계를 계산하지 못했어요." : "합계를 불러오지 못했어요."} onRetry={start} />
       )}

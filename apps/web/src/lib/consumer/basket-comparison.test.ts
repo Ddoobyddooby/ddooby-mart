@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { excludedText, headline, loadComparison, offerText, parseComparison, partialText, pastText, settle, shortDay, type Asked, type Comparison, type Line, type LineOffer, type Store } from "./basket-comparison";
 import { createPriceFeed, type FeedState } from "./price-feed";
+import { createRateLimit } from "./rate-limit";
 
 const id = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const AS_OF = "2026-12-28T03:00:00.123456Z";
@@ -86,6 +87,14 @@ describe("조회", () => {
   });
   it.each([[404, "region-gone"], [422, "rejected"], [503, "error"], [200, "error"]])("%i", async (status, kind) =>
     expect((await loadComparison("dasan", asked, { fetcher: answer(status) })).kind).toBe(kind));
+
+  it("429면 기다릴 때를 알리고 그때까지 다시 부르지 않는다", async () => {
+    const limit = createRateLimit();
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({}, { status: 429, headers: { "retry-after": "12" } }));
+    expect(await loadComparison("dasan", asked, { fetcher, limit })).toMatchObject({ kind: "busy", wait: { seconds: 12 } });
+    expect((await loadComparison("dasan", [asked[0]!], { fetcher, limit })).kind).toBe("busy");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
 
   it("수량을 바꾸면 옛 조회의 답이 늦게 와도 내보내지 않는다", async () => {
     const seen: string[] = [];

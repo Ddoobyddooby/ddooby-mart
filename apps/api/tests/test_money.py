@@ -151,9 +151,10 @@ def _app_with_money_route(app_factory: Callable[..., FastAPI]) -> FastAPI:
 
 
 def test_endpoint_round_trip_and_openapi(app_factory: Callable[..., FastAPI]) -> None:
-    with TestClient(_app_with_money_route(app_factory)) as c:
+    app = _app_with_money_route(app_factory)
+    with TestClient(app) as c:
         res = c.post("/_test/money", json={"price": "1290", "unit_price": "12.90"})
-        spec: dict[str, Any] = c.get("/openapi.json").json()
+    spec: dict[str, Any] = app.openapi()
 
     assert res.status_code == 200
     assert res.json() == {"price": "1290", "unit_price": "12.90"}

@@ -268,3 +268,92 @@ describe("handleProxyRequest — 내부 경로(T05-F)", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
+
+describe("handleProxyRequest — 공개 계산 경로의 빈도 제한 헤더(contract 5.23)", () => {
+  const KEY = "k".repeat(32);
+  const IP = "203.0.113.7";
+
+  async function send(path: string, init: { method?: string; headers?: Record<string, string>; key?: string | null; ipHeader?: string; upstream?: Response } = {}) {
+    const calls: { url: URL; headers: Headers }[] = [];
+    const method = init.method ?? "POST";
+    const response = await handleProxyRequest(
+      new Request(`http://localhost:3002${path}`, {
+        method,
+        headers: { host: "localhost:3002", origin: "http://localhost:3002", "x-real-ip": IP, ...init.headers },
+        body: method === "GET" || method === "HEAD" ? undefined : "{}",
+      }),
+      {
+        apiBaseUrl: BASE,
+        getToken: async () => "token",
+        internalKey: init.key === undefined ? KEY : init.key,
+        clientIpHeader: init.ipHeader ?? "x-real-ip",
+        fetchImpl: async (url, request) => {
+          calls.push({ url, headers: request.headers as Headers });
+          return init.upstream ?? Response.json({});
+        },
+      },
+    );
+    return { response, sent: calls[0]?.headers, url: calls[0]?.url };
+  }
+
+  it.each(["/api/v1/price-check", "/api/v1/basket-comparison", "/api/v1/price%2Dcheck", "/api/v1/%62asket-comparison?x=1"])("%s의 POST에 키와 IP를 붙인다", async (path) => {
+    const { sent, response } = await send(path);
+    expect(response.status).toBe(200);
+    expect(sent!.get("x-internal-key")).toBe(KEY);
+    expect(sent!.get("x-client-ip")).toBe(IP);
+    expect(sent!.has("x-real-ip")).toBe(false);
+  });
+
+  it.each([
+    ["GET", "/api/v1/price-check"],
+    ["HEAD", "/api/v1/price-check"],
+    ["PUT", "/api/v1/basket-comparison"],
+    ["DELETE", "/api/v1/basket-comparison"],
+    ["GET", "/api/v1/products"],
+    ["POST", "/api/v1/admin/prices"],
+    ["POST", "/api/v1/price-check/x"],
+    ["POST", "/api/v1/price-checks"],
+    ["POST", "/api/v1/PRICE-CHECK"],
+    ["POST", "/api/v1/price%252Dcheck"],
+    ["POST", "/api/v1/price-check%ff"],
+  ])("다른 요청에는 붙이지 않고 브라우저가 보낸 값도 버린다: %s %s", async (method, path) => {
+    const { sent } = await send(path, { method, headers: { "x-internal-key": "forged", "x-client-ip": "198.51.100.1" } });
+    expect(sent!.has("x-internal-key")).toBe(false);
+    expect(sent!.has("x-client-ip")).toBe(false);
+  });
+
+  it("브라우저가 보낸 같은 이름의 헤더는 API에 닿지 않는다", async () => {
+    const forged = { "X-Internal-Key": "forged", "X-Client-IP": "198.51.100.1", "x-forwarded-for": "198.51.100.2" };
+    const { sent } = await send("/api/v1/price-check", { headers: forged });
+    expect([sent!.get("x-internal-key"), sent!.get("x-client-ip")]).toEqual([KEY, IP]);
+    expect(sent!.has("x-forwarded-for")).toBe(false);
+
+    // 접속 IP를 알 수 없으면 비워 보낸다. 위조한 값으로 채우지 않는다
+    const unknown = await send("/api/v1/price-check", { headers: forged, ipHeader: "" });
+    expect(unknown.sent!.get("x-internal-key")).toBe(KEY);
+    expect(unknown.sent!.has("x-client-ip")).toBe(false);
+  });
+
+  it("키가 없어도 요청은 진행한다", async () => {
+    const { sent, response } = await send("/api/v1/basket-comparison", { key: null, headers: { "x-internal-key": "forged", "x-client-ip": "198.51.100.1" } });
+    expect(response.status).toBe(200);
+    expect(sent!.has("x-internal-key")).toBe(false);
+    expect(sent!.has("x-client-ip")).toBe(false);
+  });
+
+  it("429의 Retry-After는 브라우저까지 가고 키와 IP는 나가지 않는다", async () => {
+    const logs = (["log", "info", "warn", "error"] as const).map((name) => vi.spyOn(console, name).mockImplementation(() => undefined));
+    const { response } = await send("/api/v1/price-check", {
+      upstream: Response.json({ error: { code: "RATE_LIMITED" } }, { status: 429, headers: { "retry-after": "17", "cache-control": "no-store", "x-request-id": "r1", "x-internal-key": KEY, "x-client-ip": IP } }),
+    });
+    expect(response.status).toBe(429);
+    expect([response.headers.get("retry-after"), response.headers.get("cache-control"), response.headers.get("x-request-id")]).toEqual(["17", "no-store", "r1"]);
+    const visible = JSON.stringify([...response.headers]) + (await response.text());
+    expect(visible).not.toContain(KEY);
+    expect(visible).not.toContain(IP);
+    for (const log of logs) {
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+    }
+  });
+});

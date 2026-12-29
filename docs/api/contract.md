@@ -95,7 +95,7 @@
 | 413 | `PAYLOAD_TOO_LARGE` | 업로드한 이미지의 크기·픽셀 수 초과 (T11, 5.5절 verify) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | 업로드한 이미지 형식 불가 (T11, 5.5절 verify) |
 | 422 | `VALIDATION_ERROR` | 요청 본문·쿼리·경로 값 검증 실패(타입, 범위, 필수값) |
-| 429 | `RATE_LIMITED` | 빈도 제한 (PLAN 3.3, 구현 시점 미정) |
+| 429 | `RATE_LIMITED` | 빈도 제한(5.23절). `Retry-After`(초) 포함 |
 | 500 | `INTERNAL_ERROR` | 처리되지 않은 서버 오류 |
 | 503 | `SERVICE_UNAVAILABLE` | 의존성(DB·외부 API) 일시 장애. 도메인 코드: `DATABASE_UNAVAILABLE`·`STORAGE_UNAVAILABLE`·`VERIFY_BUSY`(5.5)·`AI_UNAVAILABLE`(AI 꺼짐·설정 부족, 5.7)·`REFERENCE_UNAVAILABLE`(참고 시세 수집 꺼짐·설정 부족, 5.11) |
 
@@ -1667,9 +1667,25 @@ PROCESSING ──10분 초과──▶ FAILED expired
 - **complete·total**: 모든 상품에 `price`가 있으면 `complete`. `total`은 `price`가 있는 상품의 `subtotal` 합이고 `priced_count`가 0이면 null이다. 0원으로 채우지 않는다(BR-006). `oldest_observed_at`은 합계에 쓴 가격의 가장 이른 관측 시각
 - **lowest·difference**: `complete`인 마트가 2곳 이상일 때만 계산한다. `difference`는 가장 낮은 `total`과의 차이, `lowest`는 그 값과 같은 모든 마트가 true다. `complete`가 아니거나 1곳뿐이면 `lowest`는 false, `difference`는 null
 - **순서**: `complete`인 마트가 먼저이고 `total`이 낮은 순 → 이름 → id. 나머지는 `priced_count`가 많은 순 → 이름 → id이며 부분 합계로 순위를 매기지 않는다
-- **refresh_at**: 응답에 실은 `price`·`offers` 중 가장 먼저 쓸 수 없게 되는 시각(5.17과 같은 규칙). 없으면 null
+- **refresh_at**: 응답에 실은 `price`·`offers` 중 가장 먼저 쓸 수 없게 되는 시각(5.17과 같은 규칙)과, 담은 상품의 **아직 시작하지 않은 현재 지역 가격이 시작되는 시각** 중 이른 것(R01-A). 시작하면 `price`나 `offers`에 실릴 수 있는 가격만 본다. 둘 다 없으면 null. 시작 전 가격의 내용은 응답에 싣지 않는다
 - **오류**: 형식·개수·중복·수량 범위 422(중복은 `["body","items"]`, `duplicate_product`), 없거나 비활성인 지역 404, 503. 가격이 하나도 없으면 200과 빈 `stores`
 - 쿼리 수는 상품·마트·기록 수와 무관하게 일정하다. 같은 기준 시각의 5.17과 어긋나면 안 된다: `price`가 `REGULAR`이고 수량 제한에 걸린 일반가가 없으면 그 마트의 `REGULAR` 대표가와 같은 금액이다
+
+## 5.23 공개 계산 경로의 요청 빈도 제한 (R01-A, 2026-12-29 claude-main 계약)
+
+대상은 `POST /api/v1/price-check`와 `POST /api/v1/basket-comparison`이다. 요청 1건의 계산이 무거워 한 사람이 서버를 붙잡지 못하게 한다. 조회(GET)와 관리자 경로는 대상이 아니다.
+
+- **한도**: 접속 위치마다 최근 60초에 **두 경로를 합쳐 60건**. 넘으면 429 `RATE_LIMITED`와 `Retry-After`(1 이상 정수 초). 막힌 요청은 세지 않아 대기 시간이 늘지 않는다
+- **세는 때**: 요청 본문 검증과 DB 연결보다 먼저. 422·404가 되는 요청도 센다
+- **접속 위치**: 웹 서버가 `X-Internal-Key`(5.21과 같은 키)와 `X-Client-IP`를 함께 보낸다. API는 키가 맞을 때만 `X-Client-IP`를 믿는다. 정규화는 5.21과 같다(IPv6 /64, `::ffff:`는 IPv4)
+  - 키가 맞고 IP가 없거나 형식이 틀리면 "웹의 알 수 없는 위치" 하나로 센다. 로컬이 이 경우다
+  - 키가 없거나 틀리거나 API에 설정이 없으면 "직접 호출" 하나로 센다. 오류로 답하지 않는다. 직접 호출이 한도를 채워도 웹 사용자는 막히지 않는다
+- **웹 프록시**: 이 두 경로에만 두 헤더를 붙인다. IP는 `CLIENT_IP_HEADER`에서만 읽고, 브라우저가 보낸 같은 이름의 헤더는 버린다. 다른 경로에는 키를 보내지 않는다
+- **저장**: API 프로세스 메모리에만 둔다. DB·로그에 IP를 남기지 않는다. 기억하는 위치 수에 상한을 두어 메모리가 끝없이 늘지 않게 한다. 상한에 닿아도 이미 막힌 위치가 풀리거나 새 사용자가 모두 막히지 않게 가장 오래 쓰지 않은 위치부터 지운다
+- **화면**: 가격 체크와 장바구니는 429에 "요청이 잠시 많았어요"와 다시 시도할 수 있는 때를 알리고, 저절로 다시 부르지 않는다. 담은 상품과 입력한 값은 그대로 둔다
+- 남은 위험: 서버가 여러 대거나 다시 시작하면 한도가 따로 세진다. 위치를 많이 바꾸는 공격은 막지 못한다(배포 플랫폼의 방어를 R01에서 확인). 같은 공유기나 통신사 주소를 쓰는 사람들은 한도를 나눠 쓴다. 장바구니는 수량 변경을 0.4초 모아 부르므로 60건이면 넉넉하다고 본다(실측 아님)
+
+**API 문서 페이지**: `/docs`와 `/openapi.json`은 API 환경변수 `API_DOCS_ENABLED=true`일 때만 연다. 기본값은 꺼짐이고 꺼지면 다른 없는 경로처럼 404다. 저장소의 `openapi.json` 내보내기와 `contract:check`는 이 설정과 무관하다.
 
 ## 6. 상태 확인
 

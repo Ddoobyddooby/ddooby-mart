@@ -698,6 +698,101 @@ def test_refresh_at_ignores_past_and_unused(adb: Conn, aworld: World) -> None:
     assert basket(adb, w, [(w.product, 1)]).refresh_at == N + HOUR * 2
 
 
+# ── 시작 전 가격과 refresh_at ──
+
+
+def refresh(conn: Conn, w: World, quantity: int = 1, now: datetime = N) -> datetime | None:
+    return basket(conn, w, [(w.product, quantity)], now).refresh_at
+
+
+@pytest.mark.parametrize("observed", [N - HOUR, N - WEEK * 2])
+def test_refresh_at_upcoming_promotion(adb: Conn, aworld: World, observed: datetime) -> None:
+    """관측한 지 7일이 넘은 행사가도 시작하면 쓴다(5.4 D2). 내용은 시작 전에 싣지 않는다."""
+    w = aworld
+    start = N + HOUR * 3
+    deal = promo_price(adb, w, 800, observed, start=start, end=N + DAY)
+    before = basket(adb, w, [(w.product, 1)])
+    assert before.refresh_at == start and before.stores == []
+    assert str(deal) not in before.model_dump_json()
+    # 5.17은 앞으로 시작될 가격의 시각을 알리지 않는다
+    assert prices(adb, w).refresh_at is None
+    assert refresh(adb, w, now=start - TICK) == start
+    after = basket(adb, w, [(w.product, 1)], start)
+    assert used(at(after, w.store_a).lines[0]) == (deal, "PROMOTION")
+    assert after.refresh_at == N + DAY
+
+
+def test_refresh_at_is_the_earliest_of_start_and_end(adb: Conn, aworld: World) -> None:
+    w = aworld
+    promo_price(adb, w, 900, end=N + HOUR * 5)
+    assert refresh(adb, w) == N + HOUR * 5
+    promo_price(adb, w, 800, start=N + HOUR * 6, end=N + DAY)
+    assert refresh(adb, w) == N + HOUR * 5
+    promo_price(adb, w, 700, start=N + HOUR * 4, end=N + DAY)
+    promo_price(adb, w, 700, start=N + HOUR * 3, end=N + DAY)
+    assert refresh(adb, w) == N + HOUR * 3
+
+
+def test_refresh_at_upcoming_other_types(adb: Conn, aworld: World) -> None:
+    w = aworld
+    regular(adb, w, w.store_a, w.sp_a, 900, N - HOUR, valid_from=N + HOUR * 4)
+    assert refresh(adb, w) == N + HOUR * 4
+    member(adb, w, 800, valid_from=N + HOUR * 3)
+    assert refresh(adb, w) == N + HOUR * 3
+    # 수량 제한을 넘어도 offers에 실린다
+    promo_price(adb, w, 700, start=N + HOUR * 2, end=N + DAY, limit=1)
+    assert refresh(adb, w, 5) == N + HOUR * 2
+
+
+def test_refresh_at_uses_the_later_of_promotion_and_record_start(adb: Conn, aworld: World) -> None:
+    w = aworld
+    promo_price(adb, w, 700, start=N + HOUR, end=N + DAY, valid_from=N + HOUR * 2)
+    assert refresh(adb, w) == N + HOUR * 2
+    promo_price(adb, w, 700, N - WEEK * 2, start=N - DAY, end=N + DAY, valid_from=N + TICK)
+    assert refresh(adb, w) == N + TICK
+
+
+def test_refresh_at_ignores_upcoming_that_cannot_appear(adb: Conn, aworld: World) -> None:
+    w = aworld
+    soon: dict[str, Any] = {"start": N + HOUR, "end": N + DAY}
+    revoke(adb, w, promo_price(adb, w, 700, **soon))
+    # 정정된 원본은 1시간 뒤, 정정본은 이미 끝난 행사
+    first = member(adb, w, 700, valid_from=N + HOUR)
+    member(adb, w, 710, valid_from=N - DAY * 2, valid_until=N - DAY, supersedes_id=first)
+    off = promotion(adb, w, w.store_a, N + HOUR, N + DAY)
+    regular(adb, w, w.store_a, w.sp_a, 600, N - HOUR, price_type="PROMOTION", promotion_id=off)
+    adb.execute("update app.promotions set active = false where id = %s", (off,))
+    promo_price(adb, w, 500, quantity=Decimal(100), **soon)  # 규격이 다른 기록
+    # 시작할 때는 이미 7일이 넘은 관측(지난 가격으로만 보인다)
+    regular(adb, w, w.store_a, w.sp_a, 900, N - WEEK + HOUR, valid_from=N + HOUR * 2)
+    # 시작하기 전에 끝난다: 행사 기간과 기록 기간이 겹치지 않는다
+    promo_price(adb, w, 400, start=N + HOUR * 5, end=N + DAY, valid_until=N + HOUR * 2)
+    region = insert(adb, "regions", {"code": f"r01-{uuid4().hex[:10]}", "name": "다른 지역"})
+    far = store(adb, region, "먼 마트")
+    regular(adb, w, far, mapping(adb, far, w.product), 1, N - HOUR, valid_from=N + HOUR)
+    # 담지 않은 상품
+    regular(adb, w, w.store_a, w.sp_a2, 1, N - HOUR, valid_from=N + HOUR)
+    assert refresh(adb, w) is None
+    promo_price(adb, w, 700, start=N + HOUR * 7, end=N + DAY)
+    assert refresh(adb, w) == N + HOUR * 7
+
+
+@pytest.mark.parametrize("table", ["stores", "store_products", "products", "product_groups"])
+def test_refresh_at_ignores_inactive(adb: Conn, aworld: World, table: str) -> None:
+    w = aworld
+    promo_price(adb, w, 700, N - WEEK * 2, start=N + HOUR, end=N + DAY)
+    member(adb, w, 700, valid_from=N + HOUR)
+    assert refresh(adb, w) == N + HOUR
+    ids = {
+        "stores": w.store_a,
+        "store_products": w.sp_a,
+        "products": w.product,
+        "product_groups": w.group,
+    }
+    adb.execute(f"update app.{table} set active = false where id = %s".encode(), (ids[table],))
+    assert refresh(adb, w) is None
+
+
 def test_loader_requires_aware_now(adb: Conn, aworld: World) -> None:
     with pytest.raises(ValueError, match="시간대"):
         load_basket(cast(AppConn, adb), [aworld.product], aworld.region, N.replace(tzinfo=None))
@@ -707,7 +802,7 @@ def test_loader_requires_aware_now(adb: Conn, aworld: World) -> None:
 
 
 def test_fifty_products_twenty_stores_speed(mdb: Conn, mworld: World) -> None:
-    """상품 50 x 마트 20, 기록 9,000건. 쿼리 2번(basket이 확인).
+    """상품 50 x 마트 20, 기록 10,000건. 쿼리 2번(basket이 확인).
 
     통계가 있어야 실제와 같은 계획을 고르므로 소유자 연결로 넣고 ANALYZE한 뒤 잰다(RLS 비용 제외).
     """
@@ -718,6 +813,8 @@ def test_fifty_products_twenty_stores_speed(mdb: Conn, mworld: World) -> None:
     maps = [{"id": uuid4(), "store_id": s, "product_id": p["id"]} for s in stores for p in products]
     insert_many(mdb, "store_products", maps)
     deals = {s: promotion(mdb, w, s, N - DAY * 30, N + DAY) for s in stores}
+    # 시작 전 행사가(refresh_at만 바꾼다)도 상품·마트마다 1건씩, 오래전 관측으로 둔다
+    later = {s: promotion(mdb, w, s, N + HOUR, N + DAY) for s in stores}
     rows: list[dict[str, object]] = []
     for i, m in enumerate(maps):
         for j in range(9):
@@ -738,6 +835,23 @@ def test_fifty_products_twenty_stores_speed(mdb: Conn, mworld: World) -> None:
                     valid_until=N + DAY if kind == "MEMBER" else None,
                 )
             )
+    rows += [
+        price_values(
+            w,
+            store_id=m["store_id"],
+            store_product_id=m["id"],
+            price_type="PROMOTION",
+            sale_price=900,
+            quantity=Decimal(120),
+            quantity_unit="g",
+            observed_at=N - DAY * 10,
+            promotion_id=later[cast(UUID, m["store_id"])],
+            conditions=Jsonb({}),
+            valid_from=None,
+            valid_until=None,
+        )
+        for m in maps
+    ]
     for start in range(0, len(rows), 3000):
         insert_many(mdb, "price_records", rows[start : start + 3000])
     mdb.execute(
@@ -750,6 +864,7 @@ def test_fifty_products_twenty_stores_speed(mdb: Conn, mworld: World) -> None:
     elapsed_ms = (time.perf_counter() - started) * 1000
     assert len(result.stores) == 20 and all(s.complete for s in result.stores)
     assert all(len(ln.offers) == 1 for s in result.stores for ln in s.lines)
+    assert result.refresh_at == N + HOUR
     check_speed(3000, basket=elapsed_ms)
 
 

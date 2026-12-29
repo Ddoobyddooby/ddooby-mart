@@ -56,7 +56,7 @@ _RECORDS = """
   select pr.id, m.product_id, m.mapping_active
     from maps m
     join app.promotions pm on pm.store_id = m.store_id and pm.active
-     and pm.valid_from <= %(now)s and %(now)s < pm.valid_until
+     and pm.valid_from <= %(starts_by)s and %(now)s < pm.valid_until
     join lateral (
       select id, store_id from app.price_records
        where promotion_id = pm.id and store_product_id = m.id
@@ -144,7 +144,13 @@ def load_public(conn: Conn, product_id: UUID, region_id: UUID, now: datetime) ->
     now = now.astimezone(UTC)
     row = conn.execute(
         _PUBLIC_QUERY,
-        dict(product_id=product_id, region_id=region_id, now=now, since=now - STALE_AFTER),
+        dict(
+            product_id=product_id,
+            region_id=region_id,
+            now=now,
+            starts_by=now,
+            since=now - STALE_AFTER,
+        ),
     ).fetchone()
     assert row is not None
     return _public_input(product_id, row["products"] or [], row["records"] or [])
@@ -180,7 +186,14 @@ def load_basket(
     now = now.astimezone(UTC)
     row = conn.execute(
         _BASKET_QUERY,
-        dict(product_ids=list(product_ids), region_id=region_id, now=now, since=now - STALE_AFTER),
+        dict(
+            product_ids=list(product_ids),
+            region_id=region_id,
+            now=now,
+            # 관측한 지 7일이 넘은 시작 전 행사가도 읽는다(5.22 refresh_at). 나머지는 5.17과 같다
+            starts_by="infinity",
+            since=now - STALE_AFTER,
+        ),
     ).fetchone()
     assert row is not None
     products: list[dict[str, Any]] = row["products"] or []
