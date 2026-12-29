@@ -1492,7 +1492,7 @@ export interface components {
             items: components["schemas"]["BasketItem"][];
             /**
              * Refresh At
-             * @description price·offers 중 가장 먼저 쓸 수 없게 되는 시각
+             * @description price·offers 중 가장 먼저 쓸 수 없게 되는 시각과, 담은 상품의 시작 전 가격이 시작되는 시각 중 이른 것
              */
             refresh_at: string | null;
             /**
