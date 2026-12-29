@@ -4,7 +4,7 @@
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
-import { createPriceFeed, stopwatch, type FeedOptions, type FeedResult, type PriceFeed } from "@/lib/consumer/price-feed";
+import { createPriceFeed, stopwatch, type FeedOptions, type FeedResult, type FeedState, type PriceFeed } from "@/lib/consumer/price-feed";
 import { isTimeOrNull } from "@/lib/consumer/product-prices";
 import { isObj, isTime } from "@/lib/consumer/response-check";
 import { parseItem, priceTtl, type SearchItem } from "@/lib/consumer/search";
@@ -73,6 +73,14 @@ export function createFavoriteFeed(
       return result;
     },
   });
+}
+
+/** 한 줄에 보일 가격. 읽지 못한 것(unknown)을 볼 수 없는 상품이나 가격 없음으로 말하지 않는다. */
+export function priceIn(state: FeedState<FavoritePrices, Unavailable>, id: string): SearchItem | "unavailable" | "unknown" | "loading" {
+  if (state.kind === "error") return "unknown";
+  if (state.kind === "loading") return state.outline?.has(id) ? "unavailable" : "loading";
+  const price = state.page.items.get(id);
+  return price === undefined || price === "unreadable" ? "unknown" : price;
 }
 
 /** 이미 물은 상품만 남았으면(하나를 뺌·순서 바뀜·되돌림) 다시 묻지 않고 받은 가격을 그대로 쓴다. */

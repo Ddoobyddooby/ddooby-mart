@@ -2,7 +2,7 @@
 
 import { useCallback, useState } from "react";
 import type { RowPrice } from "@/features/search/product-row";
-import { createFavoriteFeed, nextAsked, type FavoritePrices, type Unavailable } from "@/lib/consumer/favorite-prices";
+import { createFavoriteFeed, nextAsked, priceIn, type FavoritePrices, type Unavailable } from "@/lib/consumer/favorite-prices";
 import { favoriteProducts } from "@/lib/consumer/favorite-store";
 import { toFavoriteProduct } from "@/lib/consumer/favorites";
 import type { FeedOptions } from "@/lib/consumer/price-feed";
@@ -26,14 +26,6 @@ export function useFavoritePrices(ids: readonly string[], regionCode: string, en
     [key, regionCode],
   );
   const { state, start } = usePriceFeed(create);
-  const page = state.kind === "ok" ? state.page : null;
-
-  const priceOf = (id: string): RowPrice | "unavailable" => {
-    if (!enabled) return "none";
-    if (state.kind === "error") return "unknown";
-    if (state.kind === "loading") return state.outline?.has(id) ? "unavailable" : "loading";
-    const price = page?.items.get(id);
-    return price === undefined || price === "unreadable" ? "unknown" : price;
-  };
-  return { priceOf, asOf: page?.as_of, failed: enabled && state.kind === "error", loading: enabled && state.kind === "loading", retry: start };
+  const priceOf = (id: string): RowPrice | "unavailable" => (enabled ? priceIn(state, id) : "none");
+  return { priceOf, asOf: state.kind === "ok" ? state.page.as_of : undefined, failed: enabled && state.kind === "error", loading: enabled && state.kind === "loading", retry: start };
 }

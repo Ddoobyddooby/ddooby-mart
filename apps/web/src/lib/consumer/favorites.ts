@@ -2,7 +2,7 @@
  * 관심 상품·마트의 규칙(SPEC F-13). 이 기기에만 두고 알아볼 정보만 담는다. **가격은 담지 않는다.**
  * 저장(favorite-store.ts)과 화면이 같은 `applyFavorite`를 쓴다. 늘 최근에 저장한 순서다.
  */
-import type { Applied } from "@/lib/consumer/list-store";
+import type { Applied, ListState } from "@/lib/consumer/list-store";
 import { productText } from "@/lib/consumer/offer-text";
 import type { Product } from "@/lib/consumer/product";
 import { isObj, isText, isTextOrNull } from "@/lib/consumer/response-check";
@@ -98,6 +98,15 @@ export const toFavoriteStore = ({ id, name, address, region_code }: Store): Favo
 export function favoritesOnTop<S extends { id: string }>(stores: readonly S[], favoriteIds: ReadonlySet<string>): S[] {
   const isTop = (s: S) => favoriteIds.has(s.id.toLowerCase());
   return [...stores.filter(isTop), ...stores.filter((s) => !isTop(s))];
+}
+
+/**
+ * 마트 목록의 맨 위에 둘 관심 마트를 한 번만 정한다. null이면 아직 정하지 않았다.
+ * 저장소를 읽기 전에 목록이 이미 보였으면(shown) 누르려던 줄이 움직이지 않게 아무것도 올리지 않는다.
+ */
+export function fixTop(fixed: ReadonlySet<string> | null, state: ListState<{ id: string }>, shown: boolean): ReadonlySet<string> | null {
+  if (fixed || (state.kind === "loading" && !shown)) return fixed;
+  return new Set(state.kind === "ready" && !shown ? state.items.map((i) => i.id) : []);
 }
 
 /**
