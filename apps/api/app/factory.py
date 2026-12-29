@@ -50,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # 공개 행사 목록도 같다: 종료·철회된 가격이 캐시에 남지 않게(T21).
     # 가격 체크(T25)는 입력한 금액에 대한 답이라 성공·오류(404·405·422·503) 모두.
     # 장바구니 총액(T33)도 담은 상품에 대한 답이라 같다.
+    # 관심 상품 조회(T34)도 기기에 저장한 상품에 대한 답이라 같다.
     # 공개 검색(T22)은 목록 경로만. 상품 상세·바코드 조회(T07)의 캐시 헤더는 바꾸지 않는다.
     # 마트 일반가(T26)는 /stores/{id}/prices만. /stores·/stores/{id}(T06)의 헤더는 그대로다.
     # 행사 상세(T26 /promotions/{id})는 위 /promotions 접두사에 들어 있다
@@ -62,7 +63,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             f"{API_V1_PREFIX}/price-check",
             f"{API_V1_PREFIX}/basket-comparison",
         ],
-        exact=[f"{API_V1_PREFIX}/products"],
+        exact=[f"{API_V1_PREFIX}/products", f"{API_V1_PREFIX}/products/lookup"],
         patterns=[
             rf"{API_V1_PREFIX}/products/(?!barcode/)[^/]+/(prices|history)",
             rf"{API_V1_PREFIX}/stores/[^/]+/prices",

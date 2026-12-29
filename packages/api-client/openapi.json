@@ -7179,6 +7179,108 @@
         "title": "ProductHistory",
         "type": "object"
       },
+      "ProductLookup": {
+        "properties": {
+          "as_of": {
+            "description": "가격 유효 여부를 판정한 서버 시각",
+            "format": "date-time",
+            "title": "As Of",
+            "type": "string"
+          },
+          "items": {
+            "description": "요청 순서, 요청한 상품 전부",
+            "items": {
+              "$ref": "#/components/schemas/ProductLookupItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "refresh_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "이 응답의 가격 중 가장 먼저 표시할 수 없게 되는 시각(제외 경계). 없으면 null",
+            "title": "Refresh At"
+          }
+        },
+        "required": [
+          "as_of",
+          "refresh_at",
+          "items"
+        ],
+        "title": "ProductLookup",
+        "type": "object"
+      },
+      "ProductLookupItem": {
+        "properties": {
+          "product": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProductSearchItem"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "상품 검색 항목과 같은 모양·값. UNAVAILABLE이면 null"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "UNAVAILABLE: 없거나 비활성인 상품(둘을 구분하지 않는다)",
+            "enum": [
+              "OK",
+              "UNAVAILABLE"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "status",
+          "product"
+        ],
+        "title": "ProductLookupItem",
+        "type": "object"
+      },
+      "ProductLookupRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "product_ids": {
+            "description": "같은 상품은 한 번만",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Product Ids",
+            "type": "array"
+          },
+          "region": {
+            "description": "지역 코드",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "region",
+          "product_ids"
+        ],
+        "title": "ProductLookupRequest",
+        "type": "object"
+      },
       "ProductPrices": {
         "properties": {
           "as_of": {
@@ -18551,6 +18653,67 @@
           }
         },
         "summary": "바코드 조회",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/products/lookup": {
+      "post": {
+        "operationId": "lookup_products_api_v1_products_lookup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductLookup"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "없거나 비활성인 지역 (NOT_FOUND)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "서버 내부 오류 (INTERNAL_ERROR)"
+          }
+        },
+        "summary": "저장한 상품들의 지금 이름과 일반가 요약(저장하지 않음)",
         "tags": [
           "products"
         ]

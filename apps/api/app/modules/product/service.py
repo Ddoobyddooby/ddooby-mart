@@ -6,6 +6,8 @@
 import logging
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -254,6 +256,76 @@ def _search_cursor(cursor: str | None, expected: str) -> tuple[int, int, str, uu
     return priced, rank, name, product_id
 
 
+@dataclass(frozen=True)
+class _RegionPrices:
+    """상품들의 일반가 기록과 진행 중 행사. 공개 검색(5.16)과 관심 상품 조회(5.24)가 함께 쓴다."""
+
+    records: dict[uuid.UUID, list[Row]]
+    sources: dict[uuid.UUID, str]
+    deals: dict[uuid.UUID, list[datetime]]  # 상품 → 행사 가격의 표시 기한
+
+    def summarize(self, product: Row, now: datetime) -> tuple[dict[str, Any], datetime | None]:
+        """응답 항목(`regular`·`on_deal` 포함)과 그 항목의 표시 기한."""
+        own = [search.price_record(r) for r in self.records.get(product["id"], [])]
+        regular = search.regular_summary(search.product_info(product), own, self.sources, now)
+        deals = self.deals.get(product["id"], [])
+        item = {
+            **product,
+            "regular": None if regular is None else regular.summary,
+            "on_deal": bool(deals),
+        }
+        return item, search.earliest([None if regular is None else regular.refresh_at, *deals])
+
+
+def _region_prices(
+    conn: Conn, region: str, region_id: uuid.UUID, products: Iterable[Row], now: datetime
+) -> _RegionPrices:
+    """쿼리 2개: 일반가 기록 1 + 행사 가격 1(T21 선별 그대로)."""
+    utc_now = now.astimezone(UTC)
+    rows = repository.regular_records(
+        conn,
+        region_id,
+        [p["id"] for p in products],
+        utc_now - STALE_AFTER,
+        utc_now + FUTURE_SKEW,
+    )
+    records: dict[uuid.UUID, list[Row]] = defaultdict(list)
+    sources: dict[uuid.UUID, str] = {}
+    for r in rows:
+        records[r["product_id"]].append(r)
+        sources[r["id"]] = r["source_type"]
+    deals: dict[uuid.UUID, list[datetime]] = defaultdict(list)
+    for offer in offers.select(promotion_repository.current_offers(conn, region, now), now):
+        deals[offer["product_id"]].append(offer["display_until"])
+    return _RegionPrices(records, sources, deals)
+
+
+def lookup_public(
+    conn: Conn, region: str, product_ids: Sequence[uuid.UUID], now: datetime
+) -> dict[str, Any]:
+    """기기에 저장한 상품들의 지금 이름과 가격 요약(contract 5.24). 요청 순서 그대로 전부 낸다.
+
+    쿼리 수는 상품 수와 무관하다: 지역 1 + 상품 1 + 일반가 기록 1 + 행사 가격 1.
+    요청한 상품 id는 로그에 남기지 않는다.
+    """
+    found = repository.region_id(conn, region)
+    if found is None:
+        raise not_found()
+    products = {p["id"]: p for p in repository.active_products(conn, product_ids)}
+    prices = _region_prices(conn, region, found, products.values(), now)
+    items: list[dict[str, Any]] = []
+    deadlines: list[datetime | None] = []
+    for product_id in product_ids:
+        product = products.get(product_id)
+        if product is None:
+            items.append({"product_id": product_id, "status": "UNAVAILABLE", "product": None})
+            continue
+        summary, until = prices.summarize(product, now)
+        items.append({"product_id": product_id, "status": "OK", "product": summary})
+        deadlines.append(until)
+    return {"as_of": now, "refresh_at": search.earliest(deadlines), "items": items}
+
+
 def search_public(
     conn: Conn,
     region: str,
@@ -290,53 +362,35 @@ def search_public(
         },
         list(query.words),
     )
-    utc_now = now.astimezone(UTC)
-    records = repository.regular_records(
-        conn,
-        found,
-        [c["id"] for c in candidates],
-        utc_now - STALE_AFTER,
-        utc_now + FUTURE_SKEW,
-    )
-    # 기록 객체는 필요할 때 만든다(정렬용 유무 확인은 첫 후보에서 멈춘다)
-    by_product: dict[uuid.UUID, list[Row]] = defaultdict(list)
-    sources: dict[uuid.UUID, str] = {}
-    for r in records:
-        by_product[r["product_id"]].append(r)
-        sources[r["id"]] = r["source_type"]
-    deals: dict[uuid.UUID, list[datetime]] = defaultdict(list)
-    for offer in offers.select(promotion_repository.current_offers(conn, region, now), now):
-        deals[offer["product_id"]].append(offer["display_until"])
+    prices = _region_prices(conn, region, found, candidates, now)
 
     rows: list[dict[str, Any]] = []
     for c in candidates:
-        product = search.product_info(c)
-        own = (search.price_record(r) for r in by_product.get(c["id"], []))
+        # 기록 객체는 필요할 때 만든다(정렬용 유무 확인은 첫 후보에서 멈춘다)
+        own = (search.price_record(r) for r in prices.records.get(c["id"], []))
         rows.append(
             {
                 **c,
-                "product": product,
-                "has_regular": search.has_regular(product, own, now),
-                "on_deal": c["id"] in deals,
+                "has_regular": search.has_regular(search.product_info(c), own, now),
+                "on_deal": c["id"] in prices.deals,
             }
         )
     rows.sort(key=search.sort_key)
     if after is not None:
         rows = [r for r in rows if search.sort_key(r) > after]
-    items, next_cursor = page(rows, limit, PUBLIC_CURSOR, lambda r: [expected, *search.sort_key(r)])
+    selected, next_cursor = page(
+        rows, limit, PUBLIC_CURSOR, lambda r: [expected, *search.sort_key(r)]
+    )
     # 요약 값(T09 compare)은 응답에 싣는 상품에만 계산한다. 유무는 위 has_regular와 같다
-    for item in items:
-        own = [search.price_record(r) for r in by_product.get(item["id"], [])]
-        regular = search.regular_summary(item["product"], own, sources, now)
-        if (regular is not None) != item["has_regular"]:
+    items: list[dict[str, Any]] = []
+    deadlines: list[datetime | None] = []
+    for row in selected:
+        item, until = prices.summarize(row, now)
+        if (item["regular"] is not None) != row["has_regular"]:
             # 두 판정은 같은 엔진 함수를 쓰므로 어긋나지 않는다(테스트로 고정). 어긋나도 응답은
             # 표시 값(compare)을 따르고 목록 전체를 실패시키지 않는다(리뷰 S3-1)
             logger.warning("search_regular_mismatch product_id=%s", item["id"])
-        item["regular"] = None if regular is None else regular.summary
-        item["regular_refresh_at"] = None if regular is None else regular.refresh_at
-    refresh_at = search.earliest(
-        until
-        for item in items
-        for until in [item["regular_refresh_at"], *deals.get(item["id"], [])]
-    )
+        items.append(item)
+        deadlines.append(until)
+    refresh_at = search.earliest(deadlines)
     return {**page_meta, "items": items, "next_cursor": next_cursor, "refresh_at": refresh_at}
