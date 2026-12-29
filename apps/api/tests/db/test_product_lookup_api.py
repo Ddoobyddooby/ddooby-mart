@@ -152,6 +152,11 @@ def test_refresh_at_covers_only_requested_products(adb: Conn, aworld: World) -> 
     assert lookup(adb, w, [w.product])["refresh_at"] == late
     assert lookup(adb, w, [w.product2])["refresh_at"] == early
     assert lookup(adb, w, [w.product, w.product2])["refresh_at"] == early
+    # 행사도 요청한 상품의 것만 본다
+    deal = promotion(adb, w, w.store_a, N - DAY, N + HOUR / 2)
+    regular(adb, w, w.store_a, w.sp_a2, 800, N - HOUR, price_type="PROMOTION", promotion_id=deal)
+    assert lookup(adb, w, [w.product])["refresh_at"] == late
+    assert lookup(adb, w, [w.product2])["refresh_at"] == N + HOUR / 2
 
 
 # ── 상태·순서·쿼리 수 ──
