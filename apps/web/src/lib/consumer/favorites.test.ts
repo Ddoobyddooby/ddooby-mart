@@ -3,6 +3,7 @@ import {
   FAVORITE_PRODUCTS_MAX,
   applyFavorite,
   favoritesOnTop,
+  fixTop,
   isFavoriteProduct,
   isFavoriteStore,
   parseFavorites,
@@ -74,6 +75,20 @@ describe("관심 마트", () => {
   const store = (n: number, region_code = "r") => ({ id: id(n), name: `마트${n}`, address: null, region_code });
   it("맨 위로 올리되 묶음 안의 순서는 그대로다", () => {
     expect(names(favoritesOnTop([store(1), store(2), store(3), store(4)], new Set([id(4), id(2)])))).toEqual(["마트2", "마트4", "마트1", "마트3"]);
+  });
+  it("맨 위에 둘 마트는 목록이 보이기 전에만, 한 번만 정한다", () => {
+    const ready = (...n: number[]) => ({ kind: "ready", items: n.map((x) => store(x)), temporary: false }) as const;
+    const loading = { kind: "loading" } as const;
+    expect(fixTop(null, loading, false)).toBeNull();
+    expect(fixTop(null, ready(2), false)).toEqual(new Set([id(2)]));
+    expect(fixTop(null, { kind: "failed" }, false)).toEqual(new Set());
+    // 이미 보였다: 읽기가 끝났든 아니든 올리지 않는다
+    expect(fixTop(null, loading, true)).toEqual(new Set());
+    expect(fixTop(null, ready(2), true)).toEqual(new Set());
+    // 정한 뒤에는 목록이 바뀌어도 그대로다
+    const fixed = new Set([id(2)]);
+    expect(fixTop(fixed, ready(1, 3), false)).toBe(fixed);
+    expect(fixTop(fixed, ready(1, 3), true)).toBe(fixed);
   });
   it("지금 지역의 것만 고르고 다른 지역은 센다. 목록을 읽지 못했으면 없는 마트라고 하지 않는다", () => {
     const items = [store(1), store(2), store(3, "other")];

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createFavoriteFeed, loadFavoritePrices, nextAsked, parseFavoritePrices, type FavoritePrices, type Unavailable } from "./favorite-prices";
+import { createFavoriteFeed, loadFavoritePrices, nextAsked, parseFavoritePrices, priceIn, type FavoritePrices, type Unavailable } from "./favorite-prices";
 import type { FeedState } from "./price-feed";
 
 const id = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -26,6 +26,7 @@ describe("응답 검사", () => {
     ["하나가 빠졌다", body([ok(1)])],
     ["다른 상품의 가격이 왔다", body([ok(1), { ...ok(2), product: product(1) }])],
     ["모르는 상태", body([ok(1), { ...ok(2), status: "NEW" }])],
+    ["볼 수 없다는 답이 다른 상품의 것이다", body([ok(1), gone(3)])],
     ["볼 수 없다면서 상품이 왔다", body([ok(1), { ...ok(2), status: "UNAVAILABLE" }])],
     ["가격이 있는데 언제까지인지 없다", body([ok(1), ok(2)], { refresh_at: null })],
     ["기한이 기준 시각보다 앞이다", body([ok(1), ok(2)], { refresh_at: "2026-12-28T00:00:00Z" })],
@@ -46,6 +47,15 @@ it("상품 id를 주소가 아니라 본문으로 보내고, 실패의 뜻을 �
   for (const [status, kind] of [[404, "region-gone"], [422, "rejected"], [503, "error"]] as const) {
     expect((await loadFavoritePrices("r", [id(1)], { fetcher: reply(status) })).kind).toBe(kind);
   }
+});
+
+it("조회에 실패했거나 읽을 수 없으면 볼 수 없는 상품이 아니라 확인 불가다", () => {
+  const { page } = parseFavoritePrices(body([ok(1), gone(2), ok(3, { on_deal: "?" })]), [1, 2, 3].map(id))!;
+  const row = (state: FeedState<FavoritePrices, Unavailable>) => [1, 2, 3, 4].map((n) => priceIn(state, id(n)));
+  expect(row({ kind: "ok", page, more: "idle" })).toEqual([expect.objectContaining({ id: id(1) }), "unavailable", "unknown", "unknown"]);
+  expect(row({ kind: "error", rejected: false })).toEqual(Array(4).fill("unknown"));
+  expect(row({ kind: "loading", outline: null })).toEqual(Array(4).fill("loading"));
+  expect(row({ kind: "loading", outline: new Set([id(2)]) })).toEqual(["loading", "unavailable", "loading", "loading"]);
 });
 
 it("빼거나 순서가 바뀐 것으로는 다시 묻지 않고, 새 상품이 있으면 묻는다", () => {

@@ -1,33 +1,33 @@
 "use client";
 
 import { ChevronRight, Store as StoreIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { DetailLink } from "@/features/deals/detail-link";
 import { FavoriteMark } from "@/features/favorites/favorite-mark";
 import { storeHref } from "@/lib/consumer/events";
-import { favoritesOnTop } from "@/lib/consumer/favorites";
+import { favoritesOnTop, fixTop } from "@/lib/consumer/favorites";
 import type { Store } from "@/lib/consumer/stores";
 import { useFavoriteStores } from "@/lib/consumer/use-favorites";
 import { cn } from "@/lib/utils";
 
-/** 저장소가 답하지 않아도 이만큼만 기다리고 이름순으로 보인다 */
-const WAIT_MS = 1_000;
 const NONE: ReadonlySet<string> = new Set();
 
 /**
- * 관심 마트를 맨 위에 둔 마트 목록. 누르려는 순간 줄이 바뀌지 않게, 저장소를 읽을 때까지 자리만 잡아 두고
- * 한 번 정한 순서는 화면을 떠날 때까지 바꾸지 않는다. 스크립트를 쓰지 않는 곳에서는 이름순으로 바로 보인다.
+ * 관심 마트를 맨 위에 둔 마트 목록. 저장소를 읽을 때까지 자리만 잡아 두되, 스크립트가 늦거나 오지 않아도
+ * CSS(globals.css의 appear)가 1초 뒤 이름순으로 보인다. 누르려는 순간 줄이 바뀌지 않게, 이미 보인 순서와
+ * 한 번 정한 순서는 화면을 떠날 때까지 바꾸지 않는다.
  */
 export function StoreList({ stores, regionCode }: { stores: Store[]; regionCode: string }) {
   const state = useFavoriteStores();
   const [top, setTop] = useState<ReadonlySet<string> | null>(null);
-  if (top === null && state.kind !== "loading") setTop(state.kind === "ready" ? new Set(state.items.map((i) => i.id)) : NONE);
-  useEffect(() => {
-    const timer = setTimeout(() => setTop((decided) => decided ?? NONE), WAIT_MS);
-    return () => clearTimeout(timer);
-  }, []);
+  const list = useRef<HTMLUListElement>(null);
+  // 그리기 전에 정해야 이름순이 잠깐 보였다가 바뀌지 않는다
+  useLayoutEffect(() => {
+    const shown = getComputedStyle(list.current!).visibility === "visible";
+    setTop((fixed) => fixTop(fixed, state, shown));
+  }, [state]);
   return (
-    <ul className={cn("divide-y border-b", top === null && "invisible [@media(scripting:none)]:visible")}>
+    <ul ref={list} className={cn("divide-y border-b", top === null && "animate-[appear_0s_1s_backwards]")}>
       {favoritesOnTop(stores, top ?? NONE).map(({ id, name, address }) => (
         <li key={id}>
           <DetailLink href={storeHref(id, regionCode)} className="flex min-h-[68px] items-center gap-3 py-3 hover:bg-muted focus-visible:-outline-offset-3">
