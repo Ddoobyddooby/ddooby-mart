@@ -165,6 +165,10 @@ pnpm admin:reset-mfa --email admin@example.com
 
 **로그인 시도 제한** (T05-F, [계약 5.21절](api/contract.md)): `INTERNAL_API_KEY`를 `apps/api/.env`와 `apps/web/.env.local`에 같은 값으로 둔다(32자 이상, `openssl rand -hex 32`). 없거나 짧으면 API 내부 경로가 503이고 웹 로그인이 진행되지 않는다. 키를 바꾸면 저장된 해시와 이어지지 않아 시도 횟수가 처음부터 다시 센다. 로컬 잠금을 풀려면 소유자 연결로 `delete from app.login_attempts`.
 
+**가격 체크·장바구니 빈도 제한** (R01-A, [계약 5.23절](api/contract.md)): 접속 위치마다 60초에 두 경로를 합쳐 60건. 위와 같은 `INTERNAL_API_KEY`를 쓴다. 로컬은 `CLIENT_IP_HEADER`가 비어 있어 웹으로 들어온 요청이 모두 한 위치이고, API(8000번대 포트)를 직접 부르면 "직접 호출"로 따로 센다. 기록은 API 메모리에만 있어 API를 다시 시작하면 처음부터 센다.
+
+**API 문서 페이지** (R01-A): `/docs`와 `/openapi.json`은 기본으로 꺼져 있다(404). 로컬에서 보려면 `apps/api/.env`에 `API_DOCS_ENABLED=true`를 두고 API를 다시 시작한다. 켜지 않아도 `packages/api-client/openapi.json`에 같은 내용이 있다.
+
 **인증 테스트**
 
 | 테스트 | 필요 변수 | 내용 |

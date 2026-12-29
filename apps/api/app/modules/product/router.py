@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Path, Query, Response, status
 from app.core.errors import BAD_CURSOR, NOT_FOUND, AppError, ErrorDetail, error_responses
 from app.core.fields import CODE_PATTERN, clean_text
 from app.core.pagination import CursorPage, PageParams, page_params
+from app.core.rate_limit import RateLimitedRoute
 from app.db.connection import DB
 from app.modules.product import basket_service, history_service, price_service, service
 from app.modules.product.basket import BasketComparison, BasketRequest
@@ -38,8 +39,11 @@ from app.modules.product.schemas import (
 )
 
 public_router = APIRouter(tags=["products"])
+# 요청 1건의 계산이 무거운 경로. 접속 위치마다 한도를 나눠 쓴다(contract 5.23)
+compute_router = APIRouter(route_class=RateLimitedRoute)
 admin_router = APIRouter(prefix="/products", tags=["admin-products"])
 
+RATE_LIMITED = "접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED)"
 Q_MAX = 100
 # 공개 검색어: 앞뒤 공백을 뺀 1~100자(contract 5.16). 원문 길이는 공백 여유만 더 받는다
 PUBLIC_Q_RAW_MAX = 300
@@ -243,23 +247,28 @@ def product_history(
     return history_service.get_history(db, id, region, period, datetime.now(UTC))
 
 
-@public_router.post(
+@compute_router.post(
     "/price-check",
     response_model=PriceCheck,
     tags=["price-check"],
     summary="매장에서 본 가격을 같은 상품의 현재 일반가와 비교(저장하지 않음)",
-    responses=error_responses({404: "없거나 비활성인 상품 또는 지역 (NOT_FOUND)"}),
+    responses=error_responses(
+        {404: "없거나 비활성인 상품 또는 지역 (NOT_FOUND)", 429: RATE_LIMITED}
+    ),
 )
 def price_check(db: DB, body: PriceCheckRequest) -> PriceCheck:
     return price_service.check(db, body, datetime.now(UTC))
 
 
-@public_router.post(
+@compute_router.post(
     "/basket-comparison",
     response_model=BasketComparison,
     tags=["basket"],
     summary="담은 상품을 한 마트에서 모두 살 때의 마트별 총액(저장하지 않음)",
-    responses=error_responses({404: "없거나 비활성인 지역 (NOT_FOUND)"}),
+    responses=error_responses({404: "없거나 비활성인 지역 (NOT_FOUND)", 429: RATE_LIMITED}),
 )
 def basket_comparison(db: DB, body: BasketRequest) -> BasketComparison:
     return basket_service.compare_basket(db, body, datetime.now(UTC))
+
+
+public_router.include_router(compute_router)

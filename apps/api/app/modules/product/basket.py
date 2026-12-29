@@ -124,7 +124,8 @@ class BasketStore(BaseModel):
 class BasketComparison(BaseModel):
     as_of: UtcTimestamp
     refresh_at: UtcTimestamp | None = Field(
-        description="price·offers 중 가장 먼저 쓸 수 없게 되는 시각"
+        description="price·offers 중 가장 먼저 쓸 수 없게 되는 시각과,"
+        " 담은 상품의 시작 전 가격이 시작되는 시각 중 이른 것"
     )
     item_count: int
     items: list[BasketItem] = Field(description="요청 순서")

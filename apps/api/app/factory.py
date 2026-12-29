@@ -17,6 +17,7 @@ from app.core.errors import (
     UnhandledErrorMiddleware,
     register_error_handlers,
 )
+from app.core.rate_limit import ComputeLimit
 from app.core.request_id import REQUEST_ID_HEADER, RequestIDMiddleware
 
 
@@ -25,8 +26,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="ddooby-mart API",
         version="0.1.0",
-        openapi_url="/openapi.json",
-        docs_url="/docs",
+        # None이면 경로를 만들지 않아 다른 없는 경로처럼 404다. app.openapi()는 그대로 동작한다
+        openapi_url="/openapi.json" if settings.api_docs_enabled else None,
+        docs_url="/docs" if settings.api_docs_enabled else None,
         redoc_url=None,
         # 모든 경로에 공통 오류 응답(ErrorResponse)을 선언한다. FastAPI 기본 422 스키마를 대체.
         responses=COMMON_ERROR_RESPONSES,
@@ -34,6 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 의존성(Depends(get_settings))도 이 앱에 넘긴 설정을 보게 한다.
     app.dependency_overrides[get_settings] = lambda: settings
+
+    app.state.compute_limit = ComputeLimit(settings)
 
     register_error_handlers(app)
 

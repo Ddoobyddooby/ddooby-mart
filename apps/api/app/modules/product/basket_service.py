@@ -21,6 +21,7 @@ from app.modules.comparison.model import (
     ComparisonInput,
     ComparisonType,
     PriceRecord,
+    PriceStatus,
     PriceType,
 )
 from app.modules.product import repository, search
@@ -116,6 +117,39 @@ def _cells(snapshot: PublicInput, quantity: int, now: datetime) -> dict[UUID, _C
     return cells
 
 
+def _with(snapshot: PublicInput, records: Sequence[PriceRecord]) -> PublicInput:
+    return replace(snapshot, data=replace(snapshot.data, records=tuple(records)))
+
+
+def _split_upcoming(
+    snapshot: PublicInput, now: datetime
+) -> tuple[PublicInput, list[tuple[datetime, PriceRecord]]]:
+    """시작 전 기록을 떼어 시작이 이른 순으로 준다. 엔진이 어차피 빼는 기록이라 결과는 같다."""
+    rest: list[PriceRecord] = []
+    upcoming: list[tuple[datetime, PriceRecord]] = []
+    for r in snapshot.data.records:
+        start = engine.effective_period(r)[0]
+        if start is not None and engine.period_state(r, now) == PriceStatus.UPCOMING:
+            upcoming.append((start, r))
+        else:
+            rest.append(r)
+    return _with(snapshot, rest), sorted(upcoming, key=lambda item: item[0])
+
+
+def _next_start(
+    snapshot: PublicInput, upcoming: list[tuple[datetime, PriceRecord]], quantity: int
+) -> datetime | None:
+    """시작하면 price나 offers에 실릴 수 있는 가격 중 가장 이른 시작(5.22 refresh_at).
+
+    기록 1건만 넣고 시작 시각에 같은 계산을 해 본다. 철회·비활성·규격 같은 조건을 여기에 다시
+    적지 않는다.
+    """
+    for start, r in upcoming:
+        if any(c.price or c.offers for c in _cells(_with(snapshot, [r]), quantity, start).values()):
+            return start
+    return None
+
+
 def _status(snapshot: PublicInput | None) -> ItemStatus:
     if snapshot is None:
         return "UNAVAILABLE"
@@ -195,9 +229,11 @@ def compare_basket(conn: Conn, body: BasketRequest, now: datetime) -> BasketComp
         )
         if snapshot is None or status != "OK":
             continue
-        for store_id, cell in _cells(snapshot, item.quantity, now).items():
+        current, upcoming = _split_upcoming(snapshot, now)
+        for store_id, cell in _cells(current, item.quantity, now).items():
             by_store[store_id][item.product_id] = cell
             deadlines.extend(cell.deadlines)
+        deadlines.append(_next_start(snapshot, upcoming, item.quantity))
     return BasketComparison(
         as_of=now,
         refresh_at=search.earliest(deadlines),

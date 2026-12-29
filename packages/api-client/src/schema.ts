@@ -1492,7 +1492,7 @@ export interface components {
             items: components["schemas"]["BasketItem"][];
             /**
              * Refresh At
-             * @description price·offers 중 가장 먼저 쓸 수 없게 되는 시각
+             * @description price·offers 중 가장 먼저 쓸 수 없게 되는 시각과, 담은 상품의 시작 전 가격이 시작되는 시각 중 이른 것
              */
             refresh_at: string | null;
             /**
@@ -11014,6 +11014,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 서버 내부 오류 (INTERNAL_ERROR) */
             500: {
                 headers: {
@@ -11096,6 +11105,15 @@ export interface operations {
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
