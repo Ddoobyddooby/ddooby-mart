@@ -7,8 +7,11 @@ import { ListedOffer } from "@/features/deals/listed-offer";
 import { PriceListBody } from "@/features/deals/price-list-body";
 import { RegularRow } from "@/features/deals/price-rows";
 import { usePriceList } from "@/features/deals/use-price-list";
+import { FavoriteHeading } from "@/features/favorites/favorite-heading";
 import { SectionHead } from "@/features/product/price-panels";
 import { storeDealsPlace, storeHref, storePricesPlace } from "@/lib/consumer/events";
+import { favoriteStores } from "@/lib/consumer/favorite-store";
+import { toFavoriteStore } from "@/lib/consumer/favorites";
 import { NO_GUARANTEE, cautionText } from "@/lib/consumer/offer-text";
 import { offerList, storePriceList } from "@/lib/consumer/price-list";
 import type { Region } from "@/lib/consumer/region";
@@ -23,8 +26,10 @@ export function StoreScreen({ store, region }: { store: Store; region: Region })
   const [dealsSettled, setDealsSettled] = useState(false);
   return (
     <div className="px-5 pt-5">
-      <h1 className="text-2xl leading-snug font-extrabold [overflow-wrap:anywhere]">{store.name}</h1>
-      <p className="mt-1 text-[15px] text-muted-foreground [overflow-wrap:anywhere]">{store.address ?? "등록된 주소가 없어요."}</p>
+      <FavoriteHeading store={favoriteStores} info={toFavoriteStore(store)} what="관심 마트" regionCode={region.code}>
+        <h1 className="text-2xl leading-snug font-extrabold [overflow-wrap:anywhere]">{store.name}</h1>
+        <p className="mt-1 text-[15px] text-muted-foreground [overflow-wrap:anywhere]">{store.address ?? "등록된 주소가 없어요."}</p>
+      </FavoriteHeading>
       <Button asChild variant="outline" size="lg" className="mt-4 w-full border-[#a5beb3] text-primary min-[800px]:w-auto">
         <a href={naverMapHref(store, region.name)} target="_blank" rel="noopener noreferrer">
           <MapPin aria-hidden="true" className="size-5" />

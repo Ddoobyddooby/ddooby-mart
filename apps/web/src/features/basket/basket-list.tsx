@@ -1,14 +1,19 @@
 "use client";
 
 import { Minus, Plus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { CategoryArt, tileColor } from "@/components/icons";
+import { useUndo, type UndoTexts } from "@/components/state/use-undo";
 import { BASKET_MAX, QUANTITY_MAX, type BasketItem } from "@/lib/consumer/basket";
 import { PROBLEMS, type ItemStatus } from "@/lib/consumer/basket-comparison";
 import { basket } from "@/lib/consumer/basket-store";
 import { cn } from "@/lib/utils";
 
 const ROUND = "grid size-11 shrink-0 place-items-center rounded-[10px] text-primary hover:bg-accent aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent";
+const BASKET_TEXTS: UndoTexts = {
+  removed: "삭제됨",
+  removeFailed: "상품을 지우지 못했어요. 다시 눌러 주세요.",
+  full: `${BASKET_MAX}종이 차서 되돌릴 수 없어요.`,
+};
 const removeId = (id: string) => `basket-remove-${id}`;
 
 /**
@@ -16,23 +21,14 @@ const removeId = (id: string) => `basket-remove-${id}`;
  * `statuses`는 서버가 마지막으로 알려 준 상품 상태다. 모르면 비워 둔다.
  */
 export function BasketList({ items, statuses, action }: { items: BasketItem[]; statuses?: ReadonlyMap<string, ItemStatus>; action?: React.ReactNode }) {
-  const [removed, setRemoved] = useState<BasketItem | null>(null);
-  const [spoken, setSpoken] = useState("");
-  const [failure, setFailure] = useState<string | null>(null);
-  const undoRef = useRef<HTMLButtonElement>(null);
-  // 되돌린 줄은 저장소가 바뀐 뒤에 그려진다
-  const refocus = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (removed) undoRef.current?.focus({ preventScroll: true });
-  }, [removed]);
-  useEffect(() => {
-    if (!refocus.current) return;
-    const button = document.getElementById(removeId(refocus.current));
-    if (!button) return;
-    refocus.current = null;
-    button.focus({ preventScroll: true });
-  }, [items]);
+  const { gone, undoRow, spoken, failure, setSpoken, setFailure, remove } = useUndo<BasketItem>({
+    items,
+    idOf: (item) => item.product_id,
+    buttonId: removeId,
+    remove: (item) => basket.dispatch({ type: "remove", product_id: item.product_id }),
+    restore: (item) => basket.dispatch({ type: "restore", item }),
+    texts: BASKET_TEXTS,
+  });
 
   const change = async (item: BasketItem, by: 1 | -1) => {
     const next = item.quantity + by;
@@ -41,41 +37,8 @@ export function BasketList({ items, statuses, action }: { items: BasketItem[]; s
     setSpoken(`${item.name} ${next}개`);
     if ((await basket.dispatch({ type: "change", product_id: item.product_id, by })) === "failed") setFailure("수량을 저장하지 못했어요. 다시 눌러 주세요.");
   };
-  const remove = async (item: BasketItem) => {
-    setFailure(null);
-    setRemoved(item);
-    setSpoken(`${item.name} 삭제됨`);
-    if ((await basket.dispatch({ type: "remove", product_id: item.product_id })) !== "failed") return;
-    setRemoved(null);
-    setSpoken("");
-    setFailure("상품을 지우지 못했어요. 다시 눌러 주세요.");
-  };
-  const undo = async (item: BasketItem) => {
-    setFailure(null);
-    refocus.current = item.product_id;
-    const outcome = await basket.dispatch({ type: "restore", item });
-    if (outcome === "done" || outcome === "same") {
-      setRemoved(null);
-      setSpoken(`${item.name} 되돌림`);
-      return;
-    }
-    refocus.current = null;
-    setFailure(outcome === "full" ? `${BASKET_MAX}종이 차서 되돌릴 수 없어요.` : "되돌리지 못했어요. 다시 눌러 주세요.");
-  };
-
-  // 다른 탭에서 다시 담았으면 되돌릴 것이 없다
-  const gone = removed && !items.some((i) => i.product_id === removed.product_id) ? removed : null;
-  const at = gone ? items.filter((i) => i.position < gone.position).length : -1;
-  const undoRow = gone ? (
-    <li key="undo" className="my-2 flex min-h-14 items-center justify-between gap-x-3 rounded-xl bg-foreground px-3.5 text-[15px] text-white">
-      <span className="min-w-0 [overflow-wrap:anywhere]">{gone.name} 삭제됨</span>
-      <button ref={undoRef} type="button" onClick={() => void undo(gone)} className="min-h-11 shrink-0 rounded-lg px-1 font-bold text-[#91f3ca] focus-visible:outline-[#91f3ca]">
-        되돌리기
-      </button>
-    </li>
-  ) : null;
   const rows = items.map((item) => <Row key={item.product_id} item={item} status={statuses?.get(item.product_id)} onChange={change} onRemove={remove} />);
-  if (undoRow) rows.splice(at, 0, undoRow);
+  if (gone && undoRow) rows.splice(items.filter((i) => i.position < gone.position).length, 0, undoRow);
 
   return (
     <>

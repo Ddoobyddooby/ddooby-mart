@@ -1058,6 +1058,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 저장한 상품들의 지금 이름과 일반가 요약(저장하지 않음) */
+        post: operations["lookup_products_api_v1_products_lookup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/products/{id}/history": {
         parameters: {
             query?: never;
@@ -3992,6 +4009,54 @@ export interface components {
              * @description 500건을 넘어 오래된 기록을 뺐다
              */
             truncated: boolean;
+        };
+        /** ProductLookup */
+        ProductLookup: {
+            /**
+             * As Of
+             * Format: date-time
+             * @description 가격 유효 여부를 판정한 서버 시각
+             */
+            as_of: string;
+            /**
+             * Items
+             * @description 요청 순서, 요청한 상품 전부
+             */
+            items: components["schemas"]["ProductLookupItem"][];
+            /**
+             * Refresh At
+             * @description 이 응답의 가격 중 가장 먼저 표시할 수 없게 되는 시각(제외 경계). 없으면 null
+             */
+            refresh_at: string | null;
+        };
+        /** ProductLookupItem */
+        ProductLookupItem: {
+            /** @description 상품 검색 항목과 같은 모양·값. UNAVAILABLE이면 null */
+            product: components["schemas"]["ProductSearchItem"] | null;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * Status
+             * @description UNAVAILABLE: 없거나 비활성인 상품(둘을 구분하지 않는다)
+             * @enum {string}
+             */
+            status: "OK" | "UNAVAILABLE";
+        };
+        /** ProductLookupRequest */
+        ProductLookupRequest: {
+            /**
+             * Product Ids
+             * @description 같은 상품은 한 번만
+             */
+            product_ids: string[];
+            /**
+             * Region
+             * @description 지역 코드
+             */
+            region: string;
         };
         /** ProductPrices */
         ProductPrices: {
@@ -11261,6 +11326,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductPublic"];
+                };
+            };
+            /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 서버 내부 오류 (INTERNAL_ERROR) */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lookup_products_api_v1_products_lookup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductLookup"];
+                };
+            };
+            /** @description 없거나 비활성인 지역 (NOT_FOUND) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */

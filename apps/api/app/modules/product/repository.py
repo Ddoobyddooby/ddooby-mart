@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -268,6 +269,24 @@ def _word_condition(i: int, word: Any, params: dict[str, Any]) -> sql.Composable
     return sql.SQL("({})").format(sql.SQL(" or ").join(alternatives))
 
 
+# 공개 검색 항목과 가격 계산에 쓰는 상품 열. 검색(5.16)과 관심 상품 조회(5.24)가 함께 쓴다
+_SUMMARY_COLUMNS = sql.SQL(
+    "p.id, p.name, p.brand, p.origin, p.group_id, g.name as group_name,"
+    " c.code as category_code, p.product_type, p.quantity, p.quantity_unit, p.pack_count,"
+    " coalesce(p.base_quantity, c.base_quantity) as base_quantity,"
+    " coalesce(p.base_unit, c.base_unit) as base_unit"
+)
+_EFFECTIVE_ACTIVE = sql.SQL("p.active and g.active and c.active")
+
+
+def active_products(conn: Conn, product_ids: Sequence[uuid.UUID]) -> list[Row]:
+    """실효 활성(상품·상품군·카테고리 모두 활성)인 상품만. 순서는 정하지 않는다."""
+    query = sql.SQL("select {columns}{from_} where {active} and p.id = any(%s)").format(
+        columns=_SUMMARY_COLUMNS, from_=_FROM, active=_EFFECTIVE_ACTIVE
+    )
+    return conn.execute(query, (list(product_ids),)).fetchall()
+
+
 def search_candidates(conn: Conn, filters: dict[str, Any], words: list[Any]) -> list[Row]:
     """검색 조건을 모두 만족하는 실효 활성 상품(상품·상품군·카테고리 활성) 전부.
 
@@ -278,22 +297,19 @@ def search_candidates(conn: Conn, filters: dict[str, Any], words: list[Any]) -> 
     conditions = [_word_condition(i, word, params) for i, word in enumerate(words)]
     word_filter = sql.SQL("").join(sql.SQL(" and {}").format(c) for c in conditions)
     query = sql.SQL(
-        "select p.id, p.name, p.brand, p.origin, p.group_id, g.name as group_name,"
-        " c.code as category_code, p.product_type, p.quantity, p.quantity_unit, p.pack_count,"
-        " coalesce(p.base_quantity, c.base_quantity) as base_quantity,"
-        " coalesce(p.base_unit, c.base_unit) as base_unit,"
+        "select {columns},"
         " case when %(q)s::text is null then 2"
         "      when app.product_text_key(p.name) = app.product_text_key(%(q)s) then 0"
         "      when strpos(app.product_text_key(p.name), app.product_text_key(%(q)s)) = 1 then 1"
         "      else 2 end as match_rank"
         "{from_}"
-        " where p.active and g.active and c.active"
+        " where {active}"
         " and (%(category)s::text is null or c.code = %(category)s)"
         " and (%(group)s::uuid is null or p.group_id = %(group)s)"
         " and (%(gtin)s::text is null or p.id ="
         "      (select b.product_id from app.product_barcodes b where b.gtin = %(gtin)s))"
         "{words}"
-    ).format(from_=_FROM, words=word_filter)
+    ).format(columns=_SUMMARY_COLUMNS, from_=_FROM, active=_EFFECTIVE_ACTIVE, words=word_filter)
     return conn.execute(query, params).fetchall()
 
 

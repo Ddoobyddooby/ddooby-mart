@@ -1,6 +1,7 @@
 import { ChevronRight, ReceiptText } from "lucide-react";
 import { WonAmount } from "@/components/money/won";
 import { DetailLink } from "@/features/deals/detail-link";
+import { FavoriteMark } from "@/features/favorites/favorite-mark";
 import { kstDateOf } from "@/lib/kst";
 import { storeHref } from "@/lib/consumer/events";
 import { SOURCE_LABELS, conditionText, openPeriodText, specText } from "@/lib/consumer/offer-text";
@@ -131,6 +132,7 @@ export function PriceRow({
                 <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
               </DetailLink>
             )}
+            <FavoriteMark storeId={price.store_id} />
             {lowest ? <span className="ml-1 text-[13px] text-primary">{lowestText(product, basis)}</span> : null}
           </p>
           {product.quantity !== null ? <p className="text-[13px] text-muted-foreground">{spec}</p> : null}

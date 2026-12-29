@@ -2,14 +2,11 @@
 
 import { SearchX } from "lucide-react";
 import { useCallback, useEffect, useRef } from "react";
-import { CategoryArt, tileColor } from "@/components/icons";
-import { WonAmount } from "@/components/money/won";
 import { SectionError } from "@/components/state/section-states";
 import { Button } from "@/components/ui/button";
-import { ProductLink } from "@/features/home/product-link";
+import { PriceNote, ProductRow } from "@/features/search/product-row";
 import { RESULTS_HEADING_ID, openSearch } from "@/lib/consumer/open-search";
-import { kstDateOf } from "@/lib/kst";
-import { SOURCE_LABELS, productText, unitPriceText } from "@/lib/consumer/offer-text";
+import { productText } from "@/lib/consumer/offer-text";
 import type { FeedOptions } from "@/lib/consumer/price-feed";
 import {
   NO_CONDITIONS,
@@ -18,7 +15,6 @@ import {
   emptyText,
   hasConditions,
   isTooLong,
-  priceText,
   type SearchConditions,
   type SearchItem,
   type SearchPage,
@@ -27,8 +23,6 @@ import {
 import { createSearchFeed } from "@/lib/consumer/search-feed";
 import { placeKey, readPlace, savePlace } from "@/lib/consumer/search-place";
 import { usePriceFeed } from "@/lib/consumer/use-price-feed";
-import { formatDateLabel } from "@/lib/date";
-import { cn } from "@/lib/utils";
 
 type Props = SearchConditions & { categoryName?: string; regionCode: string };
 
@@ -99,7 +93,6 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
   }, [state, key, create]);
 
   const page = state.kind === "ok" ? state.page : null;
-  const asOf = page && kstDateOf(page.as_of);
   const rows: (SearchProduct | SearchItem)[] = page?.items ?? (state.kind === "loading" ? (state.outline ?? []) : []);
   const empty = page && page.items.length === 0 ? emptyText(page, { q, category, group }) : null;
 
@@ -133,9 +126,7 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
         </Notice>
       ) : (
         <>
-          <p className="py-2.5 text-[13px] text-muted-foreground">
-            {asOf ? `${formatDateLabel(asOf)} 기준 · ` : ""}최근 7일 안에 확인한 일반가예요. 매장 판매가와 다를 수 있어요.
-          </p>
+          <PriceNote asOf={page?.as_of} />
           {rows.length === 0 ? (
             <p className="border-y py-8 text-center text-sm text-muted-foreground">불러오는 중이에요.</p>
           ) : (
@@ -143,8 +134,8 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
               {rows.map((row) => (
                 <li key={row.id}>
                   <ProductRow
-                    product={row}
-                    price={"regular" in row ? row : null}
+                    product={{ id: row.id, name: row.name, spec: productText(row), category_code: row.category_code }}
+                    price={"regular" in row ? row : "loading"}
                     regionCode={regionCode}
                     onOpen={() => savePlace(key, { count: rows.length, opened: row.id })}
                   />
@@ -178,76 +169,6 @@ function ResultFeed({ q, category, group, regionCode }: Props) {
       )}
     </>
   );
-}
-
-/** price가 null이면 가격을 다시 확인하는 중이다. 상품은 그대로 두어 보던 자리를 잃지 않게 한다. */
-function ProductRow({
-  product,
-  price,
-  regionCode,
-  onOpen,
-}: {
-  product: SearchProduct;
-  price: Pick<SearchItem, "regular" | "on_deal"> | null;
-  regionCode: string;
-  onOpen: () => void;
-}) {
-  const spec = productText(product);
-  const regular = price?.regular;
-  const text = regular && regular !== "invalid" ? priceText(product, regular) : null;
-  const unitPrice = regular && regular !== "invalid" ? unitPriceText(regular.unit_price) : null;
-  return (
-    <ProductLink
-      productId={product.id}
-      regionCode={regionCode}
-      onOpen={onOpen}
-      className="block py-3 hover:bg-muted focus-visible:-outline-offset-3 min-[800px]:py-4"
-    >
-      <span className="flex items-center gap-2.5">
-        <span className={cn("grid size-11 shrink-0 place-items-center rounded-[14px]", tileColor(product.category_code))}>
-          <CategoryArt code={product.category_code} className="size-9" />
-        </span>
-        {/* 이름·금액이 길면 금액이 다음 줄로 내려가 가로로 넘치지 않는다 */}
-        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3">
-          <span className="min-w-0 flex-[1_1_7rem] [overflow-wrap:anywhere]">
-            <strong className="block text-[17px] leading-snug font-bold">{product.name}</strong>
-            {spec ? <span className="block text-[13px] text-muted-foreground">{spec}</span> : null}
-          </span>
-          <span className="ml-auto text-right">
-            {regular && regular !== "invalid" ? (
-              <span className="block leading-tight">
-                {text?.amount ? <span className="mr-1 text-sm font-bold">{text.amount}</span> : null}{" "}
-                <WonAmount value={regular.sale_price} className="text-[22px] font-extrabold tracking-tight" unitClassName="text-sm font-bold" />
-                <span className="text-sm font-bold">{text?.suffix}</span>
-              </span>
-            ) : (
-              <span className="block text-sm font-medium text-muted-foreground">
-                {price === null ? "가격 확인 중" : regular === "invalid" ? "가격 확인 불가" : price.on_deal ? "일반가 없음" : "최근 가격 없음"}
-              </span>
-            )}
-            {unitPrice ? <span className="block text-[13px] text-muted-foreground tabular-nums">{unitPrice}</span> : null}
-          </span>
-        </span>
-      </span>
-      {price?.on_deal || (regular && regular !== "invalid") ? (
-        <span className="mt-1.5 flex flex-wrap items-center gap-x-[7px] gap-y-1 text-[13px] text-muted-foreground">
-          {price?.on_deal ? <span className="rounded-[5px] bg-accent px-1.5 py-0.5 font-bold text-primary">행사 중</span> : null}
-          {regular && regular !== "invalid" ? (
-            <span>
-              일반가 · {text?.stores} · {SOURCE_LABELS[regular.source_type]} {checkedOn(regular.observed_at)}
-            </span>
-          ) : regular === null ? (
-            <span>지금은 행사 가격만 있어요</span>
-          ) : null}
-        </span>
-      ) : null}
-    </ProductLink>
-  );
-}
-
-function checkedOn(observedAt: string): string {
-  const day = kstDateOf(observedAt);
-  return day ? `${formatDateLabel(day)} 확인` : "확인일 알 수 없음";
 }
 
 function Notice({ title, body, alert, children }: { title: string; body: string; alert?: boolean; children?: React.ReactNode }) {
