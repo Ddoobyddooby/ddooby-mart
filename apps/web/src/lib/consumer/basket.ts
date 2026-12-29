@@ -16,7 +16,7 @@ export type BasketInfo = {
   spec: string;
   category_code: string;
 };
-/** position: 담은 순서. 되돌리면 원래 자리로 간다 */
+/** position: 담은 순서. 목록 안에서 서로 다르다. 되돌리면 원래 자리로 간다 */
 export type BasketItem = BasketInfo & { quantity: number; position: number };
 
 export type BasketOp =
@@ -44,12 +44,20 @@ export function isBasketItem(v: unknown): v is BasketItem {
   );
 }
 
-/** 저장소에서 꺼낸 값. 모양이 다른 것(예전 버전·손상)은 버린다. 하나가 섞이면 전체 합계가 거부되기 때문이다. */
+/** 순서를 그대로 두고 같은 자리만 뒤로 민다. 자리가 남으면 뒤 상품은 건드리지 않는다. */
+function spread(items: readonly BasketItem[]): BasketItem[] {
+  let last = -Infinity;
+  return items.map((item) => {
+    const position = item.position > last ? item.position : last + 1;
+    last = position;
+    return position === item.position ? item : { ...item, position };
+  });
+}
+
+/** 저장소에서 꺼낸 값. 모양이 다른 것(예전 버전·손상)은 버린다. 하나가 섞이면 전체 합계가 거부되기 때문이다. 자리가 같으면 id 순으로 읽는다. */
 export function parseBasket(values: readonly unknown[]): BasketItem[] {
-  return values
-    .filter(isBasketItem)
-    .sort((a, b) => a.position - b.position || a.product_id.localeCompare(b.product_id))
-    .slice(0, BASKET_MAX);
+  const sorted = values.filter(isBasketItem).sort((a, b) => a.position - b.position || a.product_id.localeCompare(b.product_id));
+  return spread(sorted.slice(0, BASKET_MAX));
 }
 
 const clamp = (quantity: number) => Math.min(Math.max(quantity, 1), QUANTITY_MAX);
@@ -69,10 +77,13 @@ export function applyOp(items: BasketItem[], op: BasketOp): Applied {
     }
     case "remove":
       return has(op.product_id) ? { items: items.filter((i) => i.product_id !== op.product_id), outcome: "done" } : same;
-    case "restore":
+    case "restore": {
       if (has(op.item.product_id)) return same; // 그사이 다른 탭에서 다시 담았다
       if (items.length >= BASKET_MAX) return { items, outcome: "full" };
-      return { items: parseBasket([...items, op.item]), outcome: "done" };
+      // 지운 뒤에 담은 상품이 같은 자리를 받았을 수 있다. 그 앞에 끼운다
+      const at = items.findIndex((i) => i.position >= op.item.position);
+      return { items: spread(items.toSpliced(at < 0 ? items.length : at, 0, op.item)), outcome: "done" };
+    }
     case "describe": {
       const infos = new Map(op.infos.map((i) => [i.product_id, i]));
       let changed = false;
