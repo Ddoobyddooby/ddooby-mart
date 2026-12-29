@@ -11,8 +11,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from app.core.internal import normalize_ip
 from app.db.connection import get_db
-from app.modules.login_attempt.service import normalize_email, normalize_ip
+from app.modules.login_attempt.service import normalize_email
 from tests.auth_helpers import totp_code
 from tests.conftest import UNREACHABLE_DATABASE_URL
 

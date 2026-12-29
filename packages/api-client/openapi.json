@@ -18134,6 +18134,16 @@
             },
             "description": "입력값 검증 실패 (VALIDATION_ERROR)"
           },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED)"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -18236,6 +18246,16 @@
               }
             },
             "description": "입력값 검증 실패 (VALIDATION_ERROR)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED)"
           },
           "500": {
             "content": {

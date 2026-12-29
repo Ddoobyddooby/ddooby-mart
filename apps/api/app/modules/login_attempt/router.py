@@ -4,7 +4,6 @@
 (로그인 전에 부르므로 토큰이 없다). 이메일·IP·해시를 로그에 남기지 않는다.
 """
 
-import hmac
 import logging
 import uuid
 from typing import Annotated
@@ -13,6 +12,7 @@ from fastapi import APIRouter, Depends, Header, Request
 
 from app.core.config import Settings, get_settings
 from app.core.errors import DEFAULT_MESSAGES, AppError
+from app.core.internal import internal_key, key_matches
 from app.core.request_id import get_request_id
 from app.db.connection import DB
 from app.modules.login_attempt import service
@@ -24,19 +24,17 @@ from app.modules.login_attempt.schemas import (
 
 logger = logging.getLogger(__name__)
 
-MIN_KEY_LENGTH = 32
-
 
 def require_internal_key(
     request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
     x_internal_key: Annotated[str | None, Header()] = None,
 ) -> str:
-    key = settings.internal_api_key.get_secret_value() if settings.internal_api_key else ""
-    if len(key) < MIN_KEY_LENGTH:
+    key = internal_key(settings)
+    if key is None:
         logger.error("internal_key_not_configured request_id=%s", get_request_id(request))
         raise AppError(503, "SERVICE_UNAVAILABLE", DEFAULT_MESSAGES[503])
-    if not hmac.compare_digest((x_internal_key or "").encode(), key.encode()):
+    if not key_matches(x_internal_key, key):
         logger.warning("internal_key_rejected request_id=%s", get_request_id(request))
         raise AppError(401, "UNAUTHORIZED", DEFAULT_MESSAGES[401])
     return key

@@ -11,8 +11,8 @@ import hashlib
 import hmac
 import math
 import uuid
-from ipaddress import IPv4Address, IPv6Address
 
+from app.core.internal import normalize_ip
 from app.db.connection import Conn
 from app.modules.login_attempt.schemas import (
     LoginAttemptAllowed,
@@ -37,17 +37,6 @@ def normalize_email(email: str) -> str:
     Python의 lower()는 'İ'를 두 글자로 바꿔, Auth에는 같은 계정인데 다른 이메일로 세게 된다.
     """
     return "".join(char.lower()[0] for char in email.strip())
-
-
-def normalize_ip(ip: IPv4Address | IPv6Address | None) -> str:
-    """IPv6은 /64로 센다: 한 가입자가 /64 안의 주소를 마음대로 바꿀 수 있다."""
-    if ip is None:
-        return "unknown"
-    if isinstance(ip, IPv6Address):
-        if ip.ipv4_mapped is None:
-            return f"{IPv6Address(int(ip) >> 64 << 64)}/64"
-        ip = ip.ipv4_mapped
-    return str(ip)
 
 
 def _hash(key: str, kind: str, value: str) -> bytes:

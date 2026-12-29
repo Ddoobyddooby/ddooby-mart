@@ -11014,6 +11014,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description 접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description 서버 내부 오류 (INTERNAL_ERROR) */
             500: {
                 headers: {
@@ -11096,6 +11105,15 @@ export interface operations {
             };
             /** @description 입력값 검증 실패 (VALIDATION_ERROR) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description 접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

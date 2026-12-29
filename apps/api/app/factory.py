@@ -17,6 +17,7 @@ from app.core.errors import (
     UnhandledErrorMiddleware,
     register_error_handlers,
 )
+from app.core.rate_limit import ComputeLimit
 from app.core.request_id import REQUEST_ID_HEADER, RequestIDMiddleware
 
 
@@ -35,6 +36,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # 의존성(Depends(get_settings))도 이 앱에 넘긴 설정을 보게 한다.
     app.dependency_overrides[get_settings] = lambda: settings
+
+    app.state.compute_limit = ComputeLimit(settings)
 
     register_error_handlers(app)
 
