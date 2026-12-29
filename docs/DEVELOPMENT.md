@@ -195,7 +195,8 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | `SUPABASE_JWT_AUDIENCE` | `authenticated` | 모든 관리자 요청 401 |
 | access token 수명 | 900초(T05-F) | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
 | 로그인 시도 제한 | `INTERNAL_API_KEY`가 웹·API 서버에 같은 값(32자 이상, 로컬과 다른 값) | 503으로 관리자 로그인 불가(안전한 쪽 실패) |
-| `CLIENT_IP_HEADER` | 배포 플랫폼이 **덮어쓰는** 헤더 하나(웹 서버) | 비우면 모두 한 위치로 세어 20번 실패로 전체 로그인이 막힘. 사용자가 보낸 값이 통과하는 헤더면 한도 우회 |
+| `CLIENT_IP_HEADER` | 배포 플랫폼이 **덮어쓰는** 헤더 하나(웹 서버) | 비우면 모두 한 위치로 세어 20번 실패로 전체 로그인이 막힘. 사용자가 보낸 값이 통과하는 헤더면 한도 우회. 비우면 가격 체크·장바구니 한도(계약 5.23)도 모두가 나눠 씀 |
+| `API_DOCS_ENABLED` | 운영 API에 **없음** | `/docs`·`/openapi.json`이 공개됨 |
 | Supabase 로그인·MFA 한도 | 대시보드 값 확인. MFA 등록·확인은 공식 문서상 IP당 분당 15회(버스트 30, 변경 불가). 웹 서버가 부르므로 서버 IP 하나로 센다. 로컬에는 IP 제한이 걸리지 않아 실측하지 못했다 | 한 사람이 웹 서버의 한도를 소진. 비밀번호가 유출되면 공개 키로 Auth를 직접 불러 숫자를 추측할 수 있음 |
 | `ADMIN_SETUP_DATABASE_URL` | 운영 API 서버 환경변수에 **없음** | API 프로세스가 소유자 연결 정보를 가짐 |
 | 2단계 인증 | TOTP 등록·확인 켜짐. 새 로그인 토큰의 `aal`이 `aal1`, 숫자 확인 뒤 `aal2` | 꺼져 있으면 관리자 전원 403 `MFA_REQUIRED`(안전한 쪽 실패) |
