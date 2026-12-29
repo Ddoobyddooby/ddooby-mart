@@ -5,6 +5,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { WonAmount } from "@/components/money/won";
 import { BusyNotice } from "@/components/state/busy-notice";
 import { SectionError } from "@/components/state/section-states";
+import { FavoriteMark } from "@/features/favorites/favorite-mark";
 import type { BasketItem } from "@/lib/consumer/basket";
 import {
   SETTLE_MS,
@@ -136,6 +137,7 @@ function StoreRow({ store, page, tied, open, onToggle }: { store: Store; page: C
         <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
           <span className={cn("min-w-0 text-[17px] leading-snug font-bold [overflow-wrap:anywhere]", lowest ? "text-primary" : !complete && "text-muted-foreground")}>
             {store_name}
+            <FavoriteMark storeId={store_id} />
             {lowest ? <span className="ml-1.5 inline-block rounded-[5px] bg-primary px-1.5 py-0.5 align-[2px] text-xs whitespace-nowrap text-primary-foreground">{tied ? "공동 최저" : "최저"}</span> : null}
           </span>
           <span className="ml-auto flex items-center gap-x-1.5">

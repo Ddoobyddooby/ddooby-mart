@@ -86,6 +86,13 @@ export function parseItem(o: unknown): SearchItem | null {
   };
 }
 
+/** 서버 판정 시각부터 가격을 보여 줄 수 있는 시간(ms). 가격이 있는데 언제까지인지 모르면 믿지 않는다(null). */
+export function priceTtl(asOf: string, refreshAt: string | null, items: readonly Pick<SearchItem, "regular" | "on_deal">[]): number | null {
+  if (refreshAt === null) return items.some((i) => i.regular !== null || i.on_deal) ? null : Infinity;
+  const ttl = Date.parse(refreshAt) - Date.parse(asOf);
+  return ttl < 0 ? null : ttl;
+}
+
 /**
  * 행 하나가 이상하면 그 행만 낮춰 보여 준다. 언제까지 보여 줄지 알 수 없는 응답은 전체를 실패로 본다.
  * `ttl`은 서버 판정 시각부터 가격을 보여 줄 수 있는 시간(ms).
@@ -98,9 +105,8 @@ export function parseSearchPage(data: unknown): { page: SearchPage; ttl: number 
 
   const items = data.items.map(parseItem).filter((item) => item !== null);
   if (items.length === 0 && data.items.length > 0) return null;
-  if (refresh_at === null && items.some((i) => i.regular !== null || i.on_deal)) return null;
-  const ttl = refresh_at === null ? Infinity : Date.parse(refresh_at) - Date.parse(as_of);
-  if (ttl < 0) return null;
+  const ttl = priceTtl(as_of, refresh_at, items);
+  if (ttl === null) return null;
   const incomplete = items.length < data.items.length;
   return { page: { as_of, query_kind: kind, barcode_issue: issue, items, next_cursor: next, incomplete }, ttl };
 }

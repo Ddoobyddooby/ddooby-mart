@@ -4,6 +4,7 @@
  */
 import { productText } from "@/lib/consumer/offer-text";
 import type { Product } from "@/lib/consumer/product";
+import type { Applied as ListApplied } from "@/lib/consumer/list-store";
 import { isCount, isObj, isText } from "@/lib/consumer/response-check";
 
 export const BASKET_MAX = 50;
@@ -30,7 +31,7 @@ export type BasketOp =
   | { type: "clear" };
 
 /** full: 50종이 차서 담지 못함. same: 바꿀 것이 없었음(이미 담김·이미 지움) */
-export type Applied = { items: BasketItem[]; outcome: "done" | "same" | "full" };
+export type Applied = ListApplied<BasketItem>;
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
