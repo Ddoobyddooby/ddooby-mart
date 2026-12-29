@@ -1,5 +1,8 @@
+from collections.abc import Callable
 from typing import Any
 
+import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -7,8 +10,13 @@ from app.core.config import Settings
 from tests.conftest import make_settings
 
 
-def test_openapi_lists_health_endpoints(client: TestClient) -> None:
-    res = client.get("/openapi.json")
+@pytest.fixture
+def docs_client(app_factory: Callable[..., FastAPI]) -> TestClient:
+    return TestClient(app_factory(api_docs_enabled=True))
+
+
+def test_openapi_lists_health_endpoints(docs_client: TestClient) -> None:
+    res = docs_client.get("/openapi.json")
 
     assert res.status_code == 200
     spec: dict[str, Any] = res.json()
@@ -18,11 +26,36 @@ def test_openapi_lists_health_endpoints(client: TestClient) -> None:
     assert "ErrorResponse" in spec["components"]["schemas"]
 
 
-def test_docs_page_is_served(client: TestClient) -> None:
-    res = client.get("/docs")
+def test_docs_page_is_served(docs_client: TestClient) -> None:
+    res = docs_client.get("/docs")
 
     assert res.status_code == 200
     assert "swagger" in res.text.lower()
+
+
+@pytest.mark.parametrize("path", ["/docs", "/docs/oauth2-redirect", "/openapi.json", "/redoc"])
+def test_docs_are_off_by_default(client: TestClient, path: str) -> None:
+    """꺼지면 다른 없는 경로와 구분되지 않는다."""
+    res, missing = client.get(path), client.get("/no-such-path")
+
+    assert res.status_code == missing.status_code == 404
+    bodies = [r.json()["error"] for r in (res, missing)]
+    assert [b.pop("request_id") for b in bodies] == [
+        r.headers["X-Request-ID"] for r in (res, missing)
+    ]
+    assert bodies[0] == bodies[1]
+
+
+def test_docs_setting_comes_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for value, expected in (("true", True), ("false", False), ("", False)):
+        monkeypatch.setenv("API_DOCS_ENABLED", value)
+        assert Settings(_env_file=None).api_docs_enabled is expected  # pyright: ignore[reportCallIssue]
+    monkeypatch.delenv("API_DOCS_ENABLED")
+    assert Settings(_env_file=None).api_docs_enabled is False  # pyright: ignore[reportCallIssue]
+
+
+def test_docs_setting_does_not_change_the_contract(app_factory: Callable[..., FastAPI]) -> None:
+    assert app_factory().openapi() == app_factory(api_docs_enabled=True).openapi()
 
 
 def test_settings_reads_env_names_from_env_example(monkeypatch: Any) -> None:

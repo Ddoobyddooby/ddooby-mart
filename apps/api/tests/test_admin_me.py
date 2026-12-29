@@ -221,8 +221,8 @@ def test_non_admin_paths_are_not_no_store(client: TestClient) -> None:
     assert "cache-control" not in client.get("/health/live").headers
 
 
-def test_openapi_documents_admin_me(client: TestClient) -> None:
-    spec = client.get("/openapi.json").json()
+def test_openapi_documents_admin_me(app_factory: Callable[..., FastAPI]) -> None:
+    spec = app_factory().openapi()
     op = spec["paths"][ME]["get"]
     assert {"200", "401", "403", "503"} <= set(op["responses"])
     schema = spec["components"]["schemas"]["AdminMe"]

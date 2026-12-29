@@ -60,8 +60,8 @@ def test_db_down_is_503(internal: TestClient) -> None:
     assert (response.status_code, response.json()["error"]["code"]) == (503, "DATABASE_UNAVAILABLE")
 
 
-def test_internal_paths_are_not_documented(internal: TestClient) -> None:
-    text = internal.get("/openapi.json").text
+def test_internal_paths_are_not_documented(app_factory: Callable[..., FastAPI]) -> None:
+    text = json.dumps(app_factory().openapi())
     assert "internal" not in text.lower().replace("internal_error", "")
     assert "LoginAttempt" not in text
 
