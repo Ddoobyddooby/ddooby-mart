@@ -3,11 +3,13 @@
  * 의존성을 받는 함수로 떼어 낸 이유: 응답 스트리밍·헤더 유지를 Vitest로 확인한다(T11 이미지 바이트 응답).
  *
  * - 관리자 경로(/api/v1/admin/*)에만 세션 access token을 Authorization에 붙인다. 쿠키·Host는 API로 넘기지 않는다
+ * - 공개 계산 경로 2개의 POST에만 내부 키와 접속 IP를 붙인다(contract 5.23). 브라우저가 보낸 같은 이름의 헤더는 버린다
  * - 요청 본문은 1MB 상한(업로드는 브라우저가 Storage로 직접 올려 이 프록시를 거치지 않는다, contract 5.5.1)
  * - 응답 본문은 **버퍼링하지 않고** API 스트림을 그대로 넘긴다. 시간 제한은 응답 헤더를 받을 때까지만 건다
  *   (15MB 원본을 느린 회선으로 받는 중에 끊기지 않게)
- * - 토큰·쿠키·본문은 로그에 남기지 않는다
+ * - 토큰·쿠키·본문·내부 키·IP는 로그에 남기지 않는다
  */
+import { clientIpFrom } from "@/lib/admin/login-attempts";
 import {
   ALLOWED_METHODS,
   MAX_BODY_BYTES,
@@ -17,6 +19,7 @@ import {
   buildUpstreamUrl,
   isAdminPath,
   isInternalPath,
+  isRateLimitedPath,
   isSameOriginRequest,
   newRequestId,
   proxyErrorResponse,
@@ -27,6 +30,10 @@ import {
 export type ProxyDeps = {
   apiBaseUrl: URL | null;
   getToken: () => Promise<string | null>;
+  /** 서버 전용. 없으면 두 헤더 없이 보내고 API는 "직접 호출"로 센다 */
+  internalKey?: string | null;
+  /** 접속 IP를 읽을 헤더 이름(CLIENT_IP_HEADER) */
+  clientIpHeader?: string;
   fetchImpl?: (input: URL, init: RequestInit) => Promise<Response>;
   headerTimeoutMs?: number;
 };
@@ -74,6 +81,11 @@ export async function handleProxyRequest(request: Request, deps: ProxyDeps): Pro
   // 세션 토큰은 관리자 경로에만 싣는다(공개 경로는 세션을 읽지 않음)
   const headers = buildUpstreamHeaders(request.headers, await upstreamAccessToken(pathname, deps.getToken));
   headers.set("x-request-id", requestId);
+  if (method === "POST" && deps.internalKey && isRateLimitedPath(upstreamUrl.pathname)) {
+    headers.set("x-internal-key", deps.internalKey);
+    const clientIp = clientIpFrom(request.headers, deps.clientIpHeader);
+    if (clientIp !== null) headers.set("x-client-ip", clientIp);
+  }
 
   // 헤더 대기에만 시간 제한. 본문 스트림은 브라우저가 끊으면(request.signal) 같이 끊는다
   const controller = new AbortController();

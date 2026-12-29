@@ -67,6 +67,21 @@ export function isInternalPath(pathname: string): boolean {
   return /^\/api\/v1\/internal(?![a-z0-9_-])/i.test(path.normalize("NFKC").replace(/[\\/]+/g, "/"));
 }
 
+/** 요청 빈도를 제한하는 공개 계산 경로(contract 5.23). 이 경로의 POST에만 내부 키와 접속 IP를 붙인다. */
+const RATE_LIMITED_PATHS = new Set([`${API_PREFIX}/price-check`, `${API_PREFIX}/basket-comparison`]);
+
+/**
+ * API가 이 경로로 받아들일 표기만 true. API처럼 퍼센트 인코딩을 한 번만 푼다(`price%2Dcheck`도 같은 경로, `%252D`는 다른 경로).
+ * upstreamPathname은 실제로 보낼 주소의 경로여야 한다.
+ */
+export function isRateLimitedPath(upstreamPathname: string): boolean {
+  try {
+    return RATE_LIMITED_PATHS.has(decodeURIComponent(upstreamPathname));
+  } catch {
+    return false;
+  }
+}
+
 export function isAdminPath(pathname: string): boolean {
   return pathname === `${API_PREFIX}/admin` || pathname.startsWith(`${API_PREFIX}/admin/`);
 }
