@@ -1,0 +1,95 @@
+@font-face{font-family:P;font-weight:100 900;src:url(PretendardVariable.woff2)}
+*{box-sizing:border-box}body{margin:0;color:#142f27;font:500 14px/1.4 P,sans-serif;letter-spacing:-.025em;--g:#00694e;--m:#526860;--line:#dce7e2;background:#fff;word-break:keep-all}
+html{scroll-padding-bottom:84px}nav{position:fixed;bottom:0;left:0;right:0;border-top:1px solid var(--line);background:white;padding:0 10px 6px}nav div{display:flex;max-width:580px;margin:auto}nav button{flex:1;height:63px;justify-content:center;flex-direction:column;font-size:12px;gap:4px;color:var(--m);border-top:3px solid transparent}nav svg{color:inherit}nav button:nth-child(3){color:var(--g);font-weight:800;border-color:var(--g)}
+body{overflow-wrap:anywhere;display:flex;flex-direction:column;min-height:100vh}
+button,a{display:flex;align-items:center;gap:5px;background:none;font:inherit;letter-spacing:inherit;color:inherit;text-decoration:none;padding:0;border:0;min-height:44px}
+a,button[data-tab],.more{cursor:pointer;color:var(--g);font-weight:700}
+svg{width:21px;height:21px;color:var(--g);flex:none}
+header{background:#e2f3eb}
+.bar,main{width:min(1060px,100% - 40px);margin:auto}
+.bar,.pair,.title,.product,.stats,.tabs,.line{display:flex;align-items:center;gap:10px}
+.bar,.pair,.title{justify-content:space-between}
+.bar{height:62px;font-size:16px;font-weight:740}
+main{margin:0 auto;flex:1;padding-bottom:36px}
+h1,h2,p{margin:0}h1{font-size:23px;line-height:1.27}h2{font-size:19px}
+.product{padding:22px 0;gap:14px}
+.tile{width:60px;height:60px;flex:none;background:#eaf4ff;display:grid;place-items:center;border-radius:17px}
+.art{width:82%;height:82%}.fresh{background:#fff2e2}
+body{--line:#d5e3dc;--mint:#e3f5ed}
+main{padding-bottom:110px}
+button{cursor:pointer;font-weight:700;justify-content:center}
+nav button{font-weight:500}
+.bar button{font-size:17px}
+.tune{width:44px;border:1px solid var(--line);border-radius:12px}
+.start .bar{height:72px}
+.start .bar button{font-size:20px}
+p,.scope{font-size:14px;color:var(--m);font-weight:500;line-height:1.5;margin-top:3px}
+section,form{min-width:0}
+.intro,.methods,.edit main,.search main{max-width:480px;margin:auto;padding-top:28px}
+.intro{text-align:center}
+.intro h1{text-align:left}
+.hero{width:248px;height:auto;margin:50px auto 20px}
+.intro h2{font-size:22px}
+.intro p,.methods>p{font-size:16px;margin:9px 0 30px}
+.solid,.outline,select{width:100%;background:var(--g);color:white;min-height:52px;border-radius:12px;font-size:17px;margin-top:20px}
+.solid svg{color:white}
+.outline,select{color:var(--g);background:white;border:1px solid #a5beb3;margin-top:10px}
+.methods button{width:100%;text-align:left;justify-content:start;gap:14px;border-bottom:1px solid var(--line);padding:20px 0;font-size:18px}
+.methods button:first-of-type{border-top:2px solid var(--g)}
+.methods button span{background:var(--mint);border-radius:15px;padding:13px;display:grid}
+.methods span svg{width:27px;height:27px}
+.methods button>svg{margin-left:auto}
+.edit main{padding-top:0}
+.edit .product{border-bottom:1px solid var(--line)}
+form{padding:24px 0}
+label{font-size:16px;font-weight:700;display:block;margin-bottom:8px}
+label:not(:first-child){margin-top:20px}
+.entry,.field,.links{display:flex;align-items:center;gap:10px}
+.field{border:1px solid var(--g);border-radius:12px;padding:0 14px;min-width:0;flex:1;font-size:19px;font-weight:700;height:54px}
+input{border:none;min-width:0;width:100%;text-align:right;font:750 25px P;color:inherit;outline:none;background:none}
+input::placeholder{font:500 18px P}
+.A .field{height:70px;border:0;border-radius:0;border-bottom:2px solid var(--g);font-size:24px;padding:0}
+.A input{font-size:36px}
+.entry .solid,select{width:auto;flex:none;padding:0 14px;margin:0;font-weight:700}
+select{width:92px}
+.privacy{text-align:center;font-size:13px;margin:10px 0 0}
+[role=alert]:not(:empty){color:#aa3421;margin-top:8px}
+.field.bad{border-color:#aa3421}
+.product p{font-size:14px}
+.edit.pair{border-top:1px solid var(--line);padding:12px 0 16px;font-size:18px;font-weight:700}
+.edit b{font-size:30px;margin-right:3px}
+.edit.pair button,.links button{color:var(--g);font-size:15px}
+.stats{display:block;background:var(--mint);padding:18px 16px;border-radius:15px}
+.scope{margin:0;font-weight:650;color:var(--g)}
+.stats h2{font-size:25px;margin:3px 0 9px}
+.metric{font-size:16px;padding-top:9px}
+.metric span{font-size:14px;color:#37564c}
+.notice{color:#85450b;font-weight:650}
+.links{justify-content:space-between;padding:4px 0 14px}
+.links svg{width:16px}
+.title{padding:10px 0;border-bottom:2px solid var(--g)}
+.store{border-bottom:1px solid var(--line);padding:13px 0;font-weight:700;font-size:17px}
+.store div+div,.store>div:last-child{text-align:right;font-size:14px}
+.store b{font-size:22px;margin-right:3px}
+.store p,.note,.title p{font-size:13px}
+.note{margin-top:10px}
+.deals{margin-top:30px}
+.deals>p{margin-bottom:13px}
+article{border-bottom:1px solid var(--line);padding:13px 0}
+article:first-of-type{border-top:1px solid #98aca3}
+article .pair{font-size:16px;font-weight:700;margin-bottom:8px}
+article span{font-weight:600}
+article div+div{color:var(--m)}
+em{display:inline-block;background:#fff0dc;color:#954207;font-style:normal;font-weight:700;padding:3px 6px;border-radius:5px;font-size:13px;margin-right:8px}
+article:first-of-type em{color:var(--g);background:var(--mint)}
+.B.result form{padding:0 0 14px}
+.B .stats{background:white;border-radius:0;border-top:1px solid var(--line);padding:16px 0 6px}
+.B .stats h2{font-size:23px}
+.B .mine{background:var(--mint);color:var(--g);margin:0 -12px;padding:10px 12px}
+.B .product{gap:11px}
+.B .tile{width:48px;height:48px;border-radius:12px}
+.B .product h1{font-size:21px}
+@media(max-width:360px){.bar button{font-size:14px}.metric{font-size:14px}.metric span{font-size:13px}.links button{font-size:14px}.entry .solid{font-size:14px;padding:0 9px}.field{padding:0 8px}.B input{font-size:19px}.methods button{gap:9px}.methods button p{font-size:12px}}
+@media(min-width:850px){.grid{display:grid;grid-template-columns:40% 1fr;gap:7%;padding-top:18px}.title{padding-top:22px}.stats{padding:24px}.metric span{font-size:16px}.bar{height:72px}.start .bar{height:76px}}
+
+.field:focus-within{outline:2px solid #008763;outline-offset:2px}
