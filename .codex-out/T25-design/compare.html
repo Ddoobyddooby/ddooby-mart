@@ -1,0 +1,10 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>T25 가격 체크 시안 비교</title>
+<style>@font-face{font-family:P;src:url(PretendardVariable.woff2)}body{font:16px P;color:#142f27;background:#eef3f0;margin:20px}header{display:flex;align-items:center;gap:18px;flex-wrap:wrap;justify-content:center}select{font:inherit;border:1px solid #aec9bc;padding:10px;border-radius:10px}main{display:flex;gap:24px;justify-content:center;flex-wrap:wrap}figure{margin:0;max-width:100%}img{width:100%;box-shadow:0 4px 16px #183c3212}a{color:#00694e}figcaption{margin:18px 0 10px;font-weight:700}</style>
+<header><h2>가격 체크 시안 비교</h2><select aria-label="상태"></select></header><main></main>
+<script>
+const sel=document.querySelector('select')
+Object.entries({base:'결과 · 3곳',start:'탭 첫 화면',input:'가격 입력',desktop:'결과 · 1280px',low:'최저가 미만',tie:'최저가와 같음',equal:'평균과 같음',above:'평균 초과',high:'최고가 초과',two:'2곳',one:'1곳',none:'0곳','onion-input':'양파 입력',onion:'양파 결과',zero:'0원',blank:'빈칸','long-input':'긴 이름 입력 · 320px',long:'긴 이름 결과 · 320px'}).forEach(([k,t])=>sel.add(new Option(t,k)))
+sel.onchange=()=>{let k=sel.value,w=k==='desktop'?1280:k.startsWith('long')?320:390,s=w===1280?'base':k
+document.querySelector('main').innerHTML=['A','B'].map(v=>`<figure style="width:${w}px"><figcaption>${v==='A'?'A · 판단 먼저':'B · 바로 수정'}　<a href="index.html?v=${v}&s=${s}">원본 열기</a></figcaption><img src="${v}-${s}-${w}.png" alt="${v}안"></figure>`).join('')}
+sel.onchange()
+</script></html>
