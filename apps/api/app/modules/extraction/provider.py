@@ -263,7 +263,10 @@ def _usage(model: str, body: dict[str, Any]) -> Usage | None:
 
 def read_output(model: str, data: object) -> Reply:
     """Responses API 응답 본문 → 출력 문자열 + 사용량. 거부·불완전·빈 응답은 파싱 전에 실패로
-    끝내되 사용량은 실패에 담는다(그 호출도 과금된다)."""
+    끝내되 사용량은 실패에 담는다(그 호출도 과금된다).
+
+    최상위가 completed여도 안쪽 메시지가 하나라도 끝나지 않았으면 채택하지 않는다. 메시지의
+    status는 공개 문서의 필수 값이라, 없거나 모르는 값이면 최상위와 같이 upstream_error."""
     if not isinstance(data, dict):
         _fail(model, "upstream_error")
     body = cast(dict[str, Any], data)
@@ -273,12 +276,16 @@ def read_output(model: str, data: object) -> Reply:
         _fail(model, "incomplete", usage=usage)
     if status != "completed":
         _fail(model, "upstream_error", usage=usage)
+    messages = [item for item in _dicts(body.get("output")) if item.get("type") == "message"]
+    for message in messages:
+        if message.get("status") in ("incomplete", "in_progress"):
+            _fail(model, "incomplete", usage=usage)
+        if message.get("status") != "completed":
+            _fail(model, "upstream_error", usage=usage)
     texts: list[str] = []
     refused = False
-    for item in _dicts(body.get("output")):
-        if item.get("type") != "message":
-            continue
-        for part in _dicts(item.get("content")):
+    for message in messages:
+        for part in _dicts(message.get("content")):
             if part.get("type") == "refusal":
                 refused = True
             elif part.get("type") == "output_text" and isinstance(part.get("text"), str):

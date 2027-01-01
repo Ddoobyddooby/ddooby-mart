@@ -52,6 +52,7 @@ def completed(text: str, **extra: Any) -> dict[str, Any]:
             {
                 "type": "message",
                 "role": "assistant",
+                "status": "completed",
                 "content": [{"type": "output_text", "text": text}],
             },
         ],
@@ -200,7 +201,13 @@ def test_transport_errors_map_to_reason(exc: Exception, reason: str, sent: bool)
         (
             {
                 "status": "completed",
-                "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}],
+                "output": [
+                    {
+                        "type": "message",
+                        "status": "completed",
+                        "content": [{"type": "refusal", "refusal": "no"}],
+                    }
+                ],
             },
             "refusal",
         ),
@@ -210,6 +217,7 @@ def test_transport_errors_map_to_reason(exc: Exception, reason: str, sent: bool)
                 "output": [
                     {
                         "type": "message",
+                        "status": "completed",
                         "content": [
                             {"type": "output_text", "text": VALID},
                             {"type": "refusal", "refusal": "no"},
@@ -224,7 +232,11 @@ def test_transport_errors_map_to_reason(exc: Exception, reason: str, sent: bool)
             {
                 "status": "completed",
                 "output": [
-                    {"type": "message", "content": [{"type": "output_text", "text": "   "}]}
+                    {
+                        "type": "message",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": "   "}],
+                    }
                 ],
             },
             "empty_response",
@@ -248,7 +260,13 @@ def test_terminal_status_checked_before_parsing(body: object, reason: str) -> No
         (
             {
                 "status": "completed",
-                "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}],
+                "output": [
+                    {
+                        "type": "message",
+                        "status": "completed",
+                        "content": [{"type": "refusal", "refusal": "no"}],
+                    }
+                ],
             },
             "refusal",
         ),
@@ -263,6 +281,52 @@ def test_failed_reply_keeps_usage_for_settlement(body: dict[str, Any], reason: s
         ).extractor().request(images(), "m")
     assert raised.value.reason == reason
     assert raised.value.usage == Usage(10, 2) and raised.value.sent is True
+
+
+MISSING = object()
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        ("incomplete", "incomplete"),
+        ("in_progress", "incomplete"),
+        (MISSING, "upstream_error"),
+        (None, "upstream_error"),
+        ("done", "upstream_error"),
+    ],
+)
+@pytest.mark.parametrize("part", ["output_text", "refusal", "none"])
+def test_unfinished_message_in_completed_response_is_rejected(
+    status: object, reason: str, part: str
+) -> None:
+    """최상위가 completed여도 메시지가 끝나지 않았으면 안의 내용과 무관하게 채택하지 않는다.
+
+    앞에 끝난 메시지가 있어도 같다. 과금된 호출이라 사용량은 실패에 남는다(정산)."""
+    body = completed(VALID)
+    content = {
+        "output_text": [{"type": "output_text", "text": VALID}],
+        "refusal": [{"type": "refusal", "refusal": "no"}],
+        "none": [],
+    }[part]
+    message: dict[str, Any] = {"type": "message", "content": content}
+    if status is not MISSING:
+        message["status"] = status
+    body["output"].append(message)
+    capture = answer(200, body)
+    with pytest.raises(ProviderFailure) as raised:
+        capture.extractor().request(images(), "m")
+    assert raised.value.reason == reason
+    assert raised.value.usage == Usage(1234, 56) and raised.value.sent is True
+    assert len(capture.requests) == 1
+
+
+def test_finished_messages_are_joined_and_other_items_need_no_status() -> None:
+    """끝난 메시지는 지금처럼 이어 붙인다. 메시지가 아닌 항목(추론 등)의 상태는 보지 않는다."""
+    body = completed(VALID[:10])
+    body["output"][0]["status"] = "incomplete"
+    body["output"] += completed(VALID[10:])["output"]
+    assert answer(200, body).extractor().request(images(), "m") == Reply(VALID, Usage(1234, 56))
 
 
 @pytest.mark.parametrize(
@@ -308,7 +372,11 @@ def test_logs_have_no_key_response_or_image(caplog: pytest.LogCaptureFixture) ->
             {
                 "status": "completed",
                 "output": [
-                    {"type": "message", "content": [{"type": "refusal", "refusal": leaked}]}
+                    {
+                        "type": "message",
+                        "status": "completed",
+                        "content": [{"type": "refusal", "refusal": leaked}],
+                    }
                 ],
             },
         ),
