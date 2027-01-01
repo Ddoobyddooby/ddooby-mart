@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
+import { ScriptNotice } from "@/components/state/script-notice";
 import { OfflineScreen } from "@/features/offline/offline-screen";
 
 export const metadata: Metadata = { title: "오프라인", robots: { index: false } };
@@ -14,6 +15,7 @@ export default async function Page() {
     <div className="consumer">
       <div className="mx-auto min-h-dvh w-full max-w-[480px] bg-background pb-10 text-foreground shadow-sm min-[800px]:max-w-none">
         <OfflineScreen />
+        <ScriptNotice />
       </div>
     </div>
   );

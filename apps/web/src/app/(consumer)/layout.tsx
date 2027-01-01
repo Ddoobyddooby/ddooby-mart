@@ -1,5 +1,6 @@
 import { connection } from "next/server";
 import { BottomNav } from "@/components/layout/bottom-nav";
+import { ScriptNotice } from "@/components/state/script-notice";
 import { PwaSetup } from "@/features/settings/pwa-setup";
 
 /**
@@ -11,6 +12,7 @@ export default async function ConsumerLayout({ children }: Readonly<{ children: 
   return (
     <div className="consumer">
       <div className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col bg-background text-foreground shadow-sm min-[800px]:max-w-none">
+        <ScriptNotice />
         {children}
       </div>
       <BottomNav />
