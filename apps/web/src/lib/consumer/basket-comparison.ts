@@ -1,6 +1,6 @@
 /**
  * 장바구니의 마트별 총액(contract 5.22). 브라우저에서 같은 출처 프록시로 읽고, 갱신 규칙은 price-feed.ts.
- * 여기서는 응답 검사와 문구를 맡는다. **소계·합계·차액은 서버 값을 그대로 쓰고 계산하지 않는다**(PLAN 2절).
+ * 여기서는 응답 검사와 문구를 맡는다. **소계·합계·차액은 서버 값을 그대로 쓰고**(PLAN 2절), 최저와 차액은 총액과 맞는지 대조만 한다.
  */
 import type { Schema } from "@ddooby-mart/api-client";
 
@@ -33,7 +33,6 @@ const EXCLUDED: Record<LineOffer["price_type"], string> = {
 // 하나라도 어긋나면 일부만 보여 주지 않고 전체를 실패로 돌린다. 한 줄이 빠진 합계는 틀린 합계다.
 
 const STATUSES: Record<ItemStatus, true> = { OK: true, UNAVAILABLE: true, NO_QUANTITY: true };
-const isWonOrZero = (v: unknown) => v === "0" || isWon(v);
 
 function validItem(o: unknown, id: string): boolean {
   if (!isObj(o) || o.product_id !== id || !isKeyOf(STATUSES, o.status)) return false;
@@ -67,14 +66,29 @@ function validStore(o: unknown, asked: Asked): boolean {
   return priced === 0 ? o.total === null && o.oldest_observed_at === null : isWon(o.total) && isTime(o.oldest_observed_at);
 }
 
-/** "최저"와 차액은 모두 확인된 마트가 2곳 이상일 때만 있다. 부분 합계에 붙어 오면 순위로 보이므로 거부한다. */
+/**
+ * "최저"와 차액은 모두 확인된 마트가 2곳 이상일 때만 있고, 가장 낮은 총액과 맞아야 한다.
+ * 부분 합계에 붙어 오면 순위로 보이므로 거부한다.
+ */
 function validRanks(stores: Store[]): boolean {
-  const ranked = stores.filter((s) => s.complete).length > 1;
-  return (
-    stores.every((s) => (ranked && s.complete ? isWonOrZero(s.difference) && s.lowest === (s.difference === "0") : s.difference === null && !s.lowest)) &&
-    (!ranked || stores.some((s) => s.lowest))
-  );
+  const totals = stores.filter((s) => s.complete).map((s) => BigInt(s.total!));
+  if (totals.length < 2) return stores.every((s) => s.difference === null && !s.lowest);
+  const least = totals.reduce((a, b) => (b < a ? b : a));
+  return stores.every((s) => {
+    if (!s.complete) return s.difference === null && !s.lowest;
+    const difference = BigInt(s.total!) - least;
+    return s.difference === String(difference) && s.lowest === (difference === 0n);
+  });
 }
+
+/** 화면은 받은 순서대로 보여 준다. 이름과 id 순은 서버의 글자 정렬을 따라야 알 수 있어 보지 않는다. */
+const validOrder = (stores: Store[]) =>
+  stores.every((b, n) => {
+    const a = stores[n - 1];
+    if (!a) return true;
+    if (a.complete !== b.complete) return a.complete;
+    return a.complete ? BigInt(a.total!) <= BigInt(b.total!) : a.priced_count >= b.priced_count;
+  });
 
 export function parseComparison(data: unknown, asked: Asked): { page: Comparison; ttl: number } | null {
   if (!isObj(data) || !isTime(data.as_of) || !isTimeOrNull(data.refresh_at) || !isCount(data.stores_without_prices, 0)) return null;
@@ -82,7 +96,7 @@ export function parseComparison(data: unknown, asked: Asked): { page: Comparison
   if (data.item_count !== asked.length || !Array.isArray(items) || items.length !== asked.length || !Array.isArray(stores)) return null;
   if (!items.every((o, n) => validItem(o, asked[n]!.product_id)) || !stores.every((s) => validStore(s, asked))) return null;
   const page = data as Comparison;
-  if (!validRanks(page.stores)) return null;
+  if (!validRanks(page.stores) || !validOrder(page.stores)) return null;
   // 현재 가격이 있는데 언제까지 보여도 되는지 모르면 믿지 않는다
   if (page.refresh_at === null) {
     return page.stores.some((s) => s.lines.some((l) => l.price !== null || l.offers.length > 0)) ? null : { page, ttl: Infinity };
