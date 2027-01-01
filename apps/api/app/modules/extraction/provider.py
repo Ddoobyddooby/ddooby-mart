@@ -265,8 +265,9 @@ def read_output(model: str, data: object) -> Reply:
     """Responses API 응답 본문 → 출력 문자열 + 사용량. 거부·불완전·빈 응답은 파싱 전에 실패로
     끝내되 사용량은 실패에 담는다(그 호출도 과금된다).
 
-    최상위가 completed여도 안쪽 메시지가 하나라도 끝나지 않았으면 채택하지 않는다. 메시지의
-    status는 공개 문서의 필수 값이라, 없거나 모르는 값이면 최상위와 같이 upstream_error."""
+    최상위가 completed여도 안쪽 메시지가 하나라도 끝나지 않았으면 채택하지 않는다. 판정은 메시지
+    순서와 무관하다: 미완료 → 거부 → 끝났는지 모름(status가 없거나 모르는 값, API 명세로는 필수)
+    → 빈 응답. 거부를 먼저 보는 이유는 upstream_error면 재시도로 과금이 되풀이되기 때문이다."""
     if not isinstance(data, dict):
         _fail(model, "upstream_error")
     body = cast(dict[str, Any], data)
@@ -277,11 +278,14 @@ def read_output(model: str, data: object) -> Reply:
     if status != "completed":
         _fail(model, "upstream_error", usage=usage)
     messages = [item for item in _dicts(body.get("output")) if item.get("type") == "message"]
-    for message in messages:
-        if message.get("status") in ("incomplete", "in_progress"):
-            _fail(model, "incomplete", usage=usage)
-        if message.get("status") != "completed":
-            _fail(model, "upstream_error", usage=usage)
+    states = [message.get("status") for message in messages]
+    if any(state in ("incomplete", "in_progress") for state in states):
+        _fail(model, "incomplete", usage=usage)
+    unclear = [state for state in states if state != "completed"]
+    if unclear:
+        # 받은 값은 적지 않는다(응답 내용을 로그에 남기지 않는 규칙)
+        kind = "missing" if None in unclear else "unknown"
+        logger.warning("ai_message_status_invalid model=%s kind=%s", model, kind)
     texts: list[str] = []
     refused = False
     for message in messages:
@@ -292,6 +296,8 @@ def read_output(model: str, data: object) -> Reply:
                 texts.append(part["text"])
     if refused:
         _fail(model, "refusal", usage=usage)
+    if unclear:
+        _fail(model, "upstream_error", usage=usage)
     text = "".join(texts)
     if not text.strip():
         _fail(model, "empty_response", usage=usage)

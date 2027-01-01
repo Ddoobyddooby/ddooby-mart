@@ -909,10 +909,10 @@ OpenAI 요청(`POST https://api.openai.com/v1/responses`):
 | 시간 초과(연결·읽기) | `timeout` |
 | HTTP 429 | `rate_limit` |
 | HTTP 401·403 | `auth_error` |
-| HTTP 그 밖(5xx·400 등), 본문이 JSON 아님, `status`가 `completed`·`incomplete` 밖. 최상위는 `completed`인데 안쪽 메시지(`output[]`의 `type: message`)의 `status`가 없거나 모르는 값 | `upstream_error` |
+| HTTP 그 밖(5xx·400 등), 본문이 JSON 아님, `status`가 `completed`·`incomplete` 밖. 최상위는 `completed`인데 안쪽 메시지(`output[]`의 `type: message`)의 `status`가 없거나(null 포함) 모르는 값이고 거부가 없음 — 로그에 `ai_message_status_invalid`와 종류(`missing`·`unknown`)만 더 남긴다 | `upstream_error` |
 | 연결 실패·송신 뒤 끊김(과금 여부 알 수 없음 — T14 정산) | `network_error` |
-| `status: incomplete`(출력 한도 등) — 안에 유효해 보이는 JSON이 있어도 채택하지 않음. 최상위는 `completed`인데 안쪽 메시지가 하나라도 `incomplete`·`in_progress`일 때도 같다(거부·빈 응답보다 먼저 본다) | `incomplete` |
-| 메시지에 `refusal`이 있음(글이 같이 있어도) | `refusal` |
+| `status: incomplete`(출력 한도 등) — 안에 유효해 보이는 JSON이 있어도 채택하지 않음. 최상위는 `completed`인데 안쪽 메시지가 하나라도 `incomplete`·`in_progress`일 때도 같다(메시지 순서와 무관하게 가장 먼저 본다) | `incomplete` |
+| 메시지에 `refusal`이 있음(글이 같이 있거나 안쪽 `status`가 없거나 모르는 값이어도. 재시도로 과금이 되풀이되지 않게) | `refusal` |
 | `output_text`가 없거나 공백 | `empty_response` |
 
 서비스가 더하는 사유: `invalid_structure`(5.7.3 구조 오류, 대체까지 실패), `no_items`(구조는 맞고 품목 0개), `save_failed`(후보 저장 실패).

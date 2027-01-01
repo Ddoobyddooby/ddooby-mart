@@ -286,39 +286,86 @@ def test_failed_reply_keeps_usage_for_settlement(body: dict[str, Any], reason: s
 MISSING = object()
 
 
-@pytest.mark.parametrize(
-    ("status", "reason"),
-    [
-        ("incomplete", "incomplete"),
-        ("in_progress", "incomplete"),
-        (MISSING, "upstream_error"),
-        (None, "upstream_error"),
-        ("done", "upstream_error"),
-    ],
-)
-@pytest.mark.parametrize("part", ["output_text", "refusal", "none"])
-def test_unfinished_message_in_completed_response_is_rejected(
-    status: object, reason: str, part: str
-) -> None:
-    """최상위가 completed여도 메시지가 끝나지 않았으면 안의 내용과 무관하게 채택하지 않는다.
-
-    앞에 끝난 메시지가 있어도 같다. 과금된 호출이라 사용량은 실패에 남는다(정산)."""
-    body = completed(VALID)
+def message(status: object, part: str) -> dict[str, Any]:
     content = {
         "output_text": [{"type": "output_text", "text": VALID}],
         "refusal": [{"type": "refusal", "refusal": "no"}],
         "none": [],
     }[part]
-    message: dict[str, Any] = {"type": "message", "content": content}
-    if status is not MISSING:
-        message["status"] = status
-    body["output"].append(message)
+    item: dict[str, Any] = {"type": "message", "content": content}
+    return item if status is MISSING else {**item, "status": status}
+
+
+@pytest.mark.parametrize("part", ["output_text", "refusal", "none"])
+@pytest.mark.parametrize("status", ["incomplete", "in_progress", MISSING, None, "done"])
+def test_unfinished_message_in_completed_response_is_rejected(status: object, part: str) -> None:
+    """최상위가 completed여도 메시지가 끝나지 않았으면 채택하지 않는다.
+
+    끝났는지 알 수 없는 메시지(없음·null·모르는 값)의 거부는 refusal이다. upstream_error로 두면
+    재시도할 수 있어 같은 거부에 과금이 되풀이된다.
+
+    앞에 끝난 메시지가 있어도 같다. 과금된 호출이라 사용량은 실패에 남는다(정산)."""
+    if status in ("incomplete", "in_progress"):
+        reason = "incomplete"
+    else:
+        reason = "refusal" if part == "refusal" else "upstream_error"
+    body = completed(VALID)
+    body["output"].append(message(status, part))
     capture = answer(200, body)
     with pytest.raises(ProviderFailure) as raised:
         capture.extractor().request(images(), "m")
     assert raised.value.reason == reason
     assert raised.value.usage == Usage(1234, 56) and raised.value.sent is True
     assert len(capture.requests) == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("pair", "reason"),
+    [
+        ((message(MISSING, "output_text"), message("incomplete", "output_text")), "incomplete"),
+        ((message("done", "refusal"), message("in_progress", "none")), "incomplete"),
+        ((message(MISSING, "output_text"), message("completed", "refusal")), "refusal"),
+        ((message(None, "output_text"), message(MISSING, "refusal")), "refusal"),
+        ((message(MISSING, "output_text"), message("completed", "output_text")), "upstream_error"),
+    ],
+)
+def test_message_order_does_not_change_reason(
+    pair: tuple[dict[str, Any], dict[str, Any]], reason: str, reverse: bool
+) -> None:
+    body = {"status": "completed", "output": list(reversed(pair)) if reverse else list(pair)}
+    with pytest.raises(ProviderFailure) as raised:
+        answer(200, body).extractor().request(images(), "m")
+    assert raised.value.reason == reason
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"), [(MISSING, "missing"), (None, "missing"), (f"odd {KEY}", "unknown")]
+)
+@pytest.mark.parametrize("part", ["output_text", "refusal"])
+def test_log_tells_missing_message_status_apart(
+    caplog: pytest.LogCaptureFixture, status: object, kind: str, part: str
+) -> None:
+    """다른 upstream_error와 구분할 종류만 남긴다. 받은 값과 내용은 적지 않는다."""
+    body = {"status": "completed", "output": [message(status, part)]}
+    with pytest.raises(ProviderFailure):
+        answer(200, body).extractor().request(images(), "m")
+    assert f"ai_message_status_invalid model=m kind={kind}" in caplog.text
+    assert KEY not in caplog.text and "product_name" not in caplog.text
+
+
+def test_other_upstream_errors_do_not_log_message_status(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    bodies: list[dict[str, Any]] = [
+        {"output": []},
+        {"status": "failed", "output": [message(MISSING, "none")]},
+    ]
+    for body in bodies:
+        with pytest.raises(ProviderFailure):
+            answer(200, body).extractor().request(images(), "m")
+    assert "reason=upstream_error" in caplog.text
+    assert "ai_message_status_invalid" not in caplog.text
 
 
 def test_finished_messages_are_joined_and_other_items_need_no_status() -> None:
