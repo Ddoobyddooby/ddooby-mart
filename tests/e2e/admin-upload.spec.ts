@@ -1,5 +1,7 @@
 /** 수집 사진을 올리다 끊기거나 화면을 떠나도 이어서 끝낼 수 있는지, 못 올릴 파일과 취소한 수집을 어떻게 다루는지 본다. */
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { Browser, Page, Route } from "@playwright/test";
 
@@ -13,9 +15,17 @@ const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const DONE = "확인 완료";
 const PICK_OTHER = "다른 사진 고르기";
 
-type Photo = { name: string; mimeType: string; buffer: Buffer };
+/** 고를 파일의 경로와 내용. 형식은 브라우저가 확장자로 정한다 */
+type Photo = { path: string; buffer: Buffer };
 type CollectionType = "전단지" | "영수증" | "가격표";
 type Collection = { id: string; store_name: string; status: string; images: { id: string; position: number; sha256: string | null }[] };
+
+/** 사진을 파일로 만든다. 내용을 그대로 넘기면 큰 사진을 브라우저로 옮기는 데 오래 걸린다. 폴더는 실행이 끝나면 지워진다. */
+function savePhoto(name: string, buffer: Buffer): Photo {
+  const path = join(stack.runDir, `${uniqueId()}-${name}`);
+  writeFileSync(path, buffer);
+  return { path, buffer };
+}
 
 /** 테스트가 그린 PNG. 부를 때마다 내용이 달라 중복 사진으로 거부되지 않는다. */
 async function drawPhotos(browser: Browser, count: number): Promise<Photo[]> {
@@ -23,7 +33,7 @@ async function drawPhotos(browser: Browser, count: number): Promise<Photo[]> {
   const photos: Photo[] = [];
   for (let i = 1; i <= count; i++) {
     await page.setContent(`<body style="font:24px sans-serif">시험용 합성 사진 ${i} ${uniqueId()}</body>`);
-    photos.push({ name: `photo-${i}.png`, mimeType: "image/png", buffer: await page.screenshot() });
+    photos.push(savePhoto(`photo-${i}.png`, await page.screenshot()));
   }
   await page.close();
   return photos;
@@ -39,7 +49,7 @@ async function prepare(page: Page, type: CollectionType, photos: Photo[]) {
   // 스크립트가 붙기 전의 클릭은 파일 선택 창을 열지 못한다. 열릴 때까지만 다시 누른다
   await expect(async () => {
     const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 1_000 }), page.getByRole("button", { name: "사진 고르기" }).click({ timeout: 1_000 })]);
-    await chooser.setFiles(photos);
+    await chooser.setFiles(photos.map((photo) => photo.path));
   }).toPass({ timeout: 15_000 });
   await expect(page.getByRole("list", { name: "고른 사진" }).getByRole("listitem")).toHaveCount(photos.length);
   await page.getByRole("radio", { name: new RegExp(`^${type}`) }).check();
@@ -53,7 +63,7 @@ const summary = (page: Page, text: string) => expect(page.getByText(text, { exac
 
 async function pickFor(page: Page, position: number, button: "사진 고르기" | typeof PICK_OTHER, photo: Photo) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), slot(page, position).getByRole("button", { name: button }).click()]);
-  await chooser.setFiles(photo);
+  await chooser.setFiles(photo.path);
 }
 
 async function collectionId(page: Page): Promise<string> {
@@ -250,11 +260,11 @@ test("가격표를 올리다 새로 고치거나 화면을 떠나도 돌아와 �
 
 test("못 올릴 파일은 이유를 알리고 나머지 사진은 올라간다", async ({ adminPage: page, browser }) => {
   const [good, other, third] = (await drawPhotos(browser, 3)) as [Photo, Photo, Photo];
-  const gif = { name: "moving.gif", mimeType: "image/gif", buffer: Buffer.from("GIF89a") };
-  const huge = { name: "huge.png", mimeType: "image/png", buffer: Buffer.alloc(MAX_FILE_BYTES + 1) };
+  const gif = savePhoto("moving.gif", Buffer.from("GIF89a"));
+  const huge = savePhoto("huge.png", Buffer.alloc(MAX_FILE_BYTES + 1));
   // 이름과 형식은 PNG지만 속은 아닌 것, 중간에 잘린 것. 화면은 모르고 서버가 가려낸다
-  const disguised = { ...gif, name: "disguised.png", mimeType: "image/png" };
-  const broken = { ...other, name: "broken.png", buffer: other.buffer.subarray(0, other.buffer.length / 2) };
+  const disguised = savePhoto("disguised.png", gif.buffer);
+  const broken = savePhoto("broken.png", other.buffer.subarray(0, other.buffer.length / 2));
   const store = await prepare(page, "영수증", [gif, good, huge, disguised, broken]);
 
   await test.step("고를 때 아는 문제는 그 자리에서 알리고, 빼기 전에는 올리지 않는다", async () => {
