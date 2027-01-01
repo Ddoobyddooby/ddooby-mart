@@ -158,7 +158,7 @@ class Workspace:
         """링크·중첩 .git 검사 → 배타 잠금. 다른 실행이 잡고 있으면 바로 실패한다."""
         scan_tree(self.root)
         path = self.root / ".lock"
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | _NOFOLLOW, FILE_MODE)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | _NOFOLLOW | _BINARY, FILE_MODE)
         try:
             try:
                 _lock(fd)
@@ -170,6 +170,8 @@ class Workspace:
 
 
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+# Windows는 이 값이 없으면 \n을 \r\n으로 바꿔 써서 사진이 깨진다
+_BINARY = getattr(os, "O_BINARY", 0)
 
 
 def _lock(fd: int) -> None:
@@ -221,7 +223,7 @@ def write_all(fd: int, data: bytes) -> None:
 
 def write_new(path: Path, data: bytes) -> None:
     """새 파일만(있으면 FileExistsError). 0600. 실패하면 쓰다 만 파일을 지운다."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW, FILE_MODE)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, FILE_MODE)
     try:
         write_all(fd, data)
     except BaseException:
@@ -245,7 +247,7 @@ def write_replace(path: Path, data: bytes) -> None:
 def append_line(path: Path, line: bytes) -> None:
     """한 줄 추가하고 디스크까지 내린다. 파일을 새로 만들었으면 상위 폴더도 동기화한다."""
     created = not path.exists()
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW, FILE_MODE)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | _NOFOLLOW | _BINARY, FILE_MODE)
     try:
         write_all(fd, line)
     finally:

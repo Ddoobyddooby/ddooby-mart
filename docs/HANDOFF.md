@@ -34,7 +34,7 @@
    - `apps/web`에서 `pnpm exec next start -H 127.0.0.1 -p 3000`
 7. `http://127.0.0.1:8000/health/ready`가 200인지, 홈·`/favorites`·`/admin/login`이 열리는지, 지역 1개와 카테고리 8개가 있는지 확인한다. 이어서 사용자가 관리자 로그인과 인증 앱 등록을 마친다.
 
-이 순서를 처음부터 끝까지 새 PC에서 실행해 본 적은 없다. Windows의 현재 버전 동작도 미확인이다. 막히면 원인을 확인해 DEVELOPMENT에 반영한다.
+2027-01-01 Windows 11 PC에서 claude-main이 이 순서를 마쳤다(관리자 생성과 인증 앱 등록 포함). Windows에서 다른 점은 [DEVELOPMENT 2.1절](DEVELOPMENT.md)에 있다.
 
 ### 다음 행동
 

@@ -1,6 +1,6 @@
 # 개발 환경과 실행 명령 (T01)
 
-> 상태: 2026-12-10 T01에서 macOS(arm64)로 실제 실행해 확인. Windows는 미확인.
+> 상태: 2026-12-10 T01에서 macOS(arm64)로 실제 실행해 확인. Windows 11은 2027-01-01에 준비 순서를 확인했다(2.1절).
 > 근거 계획: [PLAN 5절](PLAN.md). 이 문서가 "확정 명령"의 기준이다.
 
 ## 1. 필요한 도구
@@ -29,6 +29,45 @@ AI 추출(T13)을 로컬에서 눌러 보려면 `apps/api/.env`에 `AI_PROVIDER=
 
 참고 시세 수집(T18)을 로컬에서 눌러 보려면 `apps/api/.env`에 `REFERENCE_PROVIDER=mock`을 명시한다(비우면 꺼짐 — 수집 요청이 503 `REFERENCE_UNAVAILABLE`). `live`는 `KAMIS_API_KEY`·`KAMIS_API_ID`·`KCA_API_KEY`와 사용자 승인이 있을 때만 쓴다. 실호출로 확인하지 못한 항목은 [contract 5.11.5](api/contract.md)에 있다.
 `apps/api/.env`의 `DATABASE_URL`은 API 로그인 역할을 먼저 만들어야 쓸 수 있다(3절 "DB 스키마·역할"). 만들기 전에는 `/health/ready`가 503이다.
+
+### 2.1 Windows 11에서 준비하기 (2027-01-01 확인)
+
+명령은 PowerShell에서 실행한다. 관리자 승인 창은 제한 시간이 지나면 취소로 처리되므로, 설치는 **터미널(관리자)** 를 직접 열어 하는 편이 확실하다.
+
+1. 도구 설치. `OpenJS.NodeJS.LTS`는 24가 아니므로 쓰지 않는다
+   ```powershell
+   winget install --id OpenJS.NodeJS.24 -e --source winget
+   winget install --id astral-sh.uv -e --source winget
+   ```
+2. WSL2와 Docker Desktop. 설치한 뒤 시작 메뉴의 **다시 시작**으로 재부팅하고 Docker Desktop을 실행해 약관에 동의한다(Docker 로그인은 필요 없다)
+   ```powershell
+   winget install --id Microsoft.WSL -e --source winget --installer-type wix --force
+   dism /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart
+   winget install --id Docker.DockerDesktop -e --source winget
+   ```
+   `wsl --status`가 `REGDB_E_CLASSNOTREG`로 실패하면 스토어 앱만 있고 본체가 없는 상태다. 위 첫 줄의 `--installer-type wix`(MSI)로 해결했다. 이 옵션을 빼면 이미 설치된 스토어 앱을 다시 설치하려다 실패한다
+3. 새 터미널을 열고 pnpm을 켠다. Node가 `Program Files`에 있어 사용자 폴더에 설치한다
+   ```powershell
+   corepack enable --install-directory "$env:APPDATA\npm" pnpm
+   pnpm.cmd install
+   pnpm.cmd api:sync
+   pnpm.cmd db:start
+   ```
+4. API 로그인 역할(3절 "DB 스키마·역할") → 환경 파일(위) → 관리자 계정(3절 "관리자 인증") 순서로 만든다. 3절의 `bash` 예시 중 아래 둘은 PowerShell에서 그대로 실행되지 않는다
+   - 역할 만들기: 대화형 방법(`docker exec -it ...` 뒤 `\password`)을 쓴다. 비대화형 예시의 `< 파일`과 줄 끝 `\`는 PowerShell 문법이 아니다
+   - `INTERNAL_API_KEY`: PowerShell에는 `openssl`이 없을 수 있다. 대신 아래 명령을 쓴다
+     ```powershell
+     node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+     ```
+
+알아 둘 점:
+
+- **PowerShell에서는 `pnpm.cmd`를 쓴다.** Git Bash에서는 `pnpm`도 된다. 다만 Git Bash의 `PATH`에 `$APPDATA/npm`처럼 `C:\...` 형식 경로를 직접 넣으면 `Cannot find module ...corepack\dist\pnpm.js`로 실패한다. `$(cygpath -u "$APPDATA")/npm`으로 바꿔 넣는다
+- **`supabase_vector_ddooby-mart`가 재시작을 반복한다.** 로그 수집 컨테이너가 Docker에 접근하지 못해서다. DB·Auth·Storage 동작과 `db:start`의 종료 코드에는 영향이 없었다
+- **텍스트 파일은 인코딩을 적는다.** 한글 Windows의 기본 인코딩은 cp949라 `read_text()`·`write_text()`에 `encoding="utf-8"`이 없으면 macOS·CI에서 통과한 코드가 깨진다
+- **`os.open`에는 `O_BINARY`를 더한다.** 없으면 `\n`이 `\r\n`으로 바뀌어 사진 같은 이진 파일이 깨진다(T20 평가 도구에서 발견해 고쳤다)
+- **하위 프로세스에 환경변수를 골라 넘길 때 `SYSTEMROOT`를 남긴다.** 없으면 소켓을 초기화하지 못한다(`WinError 10106`)
+- **실제 자료가 있는 로컬 DB에서는 DB 테스트를 돌리지 않는다.** 공유 DB를 쓰므로 별도 Supabase(다른 프로젝트 이름·포트)를 띄워 실행한다
 
 ## 3. 루트 명령 — 확인 결과
 
@@ -384,7 +423,7 @@ test("수집을 올린다", async ({ adminPage, shop }) => {
 
 ## 6. 미확인
 
-- Windows에서의 설치·실행 (Docker Desktop, corepack, uv)
+- Windows에서의 브라우저 테스트(`pnpm test:e2e`)
 - 앱이 생긴 뒤의 lint/typecheck/test/build 실제 검사: apps/web은 T02에서 확인, apps/api는 T03
 - 원격(Preview/Production) Supabase · Vercel · Render 연결
 - 운영 Supabase의 JWT 서명 키(비대칭 키 전환 여부), `SUPABASE_JWT_ISSUER` 값, 공개 가입 끔·비밀번호 정책 적용(T05는 로컬 `config.jsonc`만 바꿨다)

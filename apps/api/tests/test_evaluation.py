@@ -191,7 +191,7 @@ def factory(mock: DocumentExtractor):
 def ledger_lines(ws: Workspace) -> list[dict[str, Any]]:
     if not ws.ledger_path.exists():
         return []
-    return [json.loads(line) for line in ws.ledger_path.read_text().splitlines()]
+    return [json.loads(line) for line in ws.ledger_path.read_text(encoding="utf-8").splitlines()]
 
 
 def call_lines(ws: Workspace) -> list[dict[str, Any]]:
@@ -199,7 +199,7 @@ def call_lines(ws: Workspace) -> list[dict[str, Any]]:
 
 
 def result_of(ws: Workspace, case_id: str, model: str = MODEL) -> dict[str, Any]:
-    return json.loads(ws.run_path(model, case_id).read_text())
+    return json.loads(ws.run_path(model, case_id).read_text(encoding="utf-8"))
 
 
 def load(ws: Workspace, case_id: str) -> cases.Case:
@@ -207,8 +207,8 @@ def load(ws: Workspace, case_id: str) -> cases.Case:
 
 
 def drop_last_lines(ws: Workspace, count: int) -> None:
-    lines = ws.ledger_path.read_text().splitlines(keepends=True)
-    ws.ledger_path.write_text("".join(lines[:-count]))
+    lines = ws.ledger_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    ws.ledger_path.write_text("".join(lines[:-count]), encoding="utf-8")
 
 
 # ═════════════════════════════ 평가 폴더 ═════════════════════════════
@@ -221,7 +221,7 @@ def test_git_folder_is_refused(tmp_path: Path, marker: str) -> None:
     if marker == "dir":
         (repo / ".git").mkdir()
     else:
-        (repo / ".git").write_text("gitdir: elsewhere\n")
+        (repo / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
     for target in (repo, repo / "deep" / "eval"):
         with pytest.raises(EvalError, match="Git"):
             Workspace.open(target)
@@ -313,6 +313,19 @@ def test_nested_git_inside_is_refused(ws: Workspace) -> None:
 
 
 # ── 3번: 끝까지 쓰기 ──
+
+
+def test_bytes_are_written_as_is(ws: Workspace) -> None:
+    """Windows가 줄바꿈 바이트를 바꾸면 사진이 깨지고 장부의 해시와 어긋난다."""
+    data = b"\xff\xd8\n\r\n\x1a\x00\xff\xd9\n"
+    for name, write in (
+        ("new", workspace_module.write_new),
+        ("replace", workspace_module.write_replace),
+        ("append", workspace_module.append_line),
+    ):
+        path = ws.root / name
+        write(path, data)
+        assert path.read_bytes() == data, name
 
 
 def test_partial_writes_are_completed(ws: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -435,7 +448,7 @@ def test_check_rejects_tampered_image_and_metadata(ws: Workspace) -> None:
     folder = make_case(ws, "img")
     (folder / "image-1.jpg").write_bytes(b"changed")
     folder = make_case(ws, "meta")
-    info = json.loads((folder / "case.json").read_text())
+    info = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     info["images"][0]["sha256"] = cases.sha256(b"changed")
     (folder / "case.json").write_bytes(dump_json(info))
     _, errors = cases.check(ws, ["img", "meta"])
@@ -452,7 +465,9 @@ def test_cli_check_output_has_no_raw_values(
 
 
 def write_truth(ws: Workspace, case_id: str, truth: dict[str, Any]) -> None:
-    (ws.case_dir(case_id) / "truth.json").write_text(json.dumps(truth, ensure_ascii=False))
+    (ws.case_dir(case_id) / "truth.json").write_text(
+        json.dumps(truth, ensure_ascii=False), encoding="utf-8"
+    )
 
 
 def test_omitted_optional_keys_are_null(ws: Workspace) -> None:
@@ -557,7 +572,7 @@ def test_rights_must_fit_type_in_ledger_and_case(ws: Workspace) -> None:
             },
         )
     folder = make_case(ws, "f2", kind="FLYER")
-    info = json.loads((folder / "case.json").read_text())
+    info = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     info["rights"] = "own_receipt"
     (folder / "case.json").write_bytes(dump_json(info))
     assert "내보내기 기록과 다르다" in cases.check(ws, ["f2"])[1][0]
@@ -569,7 +584,7 @@ def test_hand_made_case_without_export_is_refused(ws: Workspace) -> None:
     folder = ws.case_dir("fake")
     shutil.copytree(ws.case_dir("c1"), folder)
     (folder / "image-1.jpg").write_bytes(b"not a jpeg")
-    info = json.loads((folder / "case.json").read_text())
+    info = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     info |= {"case_id": "fake"}
     info["images"][0]["sha256"] = cases.sha256(b"not a jpeg")
     (folder / "case.json").write_bytes(dump_json(info))
@@ -587,7 +602,7 @@ def test_same_image_cannot_be_registered_twice(ws: Workspace) -> None:
 
 def test_more_than_one_image_is_refused(ws: Workspace) -> None:
     folder = make_case(ws, "c1")
-    info = json.loads((folder / "case.json").read_text())
+    info = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     info["images"].append({**info["images"][0], "position": 2, "file": "image-2.jpg"})
     (folder / "case.json").write_bytes(dump_json(info))
     assert "case.json 오류 (images:too_long)" in cases.check(ws, ["c1"])[1][0]
@@ -904,10 +919,10 @@ def test_lost_ledger_blocks_send_and_score(ws: Workspace, damage: str) -> None:
 def test_lost_ledger_lines_block_send_and_score(ws: Workspace, drop: int, message: str) -> None:
     sent_one(ws)
     # init·export는 두고 c1의 정산(1) 또는 예약·정산(2)을 온전한 줄 단위로 없앤다
-    lines = ws.ledger_path.read_text().splitlines(keepends=True)
+    lines = ws.ledger_path.read_text(encoding="utf-8").splitlines(keepends=True)
     kept = [x for x in lines if '"export"' in x or '"init"' in x]
     calls = [x for x in lines if '"export"' not in x and '"init"' not in x]
-    ws.ledger_path.write_text("".join(kept[:2] + calls[: 2 - drop] + kept[2:]))
+    ws.ledger_path.write_text("".join(kept[:2] + calls[: 2 - drop] + kept[2:]), encoding="utf-8")
     mock = MockExtractor([extracted(item())])
     with pytest.raises(EvalError, match=message):
         runner.run(ws, MODEL, ["c2"], True, factory(mock))
@@ -934,8 +949,10 @@ def test_lost_unknown_reserve_line_blocks_resend(ws: Workspace) -> None:
 def test_max_settlement_must_equal_reservation(ws: Workspace) -> None:
     make_case(ws, "c1")
     runner.run(ws, MODEL, [], True, factory(MockExtractor([MockFailure("timeout")])))
-    text = ws.ledger_path.read_text()
-    ws.ledger_path.write_text(text.replace(f'"cost_micro": {MAX}', '"cost_micro": 0'))
+    text = ws.ledger_path.read_text(encoding="utf-8")
+    ws.ledger_path.write_text(
+        text.replace(f'"cost_micro": {MAX}', '"cost_micro": 0'), encoding="utf-8"
+    )
     with pytest.raises(EvalError, match="손상"):
         runner.run(ws, MODEL, [], False, never)
 
@@ -951,7 +968,7 @@ def test_max_settlement_must_equal_reservation(ws: Workspace) -> None:
 )
 def test_corrupt_ledger_sends_nothing(ws: Workspace, line: str) -> None:
     make_case(ws, "c1")
-    with ws.ledger_path.open("a") as f:
+    with ws.ledger_path.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
     mock = MockExtractor([])
     with pytest.raises(EvalError, match="손상"):
@@ -961,18 +978,20 @@ def test_corrupt_ledger_sends_nothing(ws: Workspace, line: str) -> None:
 
 def test_unterminated_or_initless_ledger_is_corrupt(ws: Workspace) -> None:
     make_case(ws, "c1")
-    text = ws.ledger_path.read_text()
-    ws.ledger_path.write_text(text.rstrip("\n"))  # 끊긴 줄
+    text = ws.ledger_path.read_text(encoding="utf-8")
+    ws.ledger_path.write_text(text.rstrip("\n"), encoding="utf-8")  # 끊긴 줄
     with pytest.raises(EvalError, match="손상"):
         ledger.read_ledger(ws)
-    ws.ledger_path.write_text("".join(text.splitlines(keepends=True)[1:]))  # init 없음
+    ws.ledger_path.write_text(
+        "".join(text.splitlines(keepends=True)[1:]), encoding="utf-8"
+    )  # init 없음
     with pytest.raises(EvalError, match="손상"):
         ledger.read_ledger(ws)
 
 
 def test_double_settlement_is_corruption(ws: Workspace) -> None:
     spent(ws, 1)
-    with ws.ledger_path.open("a") as f:
+    with ws.ledger_path.open("a", encoding="utf-8") as f:
         f.write(json.dumps({"type": "release", "call_id": "old-gpt-6-luna-old"}) + "\n")
     with pytest.raises(EvalError, match="손상"):
         ledger.read_ledger(ws)
@@ -1007,7 +1026,7 @@ def test_copied_result_is_not_counted(ws: Workspace) -> None:
 def test_leftover_temp_result_is_cleaned(ws: Workspace) -> None:
     sent_one(ws)
     temp = ws.run_path(MODEL, "c1").with_name(".c1.json.dead.tmp")
-    temp.write_text("half")
+    temp.write_text("half", encoding="utf-8")
     scoring.score(ws)
     assert not temp.exists()
 
@@ -1250,7 +1269,7 @@ def test_score_is_byte_identical_and_summary_has_no_raw(ws: Workspace) -> None:
 def test_truth_changed_after_run_and_between_models(ws: Workspace) -> None:
     make_case(ws, "c1")
     run_with(ws, extracted(item()))
-    truth = json.loads((ws.case_dir("c1") / "truth.json").read_text())
+    truth = json.loads((ws.case_dir("c1") / "truth.json").read_text(encoding="utf-8"))
     truth["items"][0]["sale_price"] = 1
     (ws.case_dir("c1") / "truth.json").write_bytes(dump_json(truth))
     summary = scoring.score(ws).summary
@@ -1295,7 +1314,7 @@ def test_unknown_file_names_are_not_echoed(
     make_case(ws, "c1")
     run_with(ws, extracted(item()))
     stray = ws.run_path(MODEL, "c1").with_name(f"{SECRET_NAME}.json")
-    stray.write_text("{}")
+    stray.write_text("{}", encoding="utf-8")
     assert evaluate_extraction.main(["--dir", str(ws.root), "score"]) == 1
     captured = capsys.readouterr()
     assert SECRET_NAME not in captured.out + captured.err

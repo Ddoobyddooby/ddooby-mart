@@ -33,6 +33,8 @@ def _export_in_new_process(cwd: Path, extra_env: dict[str, str]) -> tuple[int, s
     # `pnpm api:openapi`처럼 파일로 쓰고 바이트를 비교한다(stdout 텍스트 변환의 영향 없음).
     out = cwd / "out" / "openapi.json"
     env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(API_ROOT), **extra_env}
+    if "SYSTEMROOT" in os.environ:  # Windows는 이 값이 없으면 소켓(asyncio)을 초기화하지 못한다
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     result = subprocess.run(
         [sys.executable, "-m", "app.cli.export_openapi", "--output", str(out)],
         cwd=cwd,
