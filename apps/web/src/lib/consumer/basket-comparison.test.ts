@@ -36,6 +36,8 @@ describe("정상 응답을 거부하지 않는다", () => {
   it.each<[string, Partial<Comparison>]>([
     ["2곳·부분·없음", {}],
     ["공동 최저", { stores: [store("가"), store("나")] }],
+    ["공동 최저와 더 비싼 곳", { stores: [store("가"), store("나"), store("다", { total: "10000", lowest: false, difference: "1230" }), partial("라")] }],
+    ["최저보다 싼 부분 합계", { stores: [store("가"), store("나"), partial("다"), partial("라")] }],
     ["1곳", { stores: [store("가", single), partial("다")] }],
     ["0곳", { stores: [partial("다")] }],
     ["가격이 하나도 없음", { stores: [], refresh_at: null, stores_without_prices: 4 }],
@@ -69,6 +71,17 @@ it.each<[string, (b: Comparison) => void]>([
   ["부분 합계에 차액", (b) => (b.stores[2]!.difference = "0")],
   ["가격이 없는데 0원", (b) => (b.stores[3]!.total = "0")],
   ["최저인데 차액이 있음", (b) => (b.stores[0]!.difference = "10")],
+  ["비싼 마트가 최저", (b) => {
+    Object.assign(b.stores[0]!, { total: "9500" });
+    Object.assign(b.stores[1]!, { total: "8770" });
+  }],
+  ["비싼 마트도 공동 최저", (b) => Object.assign(b.stores[1]!, { lowest: true, difference: "0" })],
+  ["공동 최저인데 한 곳만 표시", (b) => Object.assign(b.stores[1]!, { total: "8770" })],
+  ["차액이 틀림", (b) => (b.stores[1]!.difference = "729")],
+  ["최저가 없음", (b) => Object.assign(b.stores[0]!, { lowest: false, difference: "1" })],
+  ["총액이 높은 마트가 앞", (b) => b.stores.splice(0, 2, b.stores[1]!, b.stores[0]!)],
+  ["부분 합계 마트가 앞", (b) => b.stores.unshift(...b.stores.splice(2, 1))],
+  ["확인된 상품이 적은 마트가 앞", (b) => b.stores.splice(2, 2, b.stores[3]!, b.stores[2]!)],
   ["1곳인데 최저", (b) => (b.stores = [b.stores[0]!])],
   ["합계가 숫자가 아님", (b) => (b.stores[0]!.total = "8,770")],
   ["조건을 읽을 수 없는 회원가", (b) => (b.stores[0]!.lines[0]!.offers = [offer({ conditions: terms })])],
