@@ -2,7 +2,7 @@
  * `pnpm test:e2e`: 격리 Supabase + API + 운영 빌드 웹을 띄워 브라우저 테스트를 돌리고, 띄운 것만 정리한다.
  * 뒤에 붙인 인자는 Playwright에 넘긴다(예: `pnpm test:e2e -g 철회 --headed`).
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,9 +14,13 @@ import { readSecrets, redact, rememberSecret } from "./support/redact.ts";
 import { API_DIR, apiCommand, checkStack, cleanEnv, ROOT, run, sql, type Stack } from "./support/stack.ts";
 
 const EXCLUDED = "realtime,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor";
-const SUPABASE = join(ROOT, "node_modules/.bin/supabase");
+const WINDOWS = process.platform === "win32";
+// .bin의 실행 파일은 Windows에서 바로 띄울 수 없어 Node로 연다
+const SUPABASE = join(ROOT, "node_modules/supabase/dist/supabase.js");
 const NEXT = join(ROOT, "apps/web/node_modules/next/dist/bin/next");
 const PLAYWRIGHT = join(ROOT, "node_modules/@playwright/test/cli.js");
+// 자식까지 한 번에 끝낼 수 있게 프로세스 묶음을 따로 만든다. Windows에는 묶음이 없고 taskkill이 자식을 찾아 끝낸다
+const GROUP = { detached: !WINDOWS, windowsHide: true };
 const LOG_TAIL = 40;
 const SCREEN_LINES = 150;
 
@@ -69,8 +73,7 @@ async function logged(name: string, command: string, commandArgs: string[], opti
 
 function serve(name: string, command: string, commandArgs: string[], cwd: string, env: NodeJS.ProcessEnv) {
   const log = logFile(name);
-  // 자식까지 한 번에 끝낼 수 있게 프로세스 묶음을 따로 만든다
-  const child = spawn(command, commandArgs, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(command, commandArgs, { cwd, env, ...GROUP, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.pipe(log, { end: false });
   child.stderr.pipe(log, { end: false });
   child.on("error", () => undefined);
@@ -99,10 +102,10 @@ async function startStack(): Promise<Stack> {
 
   await step("격리 Supabase", async () => {
     stackStarted = true;
-    await logged("supabase", SUPABASE, ["start", "--workdir", workdir, "-x", EXCLUDED], {});
+    await logged("supabase", process.execPath, [SUPABASE, "start", "--workdir", workdir, "-x", EXCLUDED], {});
     logs.delete(join(runDir, "supabase.log")); // 켜졌으면 볼 것이 없고 키 목록만 들어 있다
   });
-  const status = await run(SUPABASE, ["status", "--workdir", workdir, "-o", "env"]);
+  const status = await run(process.execPath, [SUPABASE, "status", "--workdir", workdir, "-o", "env"]);
   const read = (name: string) => {
     const value = new RegExp(`^${name}="(.*)"$`, "m").exec(status)?.[1];
     if (!value) throw new Error(`supabase status에서 ${name}을 읽지 못했습니다`);
@@ -176,7 +179,7 @@ async function test(stack: Stack): Promise<number> {
   const child = spawn(process.execPath, [PLAYWRIGHT, "test", "--config", join(ROOT, "tests/e2e/playwright.config.ts"), ...args], {
     cwd: ROOT,
     env: cleanEnv({ NODE_ENV: "test", E2E_STACK_FILE: stackFile, FORCE_COLOR: "0" }),
-    detached: true,
+    ...GROUP,
     stdio: ["inherit", "pipe", "pipe"],
   });
   services.set("playwright", child);
@@ -222,6 +225,10 @@ async function stopService(child: ChildProcess) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
   const closed = new Promise((done) => child.once("exit", done));
   const kill = (signal: NodeJS.Signals) => {
+    if (WINDOWS) {
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+      return;
+    }
     try {
       process.kill(-child.pid!, signal);
     } catch {
@@ -239,12 +246,12 @@ function stop(): Promise<void> {
   stopping ??= (async () => {
     await Promise.all([...services.values()].map(stopService));
     if (stackStarted) {
-      await run(SUPABASE, ["stop", "--project-id", projectId, "--no-backup"]).catch(() => {
+      await run(process.execPath, [SUPABASE, "stop", "--project-id", projectId, "--no-backup"]).catch(() => {
         console.error(`Supabase를 정리하지 못했습니다. 직접 지워 주세요: pnpm exec supabase stop --project-id ${projectId} --no-backup`);
         process.exitCode = 1;
       });
     }
-    rmSync(runDir, { recursive: true, force: true });
+    rmSync(runDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // Windows는 막 끝난 프로세스의 파일을 잠시 잡고 있다
   })();
   return stopping;
 }

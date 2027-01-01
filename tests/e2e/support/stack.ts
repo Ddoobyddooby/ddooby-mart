@@ -45,7 +45,9 @@ export function loadStack(): Stack {
  */
 export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TERM|CI|GITHUB_ACTIONS|DOCKER_\w+|XDG_\w+|UV_\w+|PNPM_HOME|COREPACK_\w+|PLAYWRIGHT_BROWSERS_PATH|DISPLAY|WAYLAND_DISPLAY|SSL_CERT_FILE|NODE_EXTRA_CA_CERTS)$/;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.test(name)));
+  // Windows는 이름의 대소문자를 가리지 않고(Path), 사용자·임시 폴더의 이름이 다르다
+  const windows = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|TEMP|TMP)$/i;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.test(name) || (process.platform === "win32" && windows.test(name))));
   return { ...env, NODE_ENV: "production", ...extra } as NodeJS.ProcessEnv;
 }
 

@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { assertIsolated, assertProject, freePortBase, isolatedConfig, portsFrom } from "../support/isolation.ts";
 import { redact } from "../support/redact.ts";
+import { cleanEnv } from "../support/stack.ts";
 import { freshCode, totpAt, wrongCode } from "../support/totp.ts";
 
 const RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // RFC 6238 부록 B의 "12345678901234567890"
@@ -38,6 +39,22 @@ test("저장소의 Supabase 설정에서 공유 포트와 이름이 남지 않�
   assert.doesNotMatch(config, /5432\d/);
   assert.doesNotMatch(config, /"project_id": "ddooby-mart"/);
   assert.match(config, new RegExp(`"port": ${portsFrom(base).db}\\b`));
+});
+
+test("자식 프로세스에 PATH는 넘기고 셸의 DB 주소와 키는 넘기지 않는다", () => {
+  const secrets = { DATABASE_URL: "a", SUPABASE_SECRET_KEY: "b", OPENAI_API_KEY: "c" };
+  const before = { ...process.env };
+  Object.assign(process.env, secrets);
+  try {
+    const env = cleanEnv();
+    assert.ok(Object.keys(env).some((name) => name.toUpperCase() === "PATH")); // Windows에서는 Path다
+    for (const name of Object.keys(secrets)) assert.equal(name in env, false, name);
+  } finally {
+    for (const name of Object.keys(secrets)) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  }
 });
 
 test("TOTP가 RFC 6238 예시와 같다", () => {

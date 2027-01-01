@@ -276,7 +276,7 @@ contract:check가 실패하면: 작업 트리에는 이미 새로 만든 계약�
 - `CI_FORBID_SKIPS=1`은 `apps/api/tests/conftest.py` 훅이 본다. 건너뛴 테스트(수집 단계 skip 포함, xfail 제외)가 있으면 종료 코드를 실패로 바꾸고 이유를 출력한다. 변수가 없으면(로컬 기본) 지금처럼 건너뛰고 통과한다
 - CI의 Supabase는 실행마다 새로 뜨는 일회용이라 공유 DB 규칙(seed와 공유 DB 규칙 절)과 무관하다
 
-### 브라우저 자동 테스트 (T31-A, 2026-12-26 macOS arm64 확인)
+### 브라우저 자동 테스트 (T31-A, 2026-12-26 macOS arm64 · 2027-01-02 Windows 11 확인)
 
 ```bash
 pnpm exec playwright install --only-shell chromium   # 처음 한 번. --headed·--debug를 쓰려면 --only-shell을 뺀다
@@ -423,7 +423,6 @@ test("수집을 올린다", async ({ adminPage, shop }) => {
 
 ## 6. 미확인
 
-- Windows에서의 브라우저 테스트(`pnpm test:e2e`)
 - 앱이 생긴 뒤의 lint/typecheck/test/build 실제 검사: apps/web은 T02에서 확인, apps/api는 T03
 - 원격(Preview/Production) Supabase · Vercel · Render 연결
 - 운영 Supabase의 JWT 서명 키(비대칭 키 전환 여부), `SUPABASE_JWT_ISSUER` 값, 공개 가입 끔·비밀번호 정책 적용(T05는 로컬 `config.jsonc`만 바꿨다)
