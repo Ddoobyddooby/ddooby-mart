@@ -53,11 +53,16 @@ AI 추출(T13)을 로컬에서 눌러 보려면 `apps/api/.env`에 `AI_PROVIDER=
    pnpm.cmd api:sync
    pnpm.cmd db:start
    ```
-4. 환경 파일과 관리자 계정은 위·3절과 같다
+4. API 로그인 역할(3절 "DB 스키마·역할") → 환경 파일(위) → 관리자 계정(3절 "관리자 인증") 순서로 만든다. 3절의 `bash` 예시 중 아래 둘은 PowerShell에서 그대로 실행되지 않는다
+   - 역할 만들기: 대화형 방법(`docker exec -it ...` 뒤 `\password`)을 쓴다. 비대화형 예시의 `< 파일`과 줄 끝 `\`는 PowerShell 문법이 아니다
+   - `INTERNAL_API_KEY`: PowerShell에는 `openssl`이 없을 수 있다. 대신 아래 명령을 쓴다
+     ```powershell
+     node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+     ```
 
 알아 둘 점:
 
-- **`pnpm.cmd`를 쓴다.** Git Bash에서 `pnpm`을 부르면 corepack이 만든 스크립트가 경로를 잘못 풀어 `Cannot find module ...corepack\dist\pnpm.js`로 실패했다
+- **PowerShell에서는 `pnpm.cmd`를 쓴다.** Git Bash에서는 `pnpm`도 된다. 다만 Git Bash의 `PATH`에 `$APPDATA/npm`처럼 `C:\...` 형식 경로를 직접 넣으면 `Cannot find module ...corepack\dist\pnpm.js`로 실패한다. `$(cygpath -u "$APPDATA")/npm`으로 바꿔 넣는다
 - **`supabase_vector_ddooby-mart`가 재시작을 반복한다.** 로그 수집 컨테이너가 Docker에 접근하지 못해서다. DB·Auth·Storage 동작과 `db:start`의 종료 코드에는 영향이 없었다
 - **텍스트 파일은 인코딩을 적는다.** 한글 Windows의 기본 인코딩은 cp949라 `read_text()`·`write_text()`에 `encoding="utf-8"`이 없으면 macOS·CI에서 통과한 코드가 깨진다
 - **`os.open`에는 `O_BINARY`를 더한다.** 없으면 `\n`이 `\r\n`으로 바뀌어 사진 같은 이진 파일이 깨진다(T20 평가 도구에서 발견해 고쳤다)
