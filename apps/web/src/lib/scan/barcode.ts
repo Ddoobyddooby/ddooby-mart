@@ -35,15 +35,21 @@ export function codeFromScan({ format, text }: { format: string; text: string })
   return code.length === 13 && code.startsWith("0") ? code.slice(1) : code;
 }
 
+const compact = (value: string) => value.replace(/[\s-]/g, "");
+
 /**
- * 직접 입력 → 조회할 번호. 형식·체크 숫자가 틀리면 null.
- * 0으로 시작하는 EAN-8은 모두 매장 내 번호라 상품일 수 없다. UPC-E로 맞으면 UPC-E로 읽는다.
+ * 사람이 넣은 8자리가 UPC-E이면 UPC-A 12자리, 아니면 null. 직접 입력과 검색창이 함께 쓴다.
+ * 0으로 시작하는 EAN-8은 모두 매장 내 번호라 상품일 수 없다. UPC-E로 맞으면 UPC-E로 읽는다. 1로 시작하면 EAN-8이다.
  */
+export function upcAFromInput(value: string): string | null {
+  const code = compact(value);
+  return code.startsWith("0") ? expandUpcE(code) : null;
+}
+
+/** 직접 입력 → 조회할 번호. 형식·체크 숫자가 틀리면 null. */
 export function codeFromInput(value: string): string | null {
-  const code = value.replace(/[\s-]/g, "");
-  const upcA = code.startsWith("0") ? expandUpcE(code) : null;
-  if (upcA) return upcA;
-  return hasValidCheckDigit(code) ? code : null;
+  const code = compact(value);
+  return upcAFromInput(code) ?? (hasValidCheckDigit(code) ? code : null);
 }
 
 /** 같은 값이 연속 2번 나오면 그 값을 돌려준다. 못 읽은 프레임은 세지 않고, 다른 값이 나오면 다시 센다. */

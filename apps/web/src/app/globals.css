@@ -95,3 +95,11 @@
     visibility: hidden;
   }
 }
+
+/* 위와 같되 기다리는 동안 자리도 차지하지 않는다(overflow-hidden과 함께 쓴다) */
+@keyframes unfold {
+  from {
+    visibility: hidden;
+    height: 0;
+  }
+}

@@ -8,6 +8,7 @@ import { SOURCE_LABELS, specText } from "@/lib/consumer/offer-text";
 import { stopwatch, type FeedResult } from "@/lib/consumer/price-feed";
 import { withRegion } from "@/lib/consumer/region";
 import { hasSpec, isCount, isKeyOf, isObj, isText, isTextOrNull, isTime, isUnitPrice, isWon, type Obj } from "@/lib/consumer/response-check";
+import { upcAFromInput } from "@/lib/scan/barcode";
 
 // ───────────────────────────── 조건 ─────────────────────────────
 
@@ -138,11 +139,13 @@ export async function loadSearch(
   { after = null, count = PAGE_SIZE, ...options }: Options & { after?: SearchPage | null; count?: number } = {},
 ): Promise<FeedResult<SearchPage>> {
   const elapsed = stopwatch();
+  // 서버는 8자리를 EAN-8로만 읽는다(contract 5.16). UPC-E는 스캔과 같이 펼쳐 보내고, 화면과 주소의 검색어는 그대로 둔다
+  const sent = { ...conditions, q: upcAFromInput(conditions.q) ?? conditions.q };
   let page = after;
   let ttl = Infinity;
   for (let got = 0; ; ) {
     const query = new URLSearchParams({ region: regionCode, limit: String(Math.min(LIMIT_MAX, count - got)) });
-    for (const key of ["q", "category", "group"] as const) if (conditions[key]) query.set(key, conditions[key]);
+    for (const key of ["q", "category", "group"] as const) if (sent[key]) query.set(key, sent[key]);
     if (page?.next_cursor) query.set("cursor", page.next_cursor);
 
     const startedAt = elapsed();

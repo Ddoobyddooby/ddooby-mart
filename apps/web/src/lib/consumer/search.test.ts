@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { codeFromInput, codeFromScan } from "@/lib/scan/barcode";
 import { productText } from "./offer-text";
 import {
   NO_CONDITIONS, emptyText, fetchGroups, hasConditions, isTooLong, loadSearch, parseSearchPage, priceText, readConditions, searchHref, type SearchPage,
@@ -111,6 +112,31 @@ describe("읽기", () => {
     expect(String(fetcher.mock.calls[0]![0])).toMatch(/^\/api\/v1\/products\?/);
     expect(query(0)).toEqual({ region: "r", limit: "20", q: "a&b", category: "milk" });
     expect(fetcher.mock.calls[0]![1]).toMatchObject({ cache: "no-store", credentials: "omit" });
+  });
+
+  it.each([
+    ["04252614", "042100005264"], // UPC-E → UPC-A
+    [" 0425-2614 ", "042100005264"],
+    ["12345670", "12345670"], // 1로 시작하면 EAN-8
+    ["04252615", "04252615"], // 체크 숫자가 틀리면 서버가 안내한다
+    ["96385074", "96385074"],
+    ["036000291452", "036000291452"],
+    ["880-1043-01480-9", "880-1043-01480-9"],
+    ["우유 04252614", "우유 04252614"],
+  ])("검색어 %s → %s 한 번만 조회한다", async (q, sent) => {
+    const { fetcher, query } = serve([body([])]);
+    await loadSearch({ ...c, q }, "r", { fetcher });
+    expect(query(0).q).toBe(sent);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("UPC-E는 카메라·직접 입력과 같은 번호로 조회한다", async () => {
+    for (const upcE of ["04252614", "01234565", "01234531"]) {
+      const { fetcher, query } = serve([body([])]);
+      await loadSearch({ ...c, q: upcE }, "r", { fetcher });
+      expect(query(0).q).toHaveLength(12);
+      expect([codeFromInput(upcE), codeFromScan({ format: "UPCE", text: upcE })]).toEqual([query(0).q, query(0).q]);
+    }
   });
 
   it("더 보기: 커서로 이어 읽고, 겹친 상품은 자리를 두고 새 값으로 바꾼다", async () => {
