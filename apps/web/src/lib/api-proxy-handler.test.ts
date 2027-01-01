@@ -260,7 +260,7 @@ describe("handleProxyRequest — 영수증 가림(T12)", () => {
 describe("handleProxyRequest — 내부 경로(T05-F)", () => {
   it.each(["GET", "POST", "OPTIONS"])("%s: 다른 사이트의 요청이어도 404이고 API를 부르지 않는다", async (method) => {
     const fetchImpl = vi.fn(async () => Response.json({}));
-    for (const path of ["/api/v1/internal/login-attempts", "/api/v1/%49nternal/login-attempts", "/api/v1//internal/login-attempts"]) {
+    for (const path of ["/api/v1/internal/login-attempts", "/api/v1/%49nternal/login-attempts", "/api/v1//internal/login-attempts", `/api/v1/%${"25".repeat(9)}41`]) {
       const request = new Request(`http://localhost:3001${path}`, { method, headers: { origin: "http://evil.example", "x-internal-key": "k" } });
       const response = await handleProxyRequest(request, { apiBaseUrl: BASE, getToken: async () => "token", fetchImpl });
       expect(response.status).toBe(404);
