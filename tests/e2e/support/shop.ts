@@ -42,8 +42,8 @@ export async function registerRegion(page: Page): Promise<Shop["region"]> {
   return region;
 }
 
-export async function registerStore(page: Page, region: Shop["region"]): Promise<Shop["store"]> {
-  const store = { name: `시험마트 ${uniqueId()}` };
+export async function registerStore(page: Page, region: Shop["region"], label = "시험마트"): Promise<Shop["store"]> {
+  const store = { name: `${label} ${uniqueId()}` };
   await register(page, "/admin/stores", "마트", store.name, async (form) => {
     await form.getByLabel("지역").selectOption({ label: `${region.name} (${region.code})` });
   });
@@ -51,14 +51,14 @@ export async function registerStore(page: Page, region: Shop["region"]): Promise
 }
 
 /** 우유 900mL 규격 상품. 등록을 마치면 상품 상세 화면에 있다. */
-export async function registerProduct(page: Page): Promise<Shop["product"]> {
+export async function registerProduct(page: Page, label = "시험우유"): Promise<Shop["product"]> {
   const id = uniqueId();
-  const group = `시험우유군 ${id}`;
+  const group = `${label}군 ${id}`;
   await register(page, "/admin/product-groups", "상품군", group, async (form) => {
     await form.getByLabel("카테고리").selectOption({ label: CATEGORY });
   });
 
-  const name = `시험우유 ${id}`;
+  const name = `${label} ${id}`;
   await page.goto("/admin/products/new");
   const groupSelect = page.getByLabel("상품군");
   await expect(groupSelect).toBeFocused(); // 스크립트가 붙은 뒤 첫 칸으로 포커스가 간다. 그 전에 고른 값은 사라질 수 있다
@@ -93,4 +93,21 @@ export async function registerShop(page: Page): Promise<Shop> {
   const product = await registerProduct(page);
   await linkStore(page, { region, store });
   return { region, store, product };
+}
+
+/** 상품을 마트에 연결하고 방금 확인한 일반가를 넣는다. price는 숫자만 쓴다. */
+export async function sellAt(page: Page, product: Shop["product"], { region, store }: Pick<Shop, "region" | "store">, price: string) {
+  await page.goto(`/admin/products/${product.id}`);
+  await linkStore(page, { region, store }); // 폼이 열렸으니 스크립트가 붙었다. 아래 링크는 화면을 새로 받지 않는다
+  await storeRow(page, store).getByRole("link", { name: "가격 입력" }).click();
+  await page.getByLabel("판매가", { exact: true }).fill(price);
+  await page.getByRole("button", { name: "새 출처 만들기" }).click();
+  const source = page.getByRole("group", { name: "새 출처" });
+  await source.getByLabel("유형").selectOption({ label: "직접 확인" });
+  await source.getByLabel("이름").fill("소비자 화면 시험");
+  await source.getByRole("button", { name: "출처 만들기" }).click();
+  await expect(page.getByLabel("출처 (가격 근거)").locator("option:checked")).toHaveText("직접 확인 · 소비자 화면 시험");
+  await page.getByRole("button", { name: "입력 내용 확인" }).click();
+  await page.getByRole("button", { name: "가격 저장" }).click();
+  await expect(page.getByText("가격을 저장했어요.")).toBeVisible();
 }
