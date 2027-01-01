@@ -53,16 +53,21 @@ export function buildUpstreamUrl(apiBaseUrl: URL, pathname: string, search: stri
   return url;
 }
 
+/** 겹친 퍼센트 표기를 푸는 횟수. 정상 주소는 한 번이면 끝난다 */
+const MAX_DECODES = 4;
+
 /**
  * 웹 서버만 부르는 내부 경로(/api/v1/internal, contract 5.21). 대소문자·퍼센트 인코딩(겹친 것까지)·겹친 슬래시로
- * 표기를 바꿔도 같은 경로로 본다.
+ * 표기를 바꿔도 같은 경로로 본다. 상한까지 풀어도 더 풀 것이 남으면 내부 경로로 보고 막는다.
  */
 export function isInternalPath(pathname: string): boolean {
   // ASCII만 한 글자씩 푼다. decodeURIComponent는 %ff 하나만 섞여도 통째로 실패해 검사를 빠져나간다
   let path = pathname;
-  for (let before = ""; before !== path; ) {
-    before = path;
-    path = path.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  for (let count = 0; ; count += 1) {
+    const decoded = path.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    if (decoded === path) break;
+    if (count === MAX_DECODES) return true;
+    path = decoded;
   }
   return /^\/api\/v1\/internal(?![a-z0-9_-])/i.test(path.normalize("NFKC").replace(/[\\/]+/g, "/"));
 }

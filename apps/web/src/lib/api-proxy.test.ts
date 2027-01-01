@@ -70,6 +70,40 @@ describe("isInternalPath", () => {
   });
 });
 
+describe("isInternalPath의 표기 풀기", () => {
+  /** "%69"를 n번 더 겹쳐 인코딩한 표기 */
+  const nested = (n: number, rest = "nternal") => `/api/v1/%${"25".repeat(n)}69${rest}`;
+  const decodes = (pathname: string) => {
+    const replace = vi.spyOn(String.prototype, "replace");
+    isInternalPath(pathname);
+    const count = replace.mock.calls.filter(([pattern]) => (pattern as unknown) instanceof RegExp && String(pattern).startsWith("/%")).length;
+    replace.mockRestore();
+    return count;
+  };
+
+  it.each([1, 2, 3, 4, 5, 50])("%i번 겹친 내부 경로를 막는다", (n) => {
+    expect(isInternalPath(nested(n))).toBe(true);
+    expect(buildUpstreamUrl(BASE, nested(n), "")).toBeNull();
+  });
+  it("상한 안에서 다 풀리면 푼 경로로 판단하고, 넘으면 내부 경로로 본다", () => {
+    expect(isInternalPath(nested(3, "tem"))).toBe(false);
+    expect(isInternalPath(nested(4, "tem"))).toBe(true);
+  });
+  it("표기를 아무리 겹쳐도 푸는 횟수가 늘지 않는다", () => {
+    expect(decodes("/api/v1/products")).toBe(1);
+    expect(decodes(nested(10))).toBe(5);
+    expect(decodes(nested(5000))).toBe(5);
+  });
+  it.each(["/api/v1/%EA%B3%84%EB%9E%80", "/api/v1/products/a%20b", "/api/v1/100%25", "/api/v1/%ff"])("정상 표기는 그대로 넘긴다: %s", (pathname) => {
+    expect(isInternalPath(pathname)).toBe(false);
+    expect(buildUpstreamUrl(BASE, pathname, "?q=%EA%B3%84%2525")?.toString()).toBe(`http://127.0.0.1:8000${pathname}?q=%EA%B3%84%2525`);
+  });
+  it.each(["/api/v1/%", "/api/v1/%2", "/api/v1/%zz", "/api/v1/%E"])("잘못된 표기는 내부 경로는 아니지만 넘기지 않는다: %s", (pathname) => {
+    expect(isInternalPath(pathname)).toBe(false);
+    expect(buildUpstreamUrl(BASE, pathname, "")).toBeNull();
+  });
+});
+
 describe("isAdminPath", () => {
   it.each([
     ["/api/v1/admin", true],
