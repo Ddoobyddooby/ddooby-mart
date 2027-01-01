@@ -1,7 +1,7 @@
 /** 실행기가 띄운 격리 스택의 정보. 실행기가 임시 폴더에 쓰고 테스트가 읽는다. */
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { assertIsolated, assertProject, DB_CONTAINER_PREFIX } from "./isolation.ts";
 
@@ -45,12 +45,15 @@ export function loadStack(): Stack {
  */
 export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TERM|CI|GITHUB_ACTIONS|DOCKER_\w+|XDG_\w+|UV_\w+|PNPM_HOME|COREPACK_\w+|PLAYWRIGHT_BROWSERS_PATH|DISPLAY|WAYLAND_DISPLAY|SSL_CERT_FILE|NODE_EXTRA_CA_CERTS)$/;
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.test(name)));
+  // Windows는 이름의 대소문자를 가리지 않고(Path), 사용자·임시 폴더의 이름이 다르다
+  const windows = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|TEMP|TMP)$/i;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => allowed.test(name) || (process.platform === "win32" && windows.test(name))));
   return { ...env, NODE_ENV: "production", ...extra } as NodeJS.ProcessEnv;
 }
 
-/** 명령을 끝까지 실행하고 표준 출력을 돌려준다. 실패해도 입력과 출력은 메시지에 넣지 않는다. */
+/** 명령을 끝까지 실행하고 표준 출력을 돌려준다. 실패하면 이름과 하위 명령만 알리고 입력, 출력, 경로, 나머지 인자는 넣지 않는다. */
 export function run(command: string, args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string; input?: string; onOutput?: (chunk: string) => void } = {}): Promise<string> {
+  const [name = "", subcommand = ""] = command === process.execPath ? args : [command, ...args]; // Node로 연 것은 스크립트 이름으로 부른다
   return new Promise((done, fail) => {
     const child = spawn(command, args, { cwd: options.cwd ?? ROOT, env: options.env ?? cleanEnv(), stdio: "pipe" });
     let out = "";
@@ -60,7 +63,7 @@ export function run(command: string, args: string[], options: { env?: NodeJS.Pro
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.onOutput?.(chunk));
     child.on("error", fail);
-    child.on("close", (code) => (code === 0 ? done(out) : fail(new Error(`${command} ${args[0] ?? ""} 실패(종료 코드 ${code})`))));
+    child.on("close", (code) => (code === 0 ? done(out) : fail(new Error(`${basename(name)} ${subcommand} 실패(종료 코드 ${code})`))));
     child.stdin.on("error", () => undefined).end(options.input ?? "");
   });
 }
