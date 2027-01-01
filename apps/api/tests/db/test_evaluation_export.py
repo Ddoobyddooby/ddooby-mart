@@ -50,13 +50,15 @@ def test_export_saves_gateway_bytes_and_empty_template(env: Env, tmp_path: Path)
     data = (folder / meta.file).read_bytes()
     assert data == expected.jpeg_bytes and meta.sha256 == cases.sha256(data)
     # 장부: 첫 줄 init, 다음 줄 export(관문 바이트의 해시)
-    lines = [json.loads(x) for x in ws.ledger_path.read_text().splitlines()]
+    lines = [json.loads(x) for x in ws.ledger_path.read_text(encoding="utf-8").splitlines()]
     assert [x["type"] for x in lines] == ["init", "export"]
     assert lines[1]["image_sha256"] == meta.sha256 and lines[1]["collection_type"] == "RECEIPT"
     # 정답 틀은 비어 있다: mock 추출값(이름에 [Mock])이 들어가지 않는다
-    truth_text = (folder / "truth.json").read_text()
+    truth_text = (folder / "truth.json").read_text(encoding="utf-8")
     assert json.loads(truth_text) == cases.truth_template()
-    assert "Mock" not in truth_text and "Mock" not in (folder / "case.json").read_text()
+    assert "Mock" not in truth_text and "Mock" not in (folder / "case.json").read_text(
+        encoding="utf-8"
+    )
     # 미작성 틀은 검사에서 거부된다
     _, errors = cases.check(ws, ["r01"])
     assert errors and "정답 미완성" in errors[0]
@@ -72,7 +74,9 @@ def test_same_photo_is_not_exported_twice_under_another_name(env: Env, tmp_path:
         with pytest.raises(EvalError, match="이미 내보낸 이미지"):
             cases.export(ws, conn, real_storage(), uuid.UUID(cid), "t2", "store_permission")
     assert ws.case_ids() == ["t1"]
-    assert [json.loads(x)["type"] for x in ws.ledger_path.read_text().splitlines()] == [
+    assert [
+        json.loads(x)["type"] for x in ws.ledger_path.read_text(encoding="utf-8").splitlines()
+    ] == [
         "init",
         "export",
     ]
@@ -105,10 +109,10 @@ def test_export_never_overwrites(env: Env, tmp_path: Path) -> None:
     with api_conn(env) as conn:
         cases.export(ws, conn, real_storage(), uuid.UUID(cid), "f01", "store_permission")
         truth = ws.case_dir("f01") / "truth.json"
-        truth.write_text("edited by user")
+        truth.write_text("edited by user", encoding="utf-8")
         with pytest.raises(EvalError, match="덮어쓰지 않는다"):
             cases.export(ws, conn, real_storage(), uuid.UUID(cid), "f01", "store_permission")
-    assert truth.read_text() == "edited by user"
+    assert truth.read_text(encoding="utf-8") == "edited by user"
 
 
 def test_uploaded_collection_is_not_exported(env: Env, tmp_path: Path) -> None:
