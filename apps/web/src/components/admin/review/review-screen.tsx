@@ -533,7 +533,8 @@ const ItemRows = memo(function ItemRows({ item, match, dirty, selectable, checke
             </span>
           ) : null}
         </td>
-        <td className="px-2 py-2 whitespace-nowrap">{item.sale_price === null ? "—" : <WonAmount value={item.sale_price} />}</td>
+        {/* WonAmount의 <wbr>은 nowrap이어도 줄을 나눈다. 이 표는 옆으로 밀 수 있으니 금액을 한 줄로 둔다 */}
+        <td className="px-2 py-2 whitespace-nowrap [&_wbr]:hidden">{item.sale_price === null ? "—" : <WonAmount value={item.sale_price} />}</td>
         <td className="px-2 py-2">{decision ? <DecisionBadge decision={decision} /> : item.matched_product ? "상품 확정" : "—"}</td>
         <td className="px-2 py-2">
           <ItemStateBadges item={item} dirty={dirty} />
