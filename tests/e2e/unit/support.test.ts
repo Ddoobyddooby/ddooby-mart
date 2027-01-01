@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { assertIsolated, assertProject, freePortBase, isolatedConfig, portsFrom } from "../support/isolation.ts";
 import { redact } from "../support/redact.ts";
-import { cleanEnv } from "../support/stack.ts";
+import { cleanEnv, ROOT, run } from "../support/stack.ts";
 import { freshCode, totpAt, wrongCode } from "../support/totp.ts";
 
 const RFC_SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // RFC 6238 부록 B의 "12345678901234567890"
@@ -55,6 +56,10 @@ test("자식 프로세스에 PATH는 넘기고 셸의 DB 주소와 키는 넘기
       else process.env[name] = before[name];
     }
   }
+});
+
+test("명령이 실패하면 이름과 하위 명령만 알리고 경로와 나머지 인자는 넣지 않는다", async () => {
+  await assert.rejects(run(process.execPath, [join(ROOT, "없는폴더/supabase.js"), "status", "--key", "hunter2"]), { message: "supabase.js status 실패(종료 코드 1)" });
 });
 
 test("TOTP가 RFC 6238 예시와 같다", () => {
