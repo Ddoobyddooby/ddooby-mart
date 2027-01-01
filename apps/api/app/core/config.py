@@ -8,7 +8,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     # 없거나 짧으면 내부 경로가 503이고 웹은 로그인을 진행하지 않는다.
     # 공개 계산 경로의 빈도 제한도 이 키가 맞을 때만 웹이 보낸 접속 IP를 믿는다(contract 5.23)
     internal_api_key: SecretStr | None = None
+
+    # 가격 체크와 장바구니의 동시 계산 수(contract 5.23). 서버 프로세스마다 따로 센다.
+    # 한 위치의 몫을 전체보다 작게 두어야 한 위치가 몰려도 다른 위치의 자리가 남는다
+    compute_concurrency: int = Field(default=2, ge=1)
+    compute_concurrency_per_location: int = Field(default=1, ge=1)
+    # 자리를 기다리는 시간. 계산 시간을 더해도 웹 화면의 제한 8초 안이어야 한다
+    compute_wait_seconds: float = Field(default=3, gt=0)
 
     # /docs와 /openapi.json을 연다(R01-A). 기본은 꺼짐(404). 로컬에서만 켠다
     api_docs_enabled: bool = False

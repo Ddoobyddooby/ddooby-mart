@@ -6,7 +6,9 @@
 - 정상가는 같은 수량 기준: MULTIBUY는 buy_count개, BULK는 묶음 전체, 그 밖 1개
 """
 
+from decimal import Decimal
 from fractions import Fraction
+from functools import lru_cache
 
 from app.modules.comparison.model import PriceRecord, PriceType
 
@@ -50,14 +52,21 @@ def received_in(record: PriceRecord, base_unit: str) -> Fraction | None:
     수량이 없는 기록은 기준 단위가 ea일 때만 구매 단위 1개 = 1 ea로 본다(T09 보완 1 추가 질문 제안).
     """
     count = record.pack_count * multiplier(record)
-    if record.quantity is None:
+    return _received(record.quantity, record.quantity_unit, count, base_unit)
+
+
+@lru_cache(maxsize=4096)
+def _received(
+    quantity: Decimal | None, unit: str | None, count: int, base_unit: str
+) -> Fraction | None:
+    if quantity is None:
         return Fraction(count) if base_unit == "ea" else None
-    if record.quantity_unit is None:
+    if unit is None:
         return None
-    conversion = CONVERTIBLE.get(record.quantity_unit)
+    conversion = CONVERTIBLE.get(unit)
     if conversion is None or conversion[0] != base_unit:
         return None
-    return Fraction(record.quantity) * conversion[1] * count
+    return Fraction(quantity) * conversion[1] * count
 
 
 def received_raw(record: PriceRecord) -> Fraction:

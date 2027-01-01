@@ -11079,7 +11079,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
+            /** @description 접속 위치마다 60초에 60건을 넘거나 동시에 도는 계산이 많음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -11177,7 +11177,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description 접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
+            /** @description 접속 위치마다 60초에 60건을 넘거나 동시에 도는 계산이 많음. Retry-After초 뒤에 다시 (RATE_LIMITED) */
             429: {
                 headers: {
                     [name: string]: unknown;

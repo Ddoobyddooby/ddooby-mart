@@ -268,7 +268,8 @@ def test_concurrent_requests(site: Site) -> None:
     def code(path: str) -> int:
         return site.post(path, ip=IP).status_code
 
-    with ThreadPoolExecutor(8) as pool:
+    # 운영처럼 모든 요청이 이벤트 루프 하나에서 돈다
+    with site.client, ThreadPoolExecutor(8) as pool:
         codes = list(pool.map(code, [CHECK, BASKET] * (LIMIT // 2 + 20)))
     assert (codes.count(422), codes.count(429)) == (LIMIT, 40)
 
