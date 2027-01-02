@@ -2,8 +2,9 @@
 
 import asyncio
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from threading import Event, Lock
 from typing import Any
 
@@ -12,6 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
+from starlette.datastructures import Headers
 
 from app.core.rate_limit import ComputeSlots
 from app.db.connection import get_db
@@ -142,6 +144,12 @@ def test_settings_reject_zero(name: str) -> None:
         make_settings(**{name: 0})
 
 
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan"])
+def test_settings_reject_endless_wait(value: str) -> None:
+    with pytest.raises(ValidationError):
+        make_settings(compute_wait_seconds=value)
+
+
 def test_default_leaves_room_for_another_location() -> None:
     settings = make_settings()
     assert settings.compute_concurrency_per_location < settings.compute_concurrency
@@ -269,7 +277,7 @@ def test_failed_calculation_gives_its_slot_back(site: Site, error: Exception) ->
     assert site.post(A).status_code == 422
 
 
-# ── 본문을 천천히 보내는 요청 ──
+# ── 본문을 천천히 보내거나 도중에 끊긴 요청 ──
 
 
 class RawCall:
@@ -277,6 +285,7 @@ class RawCall:
 
     def __init__(self, app: FastAPI, ip: str) -> None:
         self.messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.asked_more = asyncio.Event()  # 보낸 것을 다 받고 다음 조각을 기다린다
         self.sent: list[Any] = []
         headers = {"content-type": "application/json", "x-internal-key": KEY, "x-client-ip": ip}
         scope: dict[str, Any] = {
@@ -294,13 +303,21 @@ class RawCall:
             "server": ("127.0.0.1", 80),
         }
 
+        async def receive() -> dict[str, Any]:
+            if self.messages.empty():
+                self.asked_more.set()
+            return await self.messages.get()
+
         async def send(message: Any) -> None:
             self.sent.append(message)
 
-        self.task = asyncio.ensure_future(app(scope, self.messages.get, send))
+        self.task = asyncio.ensure_future(app(scope, receive, send))
 
     def chunk(self, body: bytes, more: bool) -> None:
         self.messages.put_nowait({"type": "http.request", "body": body, "more_body": more})
+
+    def disconnect(self) -> None:
+        self.messages.put_nowait({"type": "http.disconnect"})
 
     async def status(self) -> int:
         async with asyncio.timeout(10):
@@ -308,30 +325,72 @@ class RawCall:
         return int(self.sent[0]["status"])
 
 
+@asynccontextmanager
+async def _cleaned(calls: list[RawCall]) -> AsyncGenerator[None]:
+    """검사가 실패해도 남은 요청을 끝내, 멈추지 않고 실패한다."""
+    try:
+        yield
+    finally:
+        for call in calls:
+            call.task.cancel()
+        await asyncio.gather(*(call.task for call in calls), return_exceptions=True)
+
+
 @pytest.mark.parametrize("ending", ["rest", "disconnect"])
 def test_slow_body_holds_no_slot(app_factory: Callable[..., FastAPI], ending: str) -> None:
     app = app_factory(internal_api_key=SecretStr(KEY))
     app.dependency_overrides[get_db] = lambda: None
     limit = app.state.compute_limit
-    limit.slots.wait_seconds = 0.1
+    limit.slots.wait_seconds = 5  # 느린 환경의 정상 요청은 통과하고, 자리를 쥐는 회귀는 5초에 429다
 
     async def scenario() -> None:
         slow = [RawCall(app, ip) for ip in (A, B, A)]
-        for call in slow:
-            call.chunk(b"{", True)
-        while sum(len(hits) for hits in limit.window._hits.values()) < 3:
-            await asyncio.sleep(0.001)
-        await asyncio.sleep(0.02)
         quick = RawCall(app, A)
-        quick.chunk(b"{}", False)
-        assert await quick.status() == 422
-        for call in slow:
-            if ending == "rest":
-                call.chunk(b"}", False)
-            else:
-                call.messages.put_nowait({"type": "http.disconnect"})
-        expected = 422 if ending == "rest" else 400
-        assert [await call.status() for call in slow] == [expected] * 3
-        await _free(limit.slots, 2)
+        async with _cleaned([*slow, quick]):
+            for call in slow:
+                call.chunk(b"{", True)
+            async with asyncio.timeout(10):
+                for call in slow:
+                    await call.asked_more.wait()
+            assert sum(len(hits) for hits in limit.window._hits.values()) >= 3  # 본문 전에 센다
+            quick.chunk(b"{}", False)
+            assert await quick.status() == 422
+            for call in slow:
+                if ending == "rest":
+                    call.chunk(b"}", False)
+                else:
+                    call.disconnect()
+            expected = 422 if ending == "rest" else 400
+            assert [await call.status() for call in slow] == [expected] * 3
+            await _free(limit.slots, 2)
+
+    asyncio.run(scenario())
+
+
+def test_request_abandoned_while_waiting_is_not_calculated(
+    app_factory: Callable[..., FastAPI],
+) -> None:
+    app = app_factory(internal_api_key=SecretStr(KEY))
+    calculated: list[int] = []
+    app.dependency_overrides[get_db] = lambda: calculated.append(1)
+    limit = app.state.compute_limit
+    limit.slots.wait_seconds = 10
+
+    async def scenario() -> None:
+        gone, kept = [RawCall(app, A) for _ in range(3)], RawCall(app, A)
+        async with _cleaned([*gone, kept]):
+            mine = limit.location(Headers({"X-Internal-Key": KEY, "X-Client-IP": A}))
+            async with limit.slots.hold(mine):
+                for call in (*gone, kept):
+                    call.chunk(b"{}", False)
+                async with asyncio.timeout(10):
+                    while len(limit.window._hits.get(mine, ())) < 4:
+                        await asyncio.sleep(0)
+                for call in gone:
+                    call.disconnect()
+            assert [await call.status() for call in gone] == [400] * 3
+            assert await kept.status() == 422  # 이어져 있는 요청은 끊긴 것으로 보지 않는다
+            assert len(calculated) == 1
+            await _free(limit.slots, 2)
 
     asyncio.run(scenario())

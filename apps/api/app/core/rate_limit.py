@@ -155,10 +155,13 @@ class RateLimitedRoute(APIRoute):
             location = limit.count(request)
             try:
                 await request.body()  # 요청에 남아 handler가 다시 받지 않는다
+                async with limit.slot(request, location):
+                    # 기다리는 사이 화면이 버린 요청은 계산하지 않는다
+                    if await request.is_disconnected():
+                        raise ClientDisconnect
+                    return await handler(request)
             except ClientDisconnect:
                 # handler가 본문을 받다가 끊겼을 때와 같은 답. 받을 사람이 없어 기록용이다
                 raise HTTPException(400) from None
-            async with limit.slot(request, location):
-                return await handler(request)
 
         return limited

@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     compute_concurrency: int = Field(default=2, ge=1)
     compute_concurrency_per_location: int = Field(default=1, ge=1)
     # 자리를 기다리는 시간. 계산 시간을 더해도 웹 화면의 제한 8초 안이어야 한다
-    compute_wait_seconds: float = Field(default=3, gt=0)
+    compute_wait_seconds: float = Field(default=3, gt=0, allow_inf_nan=False)
 
     # /docs와 /openapi.json을 연다(R01-A). 기본은 꺼짐(404). 로컬에서만 켠다
     api_docs_enabled: bool = False
