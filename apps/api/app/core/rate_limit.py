@@ -3,7 +3,7 @@
 - 접속 위치마다 최근 60초에 60건. `RateLimitedRoute`를 쓰는 경로가 한도를 나눠 쓴다
 - 라우트가 정해진 뒤, 본문을 읽기 전에 센다. 주소 문자열을 따로 견주지 않으므로 표기를 바꿔
   피할 수 없고, 의존성과 달리 깨진 JSON도 센다
-- 빈도를 통과하면 자리를 얻어 계산한다. 계산은 파이썬 코드라 동시에 돌수록 그 사이의 다른 조회가
+- 빈도를 통과하고 본문을 다 받은 뒤 자리를 얻어 계산한다. 본문을 보내는 동안에는 쥐지 않는다. 계산은 파이썬 코드라 동시에 돌수록 그 사이의 다른 조회가
   모두 늦어진다(스레드나 DB 연결을 늘려도 같다). 자리는 이벤트 루프에서 기다려 스레드를 쥐지 않는다
 - 프로세스 메모리에만 둔다. 상태는 앱마다 따로다(`create_app`). IP는 로그에 남기지 않는다
 """
@@ -20,9 +20,10 @@ from threading import Lock
 from typing import Any
 from weakref import WeakValueDictionary
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from starlette.datastructures import Headers
+from starlette.requests import ClientDisconnect
 
 from app.core.config import Settings
 from app.core.errors import DEFAULT_MESSAGES, AppError
@@ -115,13 +116,17 @@ class ComputeLimit:
         except ValueError:
             return normalize_ip(None)
 
-    @asynccontextmanager
-    async def admit(self, request: Request) -> AsyncGenerator[None]:
-        """빈도를 세고 계산할 자리를 쥔다. 어느 쪽이든 넘으면 429."""
+    def count(self, request: Request) -> str:
+        """1건을 세고 위치를 준다. 한도를 넘으면 429."""
         location = self.location(request.headers)
         wait = self.window.hit(location)
         if wait is not None:
             raise self._refuse("rate_limited", request, wait)
+        return location
+
+    @asynccontextmanager
+    async def slot(self, request: Request, location: str) -> AsyncGenerator[None]:
+        """계산할 자리를 쥔다. 제때 얻지 못하면 429."""
         started = False
         try:
             async with self.slots.hold(location):
@@ -146,7 +151,13 @@ class RateLimitedRoute(APIRoute):
 
         async def limited(request: Request) -> Response:
             limit: ComputeLimit = request.app.state.compute_limit
-            async with limit.admit(request):
+            location = limit.count(request)
+            try:
+                await request.body()  # 요청에 남아 handler가 다시 받지 않는다
+            except ClientDisconnect:
+                # handler가 본문을 받다가 끊겼을 때와 같은 답. 받을 사람이 없어 기록용이다
+                raise HTTPException(400) from None
+            async with limit.slot(request, location):
                 return await handler(request)
 
         return limited

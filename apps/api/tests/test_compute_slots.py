@@ -267,3 +267,71 @@ def test_failed_calculation_gives_its_slot_back(site: Site, error: Exception) ->
     assert [site.post(A).status_code for _ in range(4)] == [500] * 4
     site.error = None
     assert site.post(A).status_code == 422
+
+
+# ── 본문을 천천히 보내는 요청 ──
+
+
+class RawCall:
+    """본문을 조각으로 보내는 요청 하나. TestClient는 본문을 한 번에 보낸다."""
+
+    def __init__(self, app: FastAPI, ip: str) -> None:
+        self.messages: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self.sent: list[Any] = []
+        headers = {"content-type": "application/json", "x-internal-key": KEY, "x-client-ip": ip}
+        scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": BASKET,
+            "raw_path": BASKET.encode(),
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
+            "client": ("127.0.0.1", 1),
+            "server": ("127.0.0.1", 80),
+        }
+
+        async def send(message: Any) -> None:
+            self.sent.append(message)
+
+        self.task = asyncio.ensure_future(app(scope, self.messages.get, send))
+
+    def chunk(self, body: bytes, more: bool) -> None:
+        self.messages.put_nowait({"type": "http.request", "body": body, "more_body": more})
+
+    async def status(self) -> int:
+        async with asyncio.timeout(10):
+            await self.task
+        return int(self.sent[0]["status"])
+
+
+@pytest.mark.parametrize("ending", ["rest", "disconnect"])
+def test_slow_body_holds_no_slot(app_factory: Callable[..., FastAPI], ending: str) -> None:
+    app = app_factory(internal_api_key=SecretStr(KEY))
+    app.dependency_overrides[get_db] = lambda: None
+    limit = app.state.compute_limit
+    limit.slots.wait_seconds = 0.1
+
+    async def scenario() -> None:
+        slow = [RawCall(app, ip) for ip in (A, B, A)]
+        for call in slow:
+            call.chunk(b"{", True)
+        while sum(len(hits) for hits in limit.window._hits.values()) < 3:
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.02)
+        quick = RawCall(app, A)
+        quick.chunk(b"{}", False)
+        assert await quick.status() == 422
+        for call in slow:
+            if ending == "rest":
+                call.chunk(b"}", False)
+            else:
+                call.messages.put_nowait({"type": "http.disconnect"})
+        expected = 422 if ending == "rest" else 400
+        assert [await call.status() for call in slow] == [expected] * 3
+        await _free(limit.slots, 2)
+
+    asyncio.run(scenario())
