@@ -120,6 +120,7 @@ test("바코드 숫자와 카테고리로 상품을 찾는다", async ({ page, d
   });
   await test.step("바코드: 12자리, 하이픈, 앞에 0을 붙인 13자리, 줄여 쓴 8자리(UPC-E)", async () => {
     await page.getByRole("button", { name: "조건 지우기" }).click();
+    await expect(page.getByRole("heading", { name: "전체 상품" })).toBeVisible(); // 검색은 화면에 보이는 카테고리를 유지한다
     const { upcA, upcE } = barcode;
     for (const code of [upcA, `${upcA.slice(0, 6)}-${upcA.slice(6)}`, `0${upcA}`, upcE]) {
       await search(code);
