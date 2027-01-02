@@ -299,14 +299,21 @@ import { expect, test } from "./support/fixtures.ts";
 test("수집을 올린다", async ({ adminPage, shop }) => {
   await adminPage.goto("/admin/collections/new"); // 2단계 로그인까지 마친 관리자
   // shop.region · shop.store · shop.product: 연결된 지역·마트·상품(가격 없음)
+  // market: 지역 2곳의 마트 4곳과 상품 2개(일반가만). 로그인하지 않은 소비자는 기본 `page`로 본다
+  // deals: 마트 3곳에 행사가·회원가·1+1·지난 가격·끝난 행사가 섞인 지역
 });
 ```
 
-- `adminPage`·`shop`은 한 번 만들어 여러 테스트가 함께 쓴다(테스트가 실패하면 새로 만든다). 함께 쓰는 자료를 비활성화하거나 `adminPage`에서 로그아웃하지 않는다. 바꿔야 하면 `registerShop`·`createAdmin`으로 자기 것을 만든다
+- `adminPage`·`shop`·`market`·`deals`는 한 번 만들어 여러 테스트가 함께 쓴다(테스트가 실패하면 새로 만든다). 함께 쓰는 자료를 비활성화하거나 `adminPage`에서 로그아웃하지 않는다. 바꿔야 하면 `registerShop`·`createAdmin`으로 자기 것을 만든다
 - 로그인 실패는 비밀번호·숫자마다 **전체 20번**(15분)이 한도다(IP가 하나로 세어진다). 지금 비밀번호 7번, 숫자 5번을 쓴다
 - 인증 앱 숫자는 `freshCode()`로 만든다. 이미 낸 숫자를 다시 내지 않으며, 같은 관리자가 30초 안에 세 번째 로그인(인증 앱 등록 포함)을 하면 최대 32초 기다린다
-- 소비자 화면은 `support/consumer.ts`의 `asConsumer`·`expectNoConsumerPrice`로 본다
+- 관리자 테스트에서 소비자 화면을 볼 때는 `support/consumer.ts`의 `asConsumer`·`expectNoConsumerPrice`를 쓴다
+- 소비자 화면 테스트는 `consumer.spec.ts`에 있다(검색, 가격 비교, 장바구니 합계, 관심 목록, 지역 변경. 장바구니는 390px). 가격표는 `support/market.ts`에 있고 여러 테스트가 읽기만 한다. 기대 금액은 화면을 보고 적지 않고 가격표에서 SPEC 6절 규칙으로 계산해 식과 함께 적는다. 가격표를 바꾸면 기대 금액도 다시 계산한다
+- 할인·가격 체크·바코드·오프라인은 `consumer-deals.spec.ts`에 있다. 가격표는 `support/deals.ts`이고, 비교에 넣으면 안 되는 가격을 모두 일반가보다 싸게 두어 섞이면 화면의 줄이나 최저가 달라진다
+- 7일이 지난 가격과 끝난 행사는 기다리지 않고 관리자 화면에서 관찰 시각과 기간을 지난 날짜로 넣어 만든다. 오프라인 사본이 낡는 것은 `page.clock.setSystemTime`으로 브라우저 시계만 옮겨 본다(서버 시계는 그대로라 온라인 화면에는 쓰지 않는다)
+- 이 기기에 저장하는 화면(장바구니·관심 목록)은 저장이 끝나기 전에 먼저 바뀐다. 새로 고쳐 확인하기 전에 저장이 끝난 표시("저장했어요" 안내, 다른 탭의 변화)를 기다린다
 - 사진은 테스트가 그린 합성 이미지만 쓴다(`admin-intake.spec.ts`의 `drawReceipt`). 실제 전단지·영수증을 넣지 않는다. 추출은 API 요청 안에서 mock으로 끝나 따로 띄우는 worker가 없다. 가격을 공개하는 테스트는 함께 쓰는 `shop` 대신 `registerShop`으로 자기 것을 만든다
+- `test.use`의 브라우저 설정은 자료를 만드는 관리자 화면에도 적용된다. JavaScript를 끄는 것처럼 그 화면을 못 쓰게 하는 설정은 테스트 안에서 `browser.newContext`로 준다
 - 고정 시간 대기와 `retries`를 쓰지 않는다. 화면이 막 뜬 직후에는 스크립트가 붙기 전이라 클릭과 입력이 사라질 수 있으니 `shop.ts`의 `open()`처럼 결과가 보일 때까지 기다린다
 - 선택자는 역할과 이름을 쓴다. 제품 코드에 테스트용 속성을 넣지 않는다
 
