@@ -15,6 +15,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
 from fractions import Fraction
+from functools import lru_cache
 from uuid import UUID
 
 from app.modules.comparison.model import (
@@ -66,6 +67,7 @@ def _attributes(p: ProductInfo) -> tuple[str | None, ...]:
     return (p.brand_key, p.origin_key, p.grade_key, p.variety_key, p.storage)
 
 
+@lru_cache(maxsize=4096)
 def _spec(
     quantity: Decimal | None, unit: str | None, pack_count: int
 ) -> tuple[Fraction, str, int] | None:
@@ -356,6 +358,11 @@ def to_utc(record: PriceRecord) -> PriceRecord:
     """기록의 모든 시각을 UTC로. 같은 ZoneInfo끼리의 뺄셈·비교는 벽시계 연산이라 일광 절약 시간에
     한 시간이 어긋난다(재리뷰 2 S1-R1-1). 계산은 UTC 시각끼리만 한다."""
     promo = record.promotion
+    times = [record.observed_at, record.valid_from, record.valid_until]
+    if promo is not None:
+        times += [promo.valid_from, promo.valid_until]
+    if all(t is None or t.tzinfo is UTC for t in times):
+        return record  # 이미 바꾼 기록. 장바구니는 같은 기록을 여러 번 계산한다
     if promo is not None:
         promo = replace(
             promo, valid_from=_utc(promo.valid_from), valid_until=_utc(promo.valid_until)

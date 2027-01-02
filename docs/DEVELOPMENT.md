@@ -204,7 +204,7 @@ pnpm admin:reset-mfa --email admin@example.com
 
 **로그인 시도 제한** (T05-F, [계약 5.21절](api/contract.md)): `INTERNAL_API_KEY`를 `apps/api/.env`와 `apps/web/.env.local`에 같은 값으로 둔다(32자 이상, `openssl rand -hex 32`). 없거나 짧으면 API 내부 경로가 503이고 웹 로그인이 진행되지 않는다. 키를 바꾸면 저장된 해시와 이어지지 않아 시도 횟수가 처음부터 다시 센다. 로컬 잠금을 풀려면 소유자 연결로 `delete from app.login_attempts`.
 
-**가격 체크·장바구니 빈도 제한** (R01-A, [계약 5.23절](api/contract.md)): 접속 위치마다 60초에 두 경로를 합쳐 60건. 위와 같은 `INTERNAL_API_KEY`를 쓴다. 로컬은 `CLIENT_IP_HEADER`가 비어 있어 웹으로 들어온 요청이 모두 한 위치이고, API(8000번대 포트)를 직접 부르면 "직접 호출"로 따로 센다. 기록은 API 메모리에만 있어 API를 다시 시작하면 처음부터 센다.
+**가격 체크·장바구니 빈도 제한** (R01-A, [계약 5.23절](api/contract.md)): 접속 위치마다 60초에 두 경로를 합쳐 60건. 위와 같은 `INTERNAL_API_KEY`를 쓴다. 로컬은 `CLIENT_IP_HEADER`가 비어 있어 웹으로 들어온 요청이 모두 한 위치이고, API(8000번대 포트)를 직접 부르면 "직접 호출"로 따로 센다. 기록은 API 메모리에만 있어 API를 다시 시작하면 처음부터 센다. 동시에 도는 계산 수도 제한한다(API 환경변수 `COMPUTE_CONCURRENCY` 2, `COMPUTE_CONCURRENCY_PER_LOCATION` 1, `COMPUTE_WAIT_SECONDS` 3이 기본값). 로컬은 한 위치라 계산이 하나씩 돈다. 배포 서버에서는 상품 50종 계산을 여러 위치에서 함께 보내면서 `GET /regions`의 응답 시간을 재고, 1초를 넘지 않는 가장 큰 `COMPUTE_CONCURRENCY`를 쓴다. 로컬 측정(2027-01-02, 상품 50종, 지역 조회의 최댓값): 한 위치가 몰리면 마트 5곳 0.46초, 마트 20곳 0.78초. 두 위치 이상이 함께 계산하면 마트 5곳 0.84초, 마트 20곳은 1.5초로 1초를 넘는다. 지역의 마트가 20곳에 가까워지면 `COMPUTE_CONCURRENCY`를 1로 낮추거나 계산을 더 줄인다.
 
 **API 문서 페이지** (R01-A): `/docs`와 `/openapi.json`은 기본으로 꺼져 있다(404). 로컬에서 보려면 `apps/api/.env`에 `API_DOCS_ENABLED=true`를 두고 API를 다시 시작한다. 켜지 않아도 `packages/api-client/openapi.json`에 같은 내용이 있다.
 
@@ -238,7 +238,7 @@ TEST_SUPABASE_SECRET_KEY=<db:status 값> pnpm api:check
 | `SUPABASE_JWT_AUDIENCE` | `authenticated` | 모든 관리자 요청 401 |
 | access token 수명 | 900초(T05-F) | 로그아웃 뒤에도 이 시간까지 토큰 유효(즉시 차단은 `admin_users.active = false`) |
 | 로그인 시도 제한 | `INTERNAL_API_KEY`가 웹·API 서버에 같은 값(32자 이상, 로컬과 다른 값) | 503으로 관리자 로그인 불가(안전한 쪽 실패) |
-| `CLIENT_IP_HEADER` | 배포 플랫폼이 **덮어쓰는** 헤더 하나(웹 서버) | 비우면 모두 한 위치로 세어 20번 실패로 전체 로그인이 막힘. 사용자가 보낸 값이 통과하는 헤더면 한도 우회. 비우면 가격 체크·장바구니 한도(계약 5.23)도 모두가 나눠 씀 |
+| `CLIENT_IP_HEADER` | 배포 플랫폼이 **덮어쓰는** 헤더 하나(웹 서버) | 비우면 모두 한 위치로 세어 20번 실패로 전체 로그인이 막힘. 사용자가 보낸 값이 통과하는 헤더면 한도 우회. 비우면 가격 체크·장바구니 한도(계약 5.23)도 모두가 나눠 쓰고, 계산도 사용자 전체에서 한 번에 하나씩만 돌아 사람이 몰리면 429가 난다 |
 | `API_DOCS_ENABLED` | 운영 API에 **없음** | `/docs`·`/openapi.json`이 공개됨 |
 | Supabase 로그인·MFA 한도 | 대시보드 값 확인. MFA 등록·확인은 공식 문서상 IP당 분당 15회(버스트 30, 변경 불가). 웹 서버가 부르므로 서버 IP 하나로 센다. 로컬에는 IP 제한이 걸리지 않아 실측하지 못했다 | 한 사람이 웹 서버의 한도를 소진. 비밀번호가 유출되면 공개 키로 Auth를 직접 불러 숫자를 추측할 수 있음 |
 | `ADMIN_SETUP_DATABASE_URL` | 운영 API 서버 환경변수에 **없음** | API 프로세스가 소유자 연결 정보를 가짐 |

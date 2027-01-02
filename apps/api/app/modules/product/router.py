@@ -46,7 +46,10 @@ public_router = APIRouter(tags=["products"])
 compute_router = APIRouter(route_class=RateLimitedRoute)
 admin_router = APIRouter(prefix="/products", tags=["admin-products"])
 
-RATE_LIMITED = "접속 위치마다 60초에 60건을 넘음. Retry-After초 뒤에 다시 (RATE_LIMITED)"
+RATE_LIMITED = (
+    "접속 위치마다 60초에 60건을 넘거나 동시에 도는 계산이 많음. "
+    "Retry-After초 뒤에 다시 (RATE_LIMITED)"
+)
 Q_MAX = 100
 # 공개 검색어: 앞뒤 공백을 뺀 1~100자(contract 5.16). 원문 길이는 공백 여유만 더 받는다
 PUBLIC_Q_RAW_MAX = 300
